@@ -753,6 +753,9 @@ def _schema_errors(value, schema, path="$"):
 
 _SCHEMA = os.path.join(_HERE, "schemas", "task-plan.v1.json")
 _SCHEMA_REL = "spec-first-planning/assets/schemas/task-plan.v1.json"
+# sha256 of the schema at the run base (b886b31). R5 forbids a schema change, so a
+# changed digest is a failure, not a pin to refresh.
+_SCHEMA_SHA256 = "be606f91ab1412590d4148667c0c0effedb233218ade8daac5131b6058c95749"
 
 # R2 covers two cells (one repeated, to prove duplicates are dropped); R1's prose
 # quotes the hint in an inline code span, which is prose and stays in the title.
@@ -852,17 +855,15 @@ class TestCoversHint(unittest.TestCase):
         bad["tasks"][0]["verify"] = "a string, not a list"
         self.assertNotEqual(_schema_errors(bad, schema), [])
 
-    def test_schema_file_is_unchanged_from_head(self):
-        top = subprocess.run(["git", "-C", _HERE, "rev-parse", "--show-toplevel"],
-                             capture_output=True, text=True, timeout=30)
-        if top.returncode != 0:
-            self.skipTest("not inside a git checkout")
-        head = subprocess.run(["git", "-C", top.stdout.strip(), "show",
-                               "HEAD:" + _SCHEMA_REL], capture_output=True, timeout=30)
-        if head.returncode != 0:
-            self.skipTest("schema not in HEAD")
+    def test_schema_file_matches_its_pinned_digest(self):
+        import hashlib
         with open(_SCHEMA, "rb") as f:
-            self.assertEqual(f.read(), head.stdout)
+            digest = hashlib.sha256(f.read()).hexdigest()
+        self.assertEqual(
+            digest, _SCHEMA_SHA256,
+            "%s changed (sha256 %s, pinned %s): R5 forbids any change to the "
+            "task-plan/v1 schema. A deliberate schema change needs a new requirement "
+            "and an updated _SCHEMA_SHA256 pin." % (_SCHEMA_REL, digest, _SCHEMA_SHA256))
 
     def test_schema_has_no_covers_field(self):
         with open(_SCHEMA, encoding="utf-8") as f:
