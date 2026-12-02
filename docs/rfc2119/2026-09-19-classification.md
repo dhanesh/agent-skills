@@ -386,7 +386,7 @@ New section, backfill 2026-09-25: the skill (jev-agent-setup 1.x, PR #62) shippe
 | c2 | 45 | If your harness refuses writes to an agent instruction file (Claude Code auto mode treats `~/.claude/CLAUDE.md` as self-modification), you MUST NOT route around it, because… | MUST (0.83, 0.74) | MUST | (no departure) PP-5 reasons 2026-09-25: reason added; level unchanged |
 | c3 | 50 | You MUST NOT ask for the key in chat or write it anywhere, because… | MUST (0.99, 0.77) | MUST | (no departure) PP-5 reasons 2026-09-25: reason added; level unchanged |
 
-## verification-skill-forge (7 candidates · 6 MUST · 1 SHOULD · 0 MAY · 0 plain · 0 departures)
+## verification-skill-forge (8 candidates · 7 MUST · 1 SHOULD · 0 MAY · 0 plain · 0 departures)
 
 New skill (verification-skill-forge 1.0.0, evidence-gated factory build step 1, 2026-09-29), written with BCP 14 from the start. Jev did not judge these rows; as with factory-conductor's, each level follows the rule it carries and names what enforces it.
 
@@ -399,6 +399,7 @@ New skill (verification-skill-forge 1.0.0, evidence-gated factory build step 1, 
 | c5 | 115 | Every anchored constraint SHOULD end with at least one named observable proof. | not judged (new skill) | SHOULD | spec §4.4; `forge.py coverage` reports each gap and `--require-total` turns it into exit 3, but some constraints have no runtime face (a licence, a cost ceiling), so it is a recommendation with a named backlog, not an absolute |
 | c6 | 133 | The brief MUST forbid children to drive the app or edit files, because… | not judged (new skill) | MUST | spec §4.5 ("children never drive the app and never edit files"); the brief is in `references/maintain.md`; the tool cannot see a subagent, so the rule carries it |
 | c7 | 141 | You MUST NOT edit the feature map to match broken behaviour, because… | not judged (new skill) | MUST | spec §4.5 critical invariant; `forge.py check-maintain` fails a feature whose documented behaviour changed while none of its anchors did, and `forge.py finding` is the sanctioned route |
+| c8 | 217 | You MUST NOT pass `--time` for a plan whose commands a human has not seen, such as an intake or idea plan, because… | not judged (1.2.0, gate-plan run, 2026-12-03) | MUST | spec 2026-12-03-forge-gate-plan-spec.md S1 and D2: `--time` runs the plan's commands on the machine, and only a human-seen plan may run; `gate_plan.py` refuses an intake or idea plan with exit 2 as a backstop, but a plain plan that no human has seen looks the same to the tool, so the rule carries it |
 
 ## release-conductor (14 candidates · 14 MUST · 0 SHOULD · 0 MAY · 0 plain · 0 departures)
 
