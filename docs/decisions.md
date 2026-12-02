@@ -29,3 +29,6 @@ sections; this file is the cross-spec log.
   `e57375b` (the executor's own `make gate` passed; the conductor did not verify it).
   Integration passed at `3a19dcb`, and PR #134 is open against this branch. How T16 lands is
   the owner's call. Source: advisor under the owner's delegation.
+- 2026-12-02: T16 lands as a follow-up PR (#135, branch `factory/ontology-step-audit-fixes`)
+  stacked on #134, with CI's `make gate` as the whole-gate proof. A one-task re-run was not
+  chosen. Source: owner.
