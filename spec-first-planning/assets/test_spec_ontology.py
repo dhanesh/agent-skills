@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit tests for the ## Ontology section (rules O1 and O2): ontology_grammar.py and its use in
+"""Unit tests for the ## Ontology section (rules O1, O2 and O3): ontology_grammar.py and its use in
 spec_lint.py — stdlib-only, offline, deterministic.
 
 Run standalone:  python3 spec-first-planning/assets/test_spec_ontology.py
@@ -102,19 +102,19 @@ class TestSpecLintOntology(_Base):
 
     def test_inv_id_gap_fails(self):
         body = FULL_SECTION.replace("- INV2:", "- INV3:")
-        issues = self.o1(with_ontology(self.base, body))
+        issues = self.o1(covered(with_ontology(self.base, body)))
         self.assertEqual(len(issues), 1, issues)
         self.assertIn("INV1..INV2 in order", issues[0])
         self.assertIn("got INV1, INV3", issues[0])
 
     def test_repeated_term_name_fails(self):
         body = FULL_SECTION + "- TERM Backend: a second definition (identity: n/a)\n"
-        issues = self.o1(with_ontology(self.base, body))
+        issues = self.o1(covered(with_ontology(self.base, body)))
         self.assertEqual(len(issues), 1, issues)
         self.assertIn("TERM name 'Backend' is declared 2 times", issues[0])
 
     def test_full_section_passes_in_every_mode(self):
-        t = with_ontology(self.base, FULL_SECTION)
+        t = covered(with_ontology(self.base, FULL_SECTION))
         for flags in ((), ("--converged",), ("--unattended",)):
             with self.subTest(flags=flags):
                 r = self.run_lint(t, *flags)
@@ -123,7 +123,7 @@ class TestSpecLintOntology(_Base):
                 self.assertTrue(r.stdout.splitlines()[-1].startswith("LINT_RESULT: PASS"))
 
     def test_parse_spec_exposes_the_section(self):
-        spec = spec_lint.parse_spec(with_ontology(self.base, FULL_SECTION))
+        spec = spec_lint.parse_spec(covered(with_ontology(self.base, FULL_SECTION)))
         onto = spec["ontology"]
         self.assertEqual([t["name"] for t in onto["terms"]], ["Backend", "Surface"])
         self.assertIsNone(spec_lint.parse_spec(self.base)["ontology"])
@@ -143,6 +143,17 @@ def with_covers(text, rnum, hint):
     raise AssertionError("no requirement R%d" % rnum)
 
 
+# The FULL_SECTION cells its NA line leaves open; covered() puts them in a hint on R4,
+# a requirement the O2 tests below do not touch, so those tests see O3 pass.
+OPEN_CELLS = ("Backend.memory x /api/pages, Backend.memory x session cookie, "
+              "Backend.file x reopen, Backend.file x /api/pages, Backend.file x session cookie")
+
+
+def covered(text):
+    """The spec with every open FULL_SECTION cell covered by a hint on R4."""
+    return with_covers(text, 4, OPEN_CELLS)
+
+
 class TestSpecLintO2(_Base):
     def o2(self, text, mode="unattended"):
         return [i for i in spec_lint.lint(text, mode) if i.startswith("O2:")]
@@ -156,7 +167,7 @@ class TestSpecLintO2(_Base):
         return issues[0]
 
     def test_positive_section_and_hints_pass(self):
-        t = with_covers(with_ontology(self.base, FULL_SECTION), 1,
+        t = with_covers(covered(with_ontology(self.base, FULL_SECTION)), 1,
                         "Backend.file x reopen, Backend.memory x /api/pages")
         t = with_covers(t, 2, "Backend.file x session cookie")
         self.assertEqual(spec_lint.lint(t, "unattended"), [])
@@ -164,7 +175,7 @@ class TestSpecLintO2(_Base):
         self.assertEqual(r.returncode, 0, r.stdout)
 
     def test_undefined_term_in_covers_fails_via_cli(self):
-        t = with_covers(with_ontology(self.base, FULL_SECTION), 1, "Proxy.alb x reopen")
+        t = with_covers(covered(with_ontology(self.base, FULL_SECTION)), 1, "Proxy.alb x reopen")
         for flags in ((), ("--converged",), ("--unattended",)):
             with self.subTest(flags=flags):
                 r = self.run_lint(t, *flags)
@@ -177,66 +188,173 @@ class TestSpecLintO2(_Base):
 
     def test_undefined_term_in_inv_terms_fails(self):
         body = FULL_SECTION.replace("(terms: Backend; kind: order", "(terms: Backend, Nope; kind: order")
-        self.one(with_ontology(self.base, body), "INV1 'terms:'", "'Nope', which is not a TERM")
+        self.one(covered(with_ontology(self.base, body)), "INV1 'terms:'", "'Nope', which is not a TERM")
 
     def test_undefined_varset_name_fails(self):
         body = FULL_SECTION + "- VARSET Proxy: alb, nginx over cookie\n"
-        self.one(with_ontology(self.base, body), "VARSET Proxy", "'Proxy', which is not a TERM")
+        self.one(covered(with_ontology(self.base, body)), "VARSET Proxy", "'Proxy', which is not a TERM")
 
     def test_undefined_std_name_fails(self):
         body = FULL_SECTION + "- STD Proxy: RFC 6265 (suite: none)\n"
-        self.one(with_ontology(self.base, body), "STD Proxy", "'Proxy', which is not a TERM")
+        self.one(covered(with_ontology(self.base, body)), "STD Proxy", "'Proxy', which is not a TERM")
 
     def test_undefined_na_name_fails(self):
         body = FULL_SECTION + "- NA Proxy.alb x reopen: no proxy on reopen\n"
-        self.one(with_ontology(self.base, body), "NA Proxy.alb x reopen",
+        self.one(covered(with_ontology(self.base, body)), "NA Proxy.alb x reopen",
                  "'Proxy', which is not a TERM")
 
     def test_names_are_case_sensitive(self):
         body = FULL_SECTION.replace("- STD Backend:", "- STD backend:")
-        self.one(with_ontology(self.base, body), "STD backend", "'backend', which is not a TERM")
+        self.one(covered(with_ontology(self.base, body)), "STD backend", "'backend', which is not a TERM")
 
     def test_unknown_variant_fails_in_na_and_covers(self):
         body = FULL_SECTION + "- NA Backend.sqlite x reopen: not built\n"
-        self.one(with_ontology(self.base, body), "variant 'sqlite' of 'Backend'",
+        self.one(covered(with_ontology(self.base, body)), "variant 'sqlite' of 'Backend'",
                  "variants: memory, file")
-        t = with_covers(with_ontology(self.base, FULL_SECTION), 3, "Backend.sqlite x reopen")
+        t = with_covers(covered(with_ontology(self.base, FULL_SECTION)), 3, "Backend.sqlite x reopen")
         self.one(t, "R3 [covers: ...]", "variant 'sqlite' of 'Backend'")
 
     def test_unknown_surface_fails_in_na_and_covers(self):
         body = FULL_SECTION + "- NA Backend.file x /api/nodes: not served\n"
-        self.one(with_ontology(self.base, body), "surface '/api/nodes' of 'Backend'",
+        self.one(covered(with_ontology(self.base, body)), "surface '/api/nodes' of 'Backend'",
                  "surfaces: reopen, /api/pages, session cookie")
-        t = with_covers(with_ontology(self.base, FULL_SECTION), 2, "Backend.file x cookie")
+        t = with_covers(covered(with_ontology(self.base, FULL_SECTION)), 2, "Backend.file x cookie")
         self.one(t, "R2 [covers: ...]", "surface 'cookie' of 'Backend'")
 
     def test_unknown_variant_and_surface_both_fail(self):
-        t = with_covers(with_ontology(self.base, FULL_SECTION), 1, "Backend.sqlite x cli")
+        t = with_covers(covered(with_ontology(self.base, FULL_SECTION)), 1, "Backend.sqlite x cli")
         self.assertEqual(len(self.o2(t)), 2)
 
     def test_cell_of_a_term_with_no_varset_fails(self):
-        t = with_covers(with_ontology(self.base, FULL_SECTION), 1, "Surface.a x b")
+        t = with_covers(covered(with_ontology(self.base, FULL_SECTION)), 1, "Surface.a x b")
         self.one(t, "'Surface' has no VARSET")
 
     def test_malformed_covers_entry_fails_o1(self):
-        t = with_covers(with_ontology(self.base, FULL_SECTION), 1, "Backend file")
+        t = with_covers(covered(with_ontology(self.base, FULL_SECTION)), 1, "Backend file")
         issues = spec_lint.lint(t, "unattended")
         self.assertEqual(len(issues), 1, issues)
         self.assertTrue(issues[0].startswith("O1: R1 [covers: ...] entry 'Backend file'"), issues)
 
     def test_covers_in_inline_code_is_prose(self):
-        t = with_ontology(self.base, FULL_SECTION).replace(
+        t = covered(with_ontology(self.base, FULL_SECTION)).replace(
             "- R1:", "- R1: see `[covers: Proxy.alb x reopen]` here;", 1)
         self.assertEqual(spec_lint.lint(t, "unattended"), [])
 
     def test_o2_runs_in_light_mode(self):
-        t = with_covers(with_ontology(self.base, FULL_SECTION), 1, "Proxy.alb x reopen")
+        t = with_covers(covered(with_ontology(self.base, FULL_SECTION)), 1, "Proxy.alb x reopen")
         self.assertEqual(len(self.o2(t, "light")), 1)
 
     def test_none_and_missing_section_skip_o2(self):
         t = with_covers(self.base, 1, "Proxy.alb x reopen")
         self.assertEqual(spec_lint.lint(t, "unattended"), [])
         self.assertEqual(spec_lint.lint(with_ontology(t, "- none\n"), "unattended"), [])
+
+
+# A two-variant, two-surface matrix: four cells, one surface name with a space.
+MATRIX_SECTION = """\
+- TERM Mode: how the tool runs (identity: mode flag)
+- VARSET Mode: batch, live over cli, web ui
+"""
+MODES = ((), ("--converged",), ("--unattended",))
+
+
+class TestSpecLintO3(_Base):
+    def o3(self, text, mode="unattended"):
+        return [i for i in spec_lint.lint(text, mode) if i.startswith("O3:")]
+
+    def matrix(self, extra=""):
+        """The 2x2 spec with three cells covered (R1, R2) and 'Mode.live x web ui' open."""
+        t = with_ontology(self.base, MATRIX_SECTION + extra)
+        t = with_covers(t, 1, "Mode.batch x cli, Mode.batch x web ui")
+        return with_covers(t, 2, "Mode.live x cli")
+
+    def test_uncovered_cell_fails_then_na_clears_it_via_cli(self):
+        bad, good = self.matrix(), self.matrix("- NA Mode.live x web ui: live mode has no UI\n")
+        for flags in MODES:
+            with self.subTest(flags=flags):
+                r = self.run_lint(bad, *flags)
+                self.assertEqual(r.returncode, 1, r.stdout)
+                fails = [ln for ln in r.stdout.splitlines() if ln.startswith("FAIL: ")]
+                self.assertEqual(len(fails), 1, r.stdout)
+                self.assertTrue(fails[0].startswith("FAIL: O3: cell 'Mode.live x web ui'"), fails)
+                self.assertIn("add '[covers: Mode.live x web ui]'", fails[0])
+                self.assertIn("'- NA Mode.live x web ui: <reason>'", fails[0])
+                r = self.run_lint(good, *flags)
+                self.assertEqual(r.returncode, 0, r.stdout)
+                self.assertTrue(r.stdout.splitlines()[-1].startswith("LINT_RESULT: PASS"),
+                                r.stdout)
+
+    def test_named_cell_is_pasteable(self):
+        issue = self.o3(self.matrix())[0]
+        name = issue.split("'")[1]
+        self.assertEqual(og.parse_cell(name), ("Mode", "live", "web ui"))
+
+    def test_a_hint_clears_the_cell(self):
+        t = with_covers(self.matrix(), 3, "Mode.live x web ui")
+        self.assertEqual(spec_lint.lint(t, "unattended"), [])
+
+    def test_fully_covered_passes_in_every_mode(self):
+        t = with_covers(self.matrix(), 3, "Mode.live x web ui")
+        for flags in MODES:
+            with self.subTest(flags=flags):
+                r = self.run_lint(t, *flags)
+                self.assertEqual(r.returncode, 0, r.stdout)
+                self.assertTrue(r.stdout.splitlines()[-1].startswith("LINT_RESULT: PASS"))
+
+    def test_every_uncovered_cell_is_named(self):
+        t = with_ontology(self.base, MATRIX_SECTION)
+        names = [i.split("'")[1] for i in self.o3(t)]
+        self.assertEqual(names, ["Mode.batch x cli", "Mode.batch x web ui",
+                                 "Mode.live x cli", "Mode.live x web ui"])
+
+    def test_covered_and_na_fails(self):
+        t = self.matrix("- NA Mode.live x web ui: no UI\n- NA Mode.batch x cli: not needed\n")
+        issues = spec_lint.lint(t, "unattended")
+        self.assertEqual(len(issues), 1, issues)
+        self.assertTrue(issues[0].startswith("O3: cell 'Mode.batch x cli' is covered by R1 "
+                                             "and also marked NA"), issues)
+        self.assertIn("remove the 'NA Mode.batch x cli' line", issues[0])
+
+    def test_covered_and_na_fails_via_cli(self):
+        t = self.matrix("- NA Mode.live x web ui: no UI\n- NA Mode.batch x cli: not needed\n")
+        for flags in MODES:
+            with self.subTest(flags=flags):
+                r = self.run_lint(t, *flags)
+                self.assertEqual(r.returncode, 1, r.stdout)
+                fails = [ln for ln in r.stdout.splitlines() if ln.startswith("FAIL: ")]
+                self.assertEqual(len(fails), 1, r.stdout)
+                self.assertTrue(fails[0].startswith("FAIL: O3: cell 'Mode.batch x cli'"), fails)
+
+    def test_cell_covered_by_two_requirements_passes(self):
+        t = with_covers(self.matrix(), 3, "Mode.live x web ui, Mode.batch x cli")
+        self.assertEqual(spec_lint.lint(t, "unattended"), [])
+
+    def test_double_na_fails(self):
+        t = self.matrix("- NA Mode.live x web ui: no UI\n- NA Mode.live x web ui: again\n")
+        issues = spec_lint.lint(t, "unattended")
+        self.assertEqual(len(issues), 1, issues)
+        self.assertTrue(issues[0].startswith("O3: cell 'Mode.live x web ui' has 2 NA lines"),
+                        issues)
+        self.assertIn("keep exactly one", issues[0])
+
+    def test_o3_runs_in_light_mode(self):
+        self.assertEqual(len(self.o3(self.matrix(), "light")), 1)
+
+    def test_bad_names_fail_only_o2(self):
+        for extra, hint in (("", "Proxy.alb x cli"),                    # bad hint name
+                            ("- NA Mode.dry x cli: nothing\n", None),  # bad NA variant
+                            ("- VARSET Proxy: alb, nginx over cli\n", None)):  # non-TERM VARSET
+            with self.subTest(extra=extra, hint=hint):
+                t = with_covers(self.matrix(extra), 3, "Mode.live x web ui")
+                if hint:
+                    t = with_covers(t, 4, hint)
+                issues = spec_lint.lint(t, "unattended")
+                self.assertEqual(len(issues), 1, issues)
+                self.assertTrue(issues[0].startswith("O2: "), issues)
+
+    def test_none_and_missing_section_skip_o3(self):
+        self.assertEqual(self.o3(with_ontology(self.base, "- none\n")), [])
+        self.assertEqual(self.o3(self.base), [])
 
 
 class TestGrammar(unittest.TestCase):

@@ -38,6 +38,10 @@ references/spec-template.md. This linter enforces the mechanical half of
       `[covers: <Name>.<variant> x <surface>, ...]` hint must be a TERM
       (case-sensitive), and every variant and surface an NA line or a hint
       names must be in that name's VARSET. Fails in every mode.
+  O3. (ontology, 2.9.0) Every cell `<Name>.<variant> x <surface>` of a VARSET
+      must be covered by one or more requirement `[covers: ...]` hints, or
+      marked by exactly one NA line, and no cell may be both. Cells of a
+      VARSET whose name O2 already failed are skipped. Fails in every mode.
 
   6-9. (always on, the Constrain + Anchor light pass) Constraints are typed
      bullets; every required truth has a known status, parent, constraint
@@ -1203,8 +1207,8 @@ def lint(text, mode="light"):
         issues.append("a spec with '## Idea' needs its '## External evidence (untrusted)' "
                       "section, as idea_request.py wrote it")
 
-    # O1-O2. The ## Ontology section's grammar and names (every mode; a missing
-    # section is a WARN).
+    # O1-O3. The ## Ontology section's grammar, names and matrix coverage (every
+    # mode; a missing section is a WARN).
     issues += lint_ontology(spec)
 
     # 6-9. Constrain + Anchor light pass: typed constraints, required truths,
@@ -1221,16 +1225,17 @@ def lint(text, mode="light"):
 
 
 def lint_ontology(spec):
-    """Rules O1 and O2 on the parsed ## Ontology section (every mode). A spec with no
-    section passes here; ontology_warnings() reports it; a '- none' section skips O2.
-    Later rules (O3-O5: matrix coverage, INV reqs, distinct values) add their checks
-    to this function."""
+    """Rules O1, O2 and O3 on the parsed ## Ontology section (every mode). A spec with
+    no section passes here; ontology_warnings() reports it; a '- none' section skips
+    O2 and O3. Later rules (O4-O5: INV reqs, distinct values) add their checks to
+    this function."""
     onto = spec["ontology"]
     if onto is None:
         return []
     issues = list(onto["errors"])
     if not onto["none"]:
         issues += _ontology_o2(spec, onto)
+        issues += _ontology_o3(spec, onto)
     return issues
 
 
@@ -1289,6 +1294,55 @@ def _ontology_o2(spec, onto):
         issues += [e.replace("O1: ", "O1: R%d " % num, 1) for e in errors]
         for cell in cells:
             issues += _o2_cell("R%d [covers: ...]" % num, cell, terms, varsets)
+    return issues
+
+
+def _cell_name(cell):
+    """'<Name>.<variant> x <surface>', the form a hint or an NA line takes."""
+    return "%s.%s x %s" % cell
+
+
+def _ontology_o3(spec, onto):
+    """Rule O3: every VARSET cell is covered by one or more [covers: ...] hints or has
+    exactly one NA line, and no cell is both. Only the cells of a VARSET whose name is
+    a TERM count; a hint or NA line for any other cell is O2's to report, so O3 skips
+    it rather than fail the same bad name twice."""
+    terms = {t["name"] for t in onto["terms"]}
+    cells = []  # declaration order: VARSET, then variant, then surface
+    for v in onto["varsets"]:
+        if v["name"] not in terms:
+            continue
+        for variant in v["variants"]:
+            for surface in v["surfaces"]:
+                cell = (v["name"], variant, surface)
+                if cell not in cells:
+                    cells.append(cell)
+    covered = {}  # cell -> requirement numbers whose hint covers it
+    for num, text in spec["requirements"]:
+        for cell in ontology_grammar.parse_covers(text)[0]:
+            reqs = covered.setdefault(cell, [])
+            if num not in reqs:
+                reqs.append(num)
+    na_count = {}
+    for na in onto["nas"]:
+        cell = (na["name"], na["variant"], na["surface"])
+        na_count[cell] = na_count.get(cell, 0) + 1
+    issues = []
+    for cell in cells:
+        name, reqs, nas = _cell_name(cell), covered.get(cell, []), na_count.get(cell, 0)
+        if not reqs and not nas:
+            issues.append("O3: cell '%s' is not covered and not marked NA — add '[covers: %s]' "
+                          "to the requirement that proves it, or add the bullet '- NA %s: "
+                          "<reason>' to '## %s'"
+                          % (name, name, name, ontology_grammar.SECTION))
+        if reqs and nas:
+            ids = ", ".join("R%d" % n for n in reqs)
+            issues.append("O3: cell '%s' is covered by %s and also marked NA — remove the "
+                          "'NA %s' line, or remove the cell from the [covers: ...] hint of %s"
+                          % (name, ids, name, ids))
+        if nas > 1:
+            issues.append("O3: cell '%s' has %d NA lines — keep exactly one 'NA %s: <reason>' "
+                          "line" % (name, nas, name))
     return issues
 
 
