@@ -76,3 +76,39 @@ systemic cause. Side branches that didn't bottom out as the root cause go to
 Contributing factors with their own evidence. The chain should read as a
 proof the next engineer can audit link by link — every arrow either cited or
 labeled inference.
+
+## Naming the ontology rule
+
+After the chain, fill the `## Ontology` section of the post-mortem. Put the
+failure in one of five categories. The categories come from a study of 55
+past bugs in five projects. About one bug in three was in category 1, 2 or 3.
+
+| Category | The failure | Ontology verdict |
+|---|---|---|
+| 1 | A term was undefined or ambiguous. | `Broke:` or `Missing:` |
+| 2 | A relation or invariant was violated, or checked in the wrong order. | `Broke:` or `Missing:` |
+| 3 | A completeness gap: "every kind of X has a Y" did not hold. | `Broke:` or `Missing:` |
+| 4 | The code did not conform to an external standard or a third-party contract. | `None: 4 — <reason>` |
+| 5 | An ordinary bug: platform, CI, concurrency or configuration. An ontology does not help. | `None: 5 — <reason>` |
+
+- **Category 4** means that a party outside the project owns the rule. Examples
+  are an RFC, a file format, a payment provider's API or a vendor SDK. The fix
+  is to conform to that rule. A spec cites such a standard with an `STD`
+  bullet, but the project does not own the rule, so the verdict is `None: 4`.
+- **Category 5** means that no term, relation or completeness rule would have
+  caught the failure. Examples are a race condition, a wrong CI cache key, an
+  expired certificate or a bad deploy setting. The verdict is `None: 5`.
+
+For categories 1 to 3, use `Broke:` when a spec or `docs/ontology.md` already
+stated the rule. Use `Missing:` when no rule existed. Write the proposal as one
+TERM, VARSET or INV bullet in the spec-first-planning Ontology grammar, for
+example:
+
+```text
+- Missing: INV1: a delivery id is unique per delivery (terms: Delivery; kind: identity; reqs: R1)
+```
+
+The linter rejects `None: 1`, `None: 2` and `None: 3`, because a failure in
+those categories needs a rule. It also rejects a `Missing:` bullet that the
+grammar cannot parse. The linter checks the form only. It does not open the
+file that a `Broke:` bullet names.

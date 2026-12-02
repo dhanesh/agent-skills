@@ -15,11 +15,18 @@ Structural checks (any failure -> non-zero exit):
   - Prevention: at least one `- [ ]` / `- [x]` checkbox item, and every
     bullet in the section is checkbox-style — an item you cannot phrase as
     a tickable box is not actionable and checkable.
+  - Ontology (only when a `## Ontology` section exists): exactly one bullet,
+    one of `- Broke: <INV id or TERM name> (<path>)`, `- Missing: <a TERM,
+    VARSET or INV bullet that ontology_grammar.py parses>` or `- None: <4|5>
+    — <reason>` (an ASCII "-" or "--" also works as the dash). Form only:
+    the lint does not open the file that a Broke: bullet names.
 
 Warnings (reported, never fail the run):
   - blame-y phrasing ("human error", "should have known", ...). A blameless
     post-mortem names systemic causes, not people; each warning is a prompt
     to reframe, left to judgment because quoted text can be legitimate.
+  - no `## Ontology` section: one WARN line. A post-mortem written before
+    the section existed still passes.
 
 Fenced code blocks are ignored entirely, so example snippets can contain
 headings or bullets without confusing the linter.
@@ -30,8 +37,12 @@ Output protocol: one `LINT: <name> - PASS|FAIL (<detail>)` line per check,
 Exit 0 iff every structural check passed. Stdlib-only, offline, deterministic.
 """
 
+import os
 import re
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ontology_grammar  # noqa: E402  (vendored byte-for-byte from spec-first-planning)
 
 REQUIRED_SECTIONS = (
     "Summary",
@@ -199,6 +210,99 @@ def _find(sections, name):
     return None
 
 
+ONTOLOGY_SECTION = ontology_grammar.SECTION  # "Ontology"
+ONTOLOGY_CHECK = "ontology: one Broke/Missing/None bullet in `## Ontology`"
+_VERDICT_RE = re.compile(r"^(broke|missing|none)\s*:\s*(.*)$", re.IGNORECASE)
+_BROKE_RE = re.compile(r"^(\S+)\s*\(\s*(.*?)\s*\)$")
+_INV_ID_RE = re.compile(r"INV[1-9][0-9]*")
+# "<4|5> <dash> <reason>": an em dash, an en dash, "--" or "-" all separate.
+_NONE_RE = re.compile(r"^(\S+?)\s*(?:\u2014|\u2013|--|-)\s*(.*)$")
+_MISSING_KINDS = ("term", "varset", "inv")
+_ONTOLOGY_FORMS = ("`- Broke: <INV id or TERM name> (<spec or docs/ontology.md path>)`, "
+                   "`- Missing: <a TERM, VARSET or INV bullet>` or "
+                   "`- None: <4|5> \u2014 <reason>`")
+
+
+def _placeholder(text):
+    """True if `text` is still an unfilled `<...>` template placeholder."""
+    t = text.strip()
+    return t.startswith("<") and t.endswith(">")
+
+
+def _check_broke(rest):
+    m = _BROKE_RE.match(rest)
+    if not m or not m.group(2):
+        return ("Broke: bullet is malformed: write `- Broke: <INV id or TERM "
+                "name> (<spec or docs/ontology.md path>)`")
+    name = m.group(1)
+    if not (_INV_ID_RE.fullmatch(name) or ontology_grammar.NAME_RE.fullmatch(name)):
+        return ("Broke: names %r, which is not an INV<n> id or a TERM name "
+                "(a letter, then letters, digits, '_' or '-')" % name)
+    if _placeholder(m.group(2)):
+        return "Broke: path is an unfilled placeholder: name the spec or docs/ontology.md file"
+    return None
+
+
+def _check_missing(rest):
+    if not rest.strip():
+        return "Missing: bullet is empty: write a TERM, VARSET or INV bullet after `Missing: `"
+    entry, errors = ontology_grammar.parse_bullet(rest)
+    if errors:
+        return ("Missing: bullet does not parse with the ontology grammar: %s "
+                "(keep the whole bullet on one line: the lint reads only the bullet "
+                "line, so a wrapped bullet loses its end)" % errors[0])
+    if entry is None or entry["kind"] not in _MISSING_KINDS:
+        return ("Missing: proposes a %s bullet; propose a TERM, VARSET or INV bullet "
+                "instead" % (entry["kind"].upper() if entry else "unknown"))
+    return None
+
+
+def _check_none(rest):
+    m = _NONE_RE.match(rest)
+    if not m:
+        return ("None: bullet is malformed: write `- None: <4|5> \u2014 <reason>` "
+                "(4 = external standard or third-party contract, 5 = ordinary bug; "
+                "see references/five-whys.md)")
+    category, reason = m.group(1), m.group(2).strip()
+    if category not in ("4", "5"):
+        return ("None: names category %r; only 4 (external standard or third-party "
+                "contract) or 5 (ordinary bug) mean no ontology rule applies; for "
+                "categories 1-3 write a Broke: or Missing: bullet instead" % category)
+    if not reason or _placeholder(reason):
+        return "None: %s has no reason: say in one line why no ontology rule applies" % category
+    return None
+
+
+def _check_ontology(body):
+    """(ok, detail) for a present `## Ontology` section body."""
+    bullets = [(n, line) for n, line in body if BULLET_RE.match(line)]
+    if len(bullets) != 1:
+        return False, ("`## %s` holds %d bullets; keep exactly one of %s"
+                       % (ONTOLOGY_SECTION, len(bullets), _ONTOLOGY_FORMS))
+    n, line = bullets[0]
+    text = " ".join(re.sub(r"^\s*[-*+]\s+", "", line).split())
+    m = _VERDICT_RE.match(text)
+    if not m:
+        return False, ("`## %s` bullet on line %d is not Broke:, Missing: or None:; "
+                       "write one of %s" % (ONTOLOGY_SECTION, n, _ONTOLOGY_FORMS))
+    label, rest = m.group(1).lower(), m.group(2).strip()
+    error = {"broke": _check_broke, "missing": _check_missing,
+             "none": _check_none}[label](rest)
+    if error:
+        return False, "`## %s` line %d: %s" % (ONTOLOGY_SECTION, n, error)
+    return True, "%s: verdict on line %d" % (label.capitalize(), n)
+
+
+def ontology_warnings(text):
+    """Advisory WARN lines, never a lint failure: exactly one when the
+    post-mortem has no `## Ontology` section. A hard fail would break every
+    post-mortem written before the section existed."""
+    if _find(_sections(_visible_lines(text)), ONTOLOGY_SECTION) is not None:
+        return []
+    return ["post-mortem has no `## %s` section - add one bullet: %s"
+            % (ONTOLOGY_SECTION, _ONTOLOGY_FORMS)]
+
+
 def lint_text(text):
     """Return (checks, warnings).
 
@@ -341,6 +445,13 @@ def lint_text(text):
                            % ", ".join(str(n) for n in bare))
             checks.append((own_name, not bare, detail))
 
+    # Ontology: checked only when the section exists (absent -> one WARN,
+    # see ontology_warnings).
+    onto = _find(sections, ONTOLOGY_SECTION)
+    if onto is not None:
+        ok, detail = _check_ontology(onto)
+        checks.append((ONTOLOGY_CHECK, ok, detail))
+
     # Blameless advisory: warn, never fail.
     for lineno, line in vlines:
         m = BLAME_RE.search(line)
@@ -364,6 +475,8 @@ def run(path):
     for lineno, phrase in warnings:
         print("WARN: blame-y phrasing on line %d: %r "
               "- name the systemic cause, not a person" % (lineno, phrase))
+    for warn in ontology_warnings(text):
+        print("WARN: %s" % warn)
     passed = sum(1 for _, ok, _ in checks if ok)
     total = len(checks)
     verdict = "PASS" if passed == total else "FAIL"

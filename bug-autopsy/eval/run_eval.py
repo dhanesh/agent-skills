@@ -6,7 +6,9 @@ are written to a tempdir and pushed through the shipped linter exactly as the
 workflow's verify-and-repair step runs it (python3 assets/postmortem_lint.py
 <file>), grading exit codes and output lines. Known-bad negatives are
 mandatory and included: a missing Root cause section, a 1-level why chain,
-and a timeline without timestamps must all be rejected. The shipped template
+and a timeline without timestamps must all be rejected, and so must a
+malformed Ontology verdict (a Missing: bullet the grammar cannot parse,
+`None: 3`, two verdict bullets). The shipped template
 is also graded for usability: with its placeholders filled it must lint
 clean. Offline, deterministic, stdlib-only, no repo writes.
 """
@@ -212,6 +214,43 @@ We noticed.
               "`unknown yet`)",
               r.returncode != 0 and "cites evidence - FAIL" in r.stdout,
               "exit %d" % r.returncode)
+
+        # Ontology section (R10): exactly one Broke:/Missing:/None: bullet.
+        def with_ontology(bullets):
+            return GOOD + "\n## Ontology\n\n" + bullets + "\n"
+
+        def ontology_fail(r):
+            return (r.returncode == 1 and "POSTMORTEM_LINT: FAIL" in r.stdout
+                    and any(ln.startswith("LINT: ontology") and "FAIL" in ln
+                            and "Ontology" in ln for ln in r.stdout.splitlines()))
+
+        r = lint(tmp, "pm_valid.md", with_ontology(
+            "- Missing: INV1: a delivery id is unique per delivery "
+            "(terms: Delivery; kind: identity; reqs: R1)"))
+        check("Ontology: a Missing: bullet in the ontology grammar passes",
+              r.returncode == 0 and "POSTMORTEM_LINT: PASS" in r.stdout
+              and "WARN" not in r.stdout, "exit %d" % r.returncode)
+
+        r = lint(tmp, "pm_bad_missing.md", with_ontology(
+            "- Missing: this is not a bullet in the grammar"))
+        check("negative: Ontology Missing: bullet the grammar cannot parse fails",
+              ontology_fail(r), "exit %d" % r.returncode)
+
+        r = lint(tmp, "pm_bad_none.md", with_ontology("- None: 3 — reason"))
+        check("negative: Ontology `None: 3` fails (only 4 or 5 mean no rule)",
+              ontology_fail(r), "exit %d" % r.returncode)
+
+        r = lint(tmp, "pm_two.md", with_ontology(
+            "- Broke: INV2 (docs/ontology.md)\n- None: 5 — a CI cache key was wrong"))
+        check("negative: Ontology section with two verdict bullets fails",
+              ontology_fail(r), "exit %d" % r.returncode)
+
+        r = lint(tmp, "pm_absent.md", GOOD)
+        warns = [ln for ln in r.stdout.splitlines() if ln.startswith("WARN:")]
+        check("no Ontology section: one WARN line, lint still passes",
+              r.returncode == 0 and "POSTMORTEM_LINT: PASS" in r.stdout
+              and len(warns) == 1 and "Ontology" in warns[0],
+              "exit %d, %d WARN" % (r.returncode, len(warns)))
 
         # Template usability: placeholders filled -> lint-clean.
         with open(TEMPLATE, encoding="utf-8") as f:
