@@ -8,6 +8,7 @@ Each report records how one branch changed the behaviour of the skills it touche
 
 ### bug-autopsy
 
+- 2026-12-02 [factory/domain-ontology-step-in-planning-and-autopsy-then-a-documentation-audit-run-2--T14](2026-12-02-factory-domain-ontology-step-in-planning-and-autopsy-then-a-documentation-audit-run-2-t14.md): improved, 1 improved of 5 rows, eval PASS 10/10 → PASS 15/15
 - 2026-11-06 [factory/run2-base](2026-11-06-factory-run2-base.md): held, 0 improved of 4 rows, eval PASS 10/10 → PASS 10/10
 
 ### context-hygiene-kit
@@ -27,6 +28,7 @@ Each report records how one branch changed the behaviour of the skills it touche
 
 ### factory-pipeline
 
+- 2026-12-02 [factory/domain-ontology-step-in-planning-and-autopsy-then-a-documentation-audit-run-2--T14](2026-12-02-factory-domain-ontology-step-in-planning-and-autopsy-then-a-documentation-audit-run-2-t14.md): improved, 1 improved of 12 rows, eval PASS 55/55 → PASS 55/55
 - 2026-11-07 [factory/run4-base](2026-11-07-factory-run4-base.md): improved, 2 improved of 11 rows, eval PASS 54/54 → PASS 55/55
 - 2026-11-06 [factory/run2-base](2026-11-06-factory-run2-base.md): improved, 7 improved of 7 rows, eval PASS 7/7 → PASS 54/54
 
@@ -76,6 +78,7 @@ Each report records how one branch changed the behaviour of the skills it touche
 
 ### spec-first-planning
 
+- 2026-12-02 [factory/domain-ontology-step-in-planning-and-autopsy-then-a-documentation-audit-run-2--T14](2026-12-02-factory-domain-ontology-step-in-planning-and-autopsy-then-a-documentation-audit-run-2-t14.md): improved, 5 improved of 16 rows, eval PASS 74/74 → PASS 81/81
 - 2026-11-06 [factory/run2-base](2026-11-06-factory-run2-base.md): improved, 3 improved of 11 rows, eval PASS 74/74 → PASS 74/74
 - 2026-11-01 [docs/forge-proof-docs-and-ab-report](2026-11-01-docs-forge-proof-docs-and-ab-report.md): held, 0 improved of 8 rows, eval PASS 74/74 → PASS 74/74
 
@@ -102,6 +105,7 @@ Each report records how one branch changed the behaviour of the skills it touche
 
 ## All reports
 
+- 2026-12-02 [factory/domain-ontology-step-in-planning-and-autopsy-then-a-documentation-audit-run-2--T14](2026-12-02-factory-domain-ontology-step-in-planning-and-autopsy-then-a-documentation-audit-run-2-t14.md): `AB_RESULT: PASS`, 3 skill(s)
 - 2026-11-25 [docs/jev-block-trim](2026-11-25-docs-jev-block-trim.md): `AB_RESULT: PASS`, 1 skill(s)
 - 2026-11-07 [factory/run5-base](2026-11-07-factory-run5-base.md): `AB_RESULT: PASS`, 12 skill(s)
 - 2026-11-07 [factory/run4-base](2026-11-07-factory-run4-base.md): `AB_RESULT: PASS`, 4 skill(s)

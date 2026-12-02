@@ -25,6 +25,27 @@ not the solution.>
 - B1 [invariant]: <business/technical/UX/security/operational constraint>
 - T1 [boundary]: <another constraint>
 
+## Ontology
+<!-- Also the Constrain step. Ask: does this change add or touch a concept
+     with two or more kinds? (backends, adapters, proxies, principal kinds,
+     tenants, providers, entry points, config surfaces). If no, keep the
+     single bullet "- none". If yes, replace it with TERM, VARSET, NA, INV<n>
+     and STD bullets, and add a "[covers: <Name>.<variant> x <surface>, ...]"
+     hint to each requirement that proves a cell. Every VARSET cell needs a
+     covering requirement or one NA line (rule O3); every INV names its
+     requirements in reqs: (rule O4). Example (put "- " before each line;
+     the lines here have none, so the linter does not read them):
+       TERM Backend: a storage engine that holds the graph (identity: backend id; values: memory | file; standard: none)
+       VARSET Backend: memory, file over reopen, query
+       NA Backend.memory x reopen: a memory backend has no state to reopen
+       INV1: Node order is the same on every backend (terms: Backend; kind: order; reqs: R1)
+       STD Backend: <standard the term follows> (suite: <conformance suite or none>)
+     With that example, a requirement carries a hint such as
+     "[covers: Backend.file x reopen, Backend.memory x query, Backend.file x query]".
+     Grammar and rules O1 to O5: references/spec-format.md, "Ontology
+     section". -->
+- none
+
 ## Required truths
 <!-- The Anchor step: work backwards from the outcome asking "what must be
      TRUE?". One bullet per required truth: "- RT<n> [<status>]: <statement>
@@ -49,7 +70,9 @@ not the solution.>
      it proves), "[proof: <what an agent can drive and see>]" (never "tests
      pass" or "builds clean") and an independence marker, "[parallel-safe]"
      or "[after: R<n>, ...]". A requirement with no observable proof is not
-     ready to run unattended: plan it attended. -->
+     ready to run unattended: plan it attended. Optional:
+     "[covers: <Name>.<variant> x <surface>, ...]" names the ## Ontology
+     cells this requirement proves. -->
 - R1: <single testable "must" statement>
 - R2: <single testable "must" statement>
 

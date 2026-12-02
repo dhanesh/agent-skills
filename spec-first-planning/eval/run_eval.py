@@ -29,8 +29,12 @@ with hostile evidence into a request skeleton and checks that the evidence adds 
 section, criterion, command or idea slug (NEGATIVE), that a wrong-kind envelope and a
 decision that is not go each exit 2 (NEGATIVE), that an envelope that hides its verdict
 behind override false exits 2 (NEGATIVE), that an override go is shown under the
-heading, and that the plan prints IDEA: and names the slug in `ideas`. Stdlib-only,
-offline, no repo writes.
+heading, and that the plan prints IDEA: and names the slug in `ideas`. The ontology arm
+(2.9.0) checks that a complete ## Ontology section passes --unattended lint, that a missing
+cell, a cell both covered and NA, an INV with no reqs, an undefined term in [covers: ...]
+and a single-value TERM each fail with exactly one FAIL line from the right rule (O3, O3,
+O4, O2, O5) naming the defect (NEGATIVE), and that a spec with no section passes with one
+WARN. Stdlib-only, offline, no repo writes.
 """
 
 import json
@@ -749,6 +753,69 @@ def idea_arm():
         shutil.rmtree(root, ignore_errors=True)
 
 
+# ── Ontology arm (2.9.0): rules O1-O5 on a ## Ontology section. Every fixture is FULL
+# (which passes --unattended lint) plus one section, so only the ontology defect can fail it.
+ONTOLOGY = """\
+- TERM Format: an export file format (identity: format id; values: csv | tsv)
+- VARSET Format: csv, tsv over download, api
+- NA Format.tsv x api: the api serves csv only
+- INV1: Every format keeps every row (terms: Format; kind: completeness; reqs: R1)
+"""
+ONTOLOGY_COVERS = "Format.csv x download, Format.csv x api, Format.tsv x download"
+
+
+def onto_spec(section=ONTOLOGY, covers=ONTOLOGY_COVERS):
+    """FULL with a ## Ontology section before ## Requirements and a [covers: ...] hint
+    at the end of R1's bullet."""
+    r1 = next(ln for ln in FULL.splitlines() if ln.startswith("- R1: The export must"))
+    text = FULL.replace(r1, "%s [covers: %s]" % (r1, covers), 1)
+    return text.replace("## Requirements\n", "## Ontology\n%s\n## Requirements\n" % section, 1)
+
+
+def ontology_arm():
+    def run(text):
+        r = _lint(text, "--unattended")
+        fails = [ln for ln in r.stdout.splitlines() if ln.startswith("FAIL: ")]
+        warns = [ln for ln in r.stdout.splitlines() if ln.startswith("WARN: ")]
+        return r, fails, warns
+
+    def one_fail(name, text, rule, *needles):
+        """A NEGATIVE fixture: exit 1 with exactly one FAIL line, from `rule`, naming
+        every needle — so the fixture cannot pass for another reason."""
+        r, fails, _ = run(text)
+        ok = (r.returncode == 1 and len(fails) == 1
+              and fails[0].startswith("FAIL: %s:" % rule)
+              and all(n in fails[0] for n in needles))
+        check("ontology: " + name, ok, fails[0][:110] if len(fails) == 1 else "fails=%s" % fails)
+
+    r, fails, warns = run(onto_spec())
+    check("ontology: a complete section (every cell covered or NA) passes --unattended",
+          r.returncode == 0 and not fails and not warns
+          and "LINT_RESULT: PASS" in r.stdout, r.stdout.strip()[-80:])
+
+    one_fail("negative: a cell neither covered nor NA fails O3 and names the cell",
+             onto_spec(covers="Format.csv x download, Format.csv x api"),
+             "O3", "'Format.tsv x download'", "not covered and not marked NA")
+    one_fail("negative: a cell both covered and NA fails O3 and names the cell",
+             onto_spec(covers=ONTOLOGY_COVERS + ", Format.tsv x api"),
+             "O3", "'Format.tsv x api'", "also marked NA")
+    one_fail("negative: an INV with no reqs fails O4 and names the INV",
+             onto_spec(section=ONTOLOGY.replace("; reqs: R1)", ")")),
+             "O4", "INV1 names no requirement")
+    one_fail("negative: an undefined term in [covers: ...] fails O2 and names the term",
+             onto_spec(covers=ONTOLOGY_COVERS + ", Fmt.csv x download"),
+             "O2", "names 'Fmt', which is not a TERM")
+    one_fail("negative: a TERM with a single value fails O5 and names the TERM",
+             onto_spec(section=ONTOLOGY.replace("values: csv | tsv", "values: csv")),
+             "O5", "TERM Format has 1 distinct value")
+
+    r, fails, warns = run(FULL)
+    check("ontology: an unattended spec with no Ontology section passes with one WARN",
+          r.returncode == 0 and not fails and len(warns) == 1
+          and "'## Ontology'" in warns[0] and "LINT_RESULT: PASS" in r.stdout,
+          "warns=%d" % len(warns))
+
+
 def main():
     tmp = tempfile.mkdtemp(prefix="sfp-eval-")
     env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
@@ -942,6 +1009,7 @@ def main():
         waves_arm()
         intake_arm()
         idea_arm()
+        ontology_arm()
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

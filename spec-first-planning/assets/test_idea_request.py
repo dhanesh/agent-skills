@@ -640,7 +640,8 @@ class TestNoIdeaIsByteIdentical(unittest.TestCase):
                 f.write(FULL)
             self.assertEqual(test_intake_request._sha(run(SPEC_TO_TASKS, path).stdout.encode()),
                              self.pin("tasks-stdout", "FULL"))
-            self.assertEqual(test_intake_request._sha(run(SPEC_LINT, path).stdout.encode()),
+            self.assertEqual(test_intake_request._sha(
+                test_intake_request.without_ontology_warn(run(SPEC_LINT, path).stdout).encode()),
                              self.pin("lint-stdout", "FULL"))
         finally:
             shutil.rmtree(d, ignore_errors=True)
