@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit tests for the ## Ontology section (rules O1, O2 and O3): ontology_grammar.py and its use in
+"""Unit tests for the ## Ontology section (rules O1-O5): ontology_grammar.py and its use in
 spec_lint.py — stdlib-only, offline, deterministic.
 
 Run standalone:  python3 spec-first-planning/assets/test_spec_ontology.py
@@ -355,6 +355,86 @@ class TestSpecLintO3(_Base):
     def test_none_and_missing_section_skip_o3(self):
         self.assertEqual(self.o3(with_ontology(self.base, "- none\n")), [])
         self.assertEqual(self.o3(self.base), [])
+
+
+class TestSpecLintO4O5(_Base):
+    def full(self, body=FULL_SECTION):
+        return covered(with_ontology(self.base, body))
+
+    def rule(self, text, prefix, mode="unattended"):
+        return [i for i in spec_lint.lint(text, mode) if i.startswith(prefix)]
+
+    def test_full_section_passes_o4_and_o5(self):
+        self.assertEqual(spec_lint.lint(self.full(), "unattended"), [])
+
+    def test_inv_with_no_reqs_fails_o4(self):
+        for old, new in (("; reqs: R1, R2)", ")"), ("; reqs: R1, R2)", "; reqs: )")):
+            with self.subTest(new=new):
+                issues = spec_lint.lint(self.full(FULL_SECTION.replace(old, new)), "unattended")
+                self.assertEqual(len(issues), 1, issues)
+                self.assertTrue(issues[0].startswith("O4: INV1 names no requirement in 'reqs:'"),
+                                issues)
+                self.assertIn("add 'reqs: R<k>, ...'", issues[0])
+
+    def test_inv_with_unknown_req_fails_o4(self):
+        body = FULL_SECTION.replace("reqs: R1, R2)", "reqs: R1, R99)")
+        issues = spec_lint.lint(self.full(body), "unattended")
+        self.assertEqual(len(issues), 1, issues)
+        self.assertTrue(issues[0].startswith("O4: INV1 'reqs:' names R99, which is not a "
+                                             "requirement"), issues)
+        self.assertIn("R1, R2, R3", issues[0])
+
+    def test_inv_with_known_reqs_passes(self):
+        body = FULL_SECTION.replace("reqs: R1, R2)", "reqs: R4, R16)")
+        self.assertEqual(self.rule(self.full(body), "O4:"), [])
+
+    def test_single_value_term_fails_o5(self):
+        body = FULL_SECTION.replace("values: memory | file", "values: memory")
+        issues = spec_lint.lint(self.full(body), "unattended")
+        self.assertEqual(len(issues), 1, issues)
+        self.assertTrue(issues[0].startswith("O5: TERM Backend has 1 distinct value"), issues)
+        self.assertIn("list two or more distinct values", issues[0])
+
+    def test_repeated_value_fails_o5(self):
+        for values, needle in (("memory | memory", "has 1 distinct value"),
+                               ("memory | file | memory", "repeats value 'memory'")):
+            with self.subTest(values=values):
+                body = FULL_SECTION.replace("values: memory | file", "values: " + values)
+                issues = spec_lint.lint(self.full(body), "unattended")
+                self.assertEqual(len(issues), 1, issues)
+                self.assertTrue(issues[0].startswith("O5: TERM Backend"), issues)
+                self.assertIn(needle, issues[0])
+
+    def test_two_distinct_values_pass(self):
+        self.assertEqual(self.rule(self.full(), "O5:"), [])
+
+    def test_term_without_values_passes(self):
+        body = FULL_SECTION.replace("; values: memory | file", "")
+        self.assertEqual(spec_lint.lint(self.full(body), "unattended"), [])
+
+    def test_empty_value_is_o1_only(self):
+        body = FULL_SECTION.replace("values: memory | file", "values: memory | ")
+        issues = spec_lint.lint(self.full(body), "unattended")
+        self.assertEqual(len(issues), 1, issues)
+        self.assertTrue(issues[0].startswith("O1: "), issues)
+
+    def test_none_skips_o4_and_o5(self):
+        t = with_ontology(self.base, "- none\n")
+        self.assertEqual(self.rule(t, "O4:") + self.rule(t, "O5:"), [])
+
+    def test_o4_and_o5_fail_via_cli_in_every_mode(self):
+        body = (FULL_SECTION.replace("; reqs: R1, R2)", ")")
+                .replace("values: memory | file", "values: memory"))
+        t = self.full(body)
+        for flags in MODES:
+            with self.subTest(flags=flags):
+                r = self.run_lint(t, *flags)
+                self.assertEqual(r.returncode, 1, r.stdout)
+                fails = [ln for ln in r.stdout.splitlines() if ln.startswith("FAIL: ")]
+                self.assertEqual(len(fails), 2, r.stdout)
+                self.assertTrue(any(f.startswith("FAIL: O4: INV1") for f in fails), fails)
+                self.assertTrue(any(f.startswith("FAIL: O5: TERM Backend") for f in fails), fails)
+                self.assertTrue(r.stdout.splitlines()[-1].startswith("LINT_RESULT: FAIL"))
 
 
 class TestGrammar(unittest.TestCase):

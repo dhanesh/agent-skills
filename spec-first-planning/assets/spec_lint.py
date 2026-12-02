@@ -42,6 +42,12 @@ references/spec-template.md. This linter enforces the mechanical half of
       must be covered by one or more requirement `[covers: ...]` hints, or
       marked by exactly one NA line, and no cell may be both. Cells of a
       VARSET whose name O2 already failed are skipped. Fails in every mode.
+  O4. (ontology, 2.9.0) Every INV must name one or more requirements in
+      `reqs: R<k>, ...`, and each id must be a known requirement. A missing or
+      empty `reqs:` and an unknown id both fail in every mode.
+  O5. (ontology, 2.9.0) A TERM with `values:` must hold two or more distinct
+      values, and no value may repeat (values are disjoint). A TERM with no
+      `values:` passes. Fails in every mode.
 
   6-9. (always on, the Constrain + Anchor light pass) Constraints are typed
      bullets; every required truth has a known status, parent, constraint
@@ -1207,8 +1213,8 @@ def lint(text, mode="light"):
         issues.append("a spec with '## Idea' needs its '## External evidence (untrusted)' "
                       "section, as idea_request.py wrote it")
 
-    # O1-O3. The ## Ontology section's grammar, names and matrix coverage (every
-    # mode; a missing section is a WARN).
+    # O1-O5. The ## Ontology section's grammar, names, matrix coverage, INV
+    # requirements and distinct TERM values (every mode; a missing section is a WARN).
     issues += lint_ontology(spec)
 
     # 6-9. Constrain + Anchor light pass: typed constraints, required truths,
@@ -1225,10 +1231,9 @@ def lint(text, mode="light"):
 
 
 def lint_ontology(spec):
-    """Rules O1, O2 and O3 on the parsed ## Ontology section (every mode). A spec with
-    no section passes here; ontology_warnings() reports it; a '- none' section skips
-    O2 and O3. Later rules (O4-O5: INV reqs, distinct values) add their checks to
-    this function."""
+    """Rules O1-O5 on the parsed ## Ontology section (every mode). A spec with no
+    section passes here; ontology_warnings() reports it; a '- none' section skips
+    O2-O5."""
     onto = spec["ontology"]
     if onto is None:
         return []
@@ -1236,6 +1241,8 @@ def lint_ontology(spec):
     if not onto["none"]:
         issues += _ontology_o2(spec, onto)
         issues += _ontology_o3(spec, onto)
+        issues += _ontology_o4(spec, onto)
+        issues += _ontology_o5(onto)
     return issues
 
 
@@ -1343,6 +1350,52 @@ def _ontology_o3(spec, onto):
         if nas > 1:
             issues.append("O3: cell '%s' has %d NA lines — keep exactly one 'NA %s: <reason>' "
                           "line" % (name, nas, name))
+    return issues
+
+
+def _ontology_o4(spec, onto):
+    """Rule O4: every INV names one or more known requirements in 'reqs:'. A missing
+    'reqs:' key parses cleanly (O1 allows it), so O4 owns both a missing and an
+    empty list."""
+    known = sorted({n for n, _ in spec["requirements"]})
+    known_text = ", ".join("R%d" % n for n in known) or "(no requirement defined)"
+    issues = []
+    for inv in onto["invs"]:
+        if not inv["reqs"]:
+            issues.append("O4: %s names no requirement in 'reqs:' — add 'reqs: R<k>, ...' "
+                          "naming the requirements whose checks prove it (known: %s)"
+                          % (inv["id"], known_text))
+            continue
+        for num in inv["reqs"]:
+            if num not in known:
+                issues.append("O4: %s 'reqs:' names R%d, which is not a requirement — fix the "
+                              "id to one of: %s, or add requirement R%d"
+                              % (inv["id"], num, known_text, num))
+    return issues
+
+
+def _ontology_o5(onto):
+    """Rule O5: a TERM with 'values:' holds two or more distinct values and repeats
+    none of them (values are disjoint). A TERM with no 'values:' passes. A list with
+    an empty value is O1's to report, so O5 skips it."""
+    issues = []
+    for term in onto["terms"]:
+        values = term["values"]
+        if values is None or any(not v for v in values):
+            continue
+        distinct = list(dict.fromkeys(values))
+        if len(distinct) < 2:
+            issues.append("O5: TERM %s has %d distinct value%s in 'values:' (%s) — list two or "
+                          "more distinct values as 'values: <v1> | <v2>', or drop 'values:' "
+                          "when the term has no fixed set"
+                          % (term["name"], len(distinct), "" if len(distinct) == 1 else "s",
+                             " | ".join(values)))
+            continue
+        dups = [v for v in distinct if values.count(v) > 1]
+        if dups:
+            issues.append("O5: TERM %s repeats value %s in 'values:' — values are disjoint, "
+                          "so keep each value once"
+                          % (term["name"], ", ".join("'%s'" % d for d in dups)))
     return issues
 
 
