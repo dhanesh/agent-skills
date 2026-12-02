@@ -13,6 +13,7 @@ The section holds either the single bullet `- none`, or bullets of these forms:
   NA <Name>.<variant> x <surface>: <reason>
   INV<n>: <statement> (terms: <Name>, ...; kind: <kind>; reqs: R<k>, ...)
   STD <Name>: <standard> (suite: <conformance suite or none>)
+  USE <Name>[: <variant>[, ...] over <surface>[, ...]]
 
 `values:` and `standard:` are optional on a TERM; `identity:` is required. On an
 INV, `terms:` and `kind:` are required and `reqs:` may be absent or empty.
@@ -23,6 +24,12 @@ from the closed set. The cross-reference rules are deliberately left to the
 caller (spec_lint.py O2-O5): an undefined name (O2), an uncovered or doubly
 marked cell (O3), an INV with no `reqs:` (O4) and a `values:` list with fewer
 than two distinct values (O5) all parse cleanly here.
+
+A USE bullet imports a name from a durable ontology file (spec_lint.py
+--ontology <file>): `USE <Name>` imports the TERM, and `USE <Name>: <variants>
+over <surfaces>` also imports that subset of the name's VARSET. This module checks
+only its syntax and that each name has one USE bullet; spec_lint.py resolves the
+name against the durable file (rule O6).
 
 A requirement may carry a trailing `[covers: <Name>.<variant> x <surface>, ...]`
 hint; parse_covers() parses it with the same cell grammar as an NA bullet. A
@@ -48,6 +55,8 @@ _VARSET_RE = re.compile(r"^VARSET\s+(\S+?)\s*:\s*(.+?)\s+over\s+(.+)$", re.IGNOR
 _NA_RE = re.compile(r"^NA\s+(.+?)\s*:\s+(.*)$", re.IGNORECASE)
 _INV_RE = re.compile(r"^INV([0-9]+)\s*:\s*(.*)\(\s*(terms\s*:.*)\)\s*$", re.IGNORECASE)
 _STD_RE = re.compile(r"^STD\s+(\S+?)\s*:\s*(.*)\(\s*(suite\s*:.*)\)\s*$", re.IGNORECASE)
+_USE_RE = re.compile(r"^USE\s+([^\s:]+)\s*$", re.IGNORECASE)
+_USE_SUBSET_RE = re.compile(r"^USE\s+([^\s:]+)\s*:\s*(.+?)\s+over\s+(.+)$", re.IGNORECASE)
 # "<Name>.<variant> x <surface>": the variant runs to the first " x ".
 _CELL_RE = re.compile(r"^(\S+?)\.(.+?)\s+x\s+(.+)$")
 COVERS_RE = re.compile(r"\[covers:\s*([^\]]*)\]", re.IGNORECASE)
@@ -56,7 +65,7 @@ COVERS_RE = re.compile(r"\[covers:\s*([^\]]*)\]", re.IGNORECASE)
 _CODE_OR_COVERS_RE = re.compile(r"(`+).*?\1|" + COVERS_RE.pattern, re.IGNORECASE)
 
 # The bullet's keyword: "INV" may be followed directly by its number.
-_KEYWORD_RE = re.compile(r"^(TERM|VARSET|NA|STD|INV)(?=[0-9\s:]|$)", re.IGNORECASE)
+_KEYWORD_RE = re.compile(r"^(TERM|VARSET|NA|STD|INV|USE)(?=[0-9\s:]|$)", re.IGNORECASE)
 _FORMS = {
     "TERM": "TERM <Name>: <definition> (identity: <key or n/a>; values: <v1 | v2>; "
             "standard: <citation or none>)",
@@ -65,6 +74,7 @@ _FORMS = {
     "INV": "INV<n>: <statement> (terms: <Name>, ...; kind: <%s>; reqs: R<k>, ...)"
            % "|".join(INV_KINDS),
     "STD": "STD <Name>: <standard> (suite: <conformance suite or none>)",
+    "USE": "USE <Name>, or USE <Name>: <variant>[, ...] over <surface>[, ...]",
 }
 
 
@@ -154,13 +164,13 @@ def parse_bullet(bullet):
     """Parse one Ontology bullet (the text after '- ').
 
     Returns (entry, errors). entry is a dict with a 'kind' key of 'term', 'varset',
-    'na', 'inv' or 'std' (None when the bullet does not parse); errors is a list of
+    'na', 'inv', 'std' or 'use' (None when the bullet does not parse); errors is a list of
     O1 error strings (empty when the bullet is well formed)."""
     text = " ".join(str(bullet).split())
     m = _KEYWORD_RE.match(text)
     keyword = m.group(1).upper() if m else None
     if keyword is None:
-        return None, [_err(text, "does not start with TERM, VARSET, NA, INV<n> or STD",
+        return None, [_err(text, "does not start with TERM, VARSET, NA, INV<n>, STD or USE",
                            "start each bullet with one of those keywords, or write the "
                            "single bullet '- none'")]
     return _PARSERS[keyword](text)
@@ -275,8 +285,34 @@ def _parse_std(text):
             "suite": fields.get("suite", "")}, errors
 
 
+def _parse_use(text):
+    m = _USE_RE.match(text)
+    if m:
+        name = m.group(1)
+        errors = [e for e in [_name_err(text, "USE", name)] if e]
+        return {"kind": "use", "name": name, "variants": None, "surfaces": None}, errors
+    m = _USE_SUBSET_RE.match(text)
+    if not m:
+        return None, [_form_err(text, "USE", "is malformed (needs a name alone, or a name, "
+                                "':' and '<variants> over <surfaces>')")]
+    name = m.group(1)
+    variants, surfaces = _list(m.group(2), ","), _list(m.group(3), ",")
+    errors = [e for e in [_name_err(text, "USE", name)] if e]
+    for label, items in (("variant", variants), ("surface", surfaces)):
+        if any(not i for i in items):
+            errors.append(_form_err(text, "USE", "has an empty %s (check the commas)" % label))
+        good = [i for i in items if i]
+        dups = sorted({i for i in good if good.count(i) > 1})
+        if dups:
+            errors.append(_form_err(text, "USE", "repeats %s %s"
+                                    % (label, ", ".join("'%s'" % d for d in dups))))
+    entry = {"kind": "use", "name": name, "variants": [v for v in variants if v],
+             "surfaces": [s for s in surfaces if s]}
+    return entry, errors
+
+
 _PARSERS = {"TERM": _parse_term, "VARSET": _parse_varset, "NA": _parse_na,
-            "INV": _parse_inv, "STD": _parse_std}
+            "INV": _parse_inv, "STD": _parse_std, "USE": _parse_use}
 
 
 def parse_section(bullets):
@@ -289,15 +325,17 @@ def parse_section(bullets):
       nas      -- list of NA entries       {name, variant, surface, reason}
       invs     -- list of INV entries      {num, id, statement, terms, inv_kind, reqs, has_reqs}
       stds     -- list of STD entries      {name, standard, suite}
+      uses     -- list of USE entries      {name, variants, surfaces}; variants and
+                  surfaces are None for 'USE <Name>' (the TERM only)
       errors   -- list of O1 error strings, in bullet order then whole-section checks
     """
     out = {"none": False, "terms": [], "varsets": [], "nas": [], "invs": [], "stds": [],
-           "errors": []}
+           "uses": [], "errors": []}
     bullets = [" ".join(str(b).split()) for b in bullets]
     bullets = [b for b in bullets if b]
     if not bullets:
         out["errors"].append("%s: section '## %s' has no bullets — write the single bullet "
-                             "'- none', or TERM, VARSET, NA, INV<n> and STD bullets"
+                             "'- none', or TERM, VARSET, NA, INV<n>, STD and USE bullets"
                              % (RULE, SECTION))
         return out
     nones = [b for b in bullets if b.lower() == "none"]
@@ -320,7 +358,8 @@ def parse_section(bullets):
         out["errors"].append("%s: invariant ids must be INV1..INV%d in order without gaps or "
                              "duplicates (got %s) — renumber the INV bullets"
                              % (RULE, len(nums), ", ".join("INV%d" % n for n in nums)))
-    for kind, label in (("terms", "TERM"), ("varsets", "VARSET"), ("stds", "STD")):
+    for kind, label in (("terms", "TERM"), ("varsets", "VARSET"), ("stds", "STD"),
+                        ("uses", "USE")):
         names = [e["name"] for e in out[kind]]
         for dup in sorted({n for n in names if names.count(n) > 1}):
             out["errors"].append("%s: %s name '%s' is declared %d times — keep one %s bullet "

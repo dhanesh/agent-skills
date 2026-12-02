@@ -173,6 +173,9 @@ kinds. Do not mix `- none` with other bullets.
 - `- STD <Name>: <standard> (suite: <conformance suite or none>)` names the
   standard that a term follows. `<Name>` is a TERM.
 
+A sixth form, `- USE <Name>`, imports a term from a durable ontology file.
+See "Importing from a durable ontology" below.
+
 A name is one token: a letter, then letters, digits, `_` or `-`. Names are
 case-sensitive. A cell is written `<Name>.<variant> x <surface>`.
 
@@ -220,6 +223,80 @@ than one cell, and more than one requirement can cover the same cell.
 | O3 | Every cell of every VARSET is covered by one or more `[covers: ...]` hints, or has exactly one NA line. No cell is both covered and NA. A VARSET whose name fails O2 is skipped, so one bad name fails once | a completeness gap: a variant that nobody proved on a surface |
 | O4 | Every INV names one or more known requirements in `reqs:`. A missing or empty `reqs:` fails, and so does an unknown id. Rule 5 then makes sure each of those requirements has a criterion | an invariant with no check |
 | O5 | A TERM with `values:` has two or more distinct values, and no value repeats. A TERM with no `values:` passes | values that overlap, or a set with only one value |
+| O6 | Every `USE` bullet resolves against the `--ontology <file>`: the name is a TERM there, and a subset names only variants and surfaces of that file's VARSET. See "Importing from a durable ontology" below | an import of a name, variant or surface that the durable ontology does not have |
+
+### Importing from a durable ontology (`--ontology`, O6)
+
+A repo can keep a durable ontology file, usually `docs/ontology.md`. It holds
+the same bullets as the section: TERM, VARSET, NA, INV<n> and STD. Only the
+ontology owner changes this file. A spec imports names from it with a sixth
+bullet form, `USE`:
+
+- `- USE <Name>` imports the TERM `<Name>`. It does not import the VARSET of
+  `<Name>`, so no cell of the durable matrix becomes required.
+- `- USE <Name>: <variant>[, ...] over <surface>[, ...]` imports the TERM and a
+  subset of its VARSET. A subset can have one variant and one surface. O3 then
+  applies only to the cells of the subset. Cover each of them with a
+  `[covers: ...]` hint, or mark it with an NA line in the spec.
+
+Run the lint with the file:
+
+```bash
+python3 "$SKILL_DIR/assets/spec_lint.py" --unattended --ontology docs/ontology.md spec.md
+```
+
+The `--ontology` flag and the mode flag can come in any order, before the
+spec path.
+
+Rules for imports:
+
+- An imported name counts as a TERM for O2. An INV, a local VARSET or an STD
+  in the spec can name it.
+- A `[covers: ...]` hint can name only a cell of the imported subset. To cover
+  a cell of a bare `USE <Name>`, change it to the subset form.
+- A local TERM with the same name as an import is an O1 duplicate. So is a
+  local VARSET with the same name as a subset import, and a second `USE`
+  bullet for the same name.
+- Only TERM and VARSET bullets are imported. The NA, INV and STD bullets of
+  the durable file are not imported. Write the NA lines for your subset in the
+  spec.
+- A `USE` bullet with no `--ontology` flag fails. The message tells you to
+  pass `--ontology <file>`.
+- A name that is not a TERM in the file fails, and so does a variant or a
+  surface that is not in the file's VARSET.
+- A name that is only under the file's `## Proposed` heading fails. A proposal
+  is not an agreed term. Ask the ontology owner to move it out of
+  `## Proposed`.
+
+The durable file:
+
+- Every bullet outside a fenced code block is an ontology bullet, except the
+  bullets under `## Proposed`. Write prose as paragraphs, not as bullets.
+- The bullets must pass O1, O2 and O5. A failure names the file path, for
+  example `FAIL: O1: docs/ontology.md: ...`. The lint reports these failures
+  also when the spec imports nothing.
+- The file cannot hold a `USE` bullet.
+- A missing or unreadable file (or a file that is not UTF-8) stops the lint
+  with exit 2 and an `ERROR:` line on stderr.
+
+Example. The durable file has a three-by-three matrix:
+
+```markdown
+## Ontology
+- TERM Backend: a storage engine (identity: backend id; values: memory | file | remote)
+- VARSET Backend: memory, file, remote over reopen, query, export
+```
+
+The spec imports a two-by-two subset, and covers its four cells. The other
+five cells are not required:
+
+```markdown
+## Ontology
+- USE Backend: memory, file over reopen, query
+
+## Requirements
+- R1: Node order must survive a reopen and a query on both backends. [covers: Backend.memory x reopen, Backend.file x reopen, Backend.memory x query, Backend.file x query]
+```
 
 ### When the section is missing
 
@@ -229,7 +306,7 @@ add the section. The reason: no lint can see whether a change has a second kind
 of a concept. Only the planner can see that, in the Constrain step. A hard fail
 on a missing section would also break every spec written before 2.9.0.
 
-A section that is present but breaks O1 to O5 fails in every mode.
+A section that is present but breaks O1 to O6 fails in every mode.
 
 ## Lint rules (`assets/spec_lint.py <spec.md>`)
 
@@ -298,9 +375,10 @@ Output: one `FAIL: ...` line per issue, one `NOTE: ...` line per tripwire hit, o
 `WARN: ...` line when the spec has no `## Ontology` section (advisory; the lint can
 still pass), final `LINT_RESULT: PASS (...,
 mode=<mode>)` or `LINT_RESULT: FAIL (n issue(s), mode=<mode>)`. Exit 0 iff
-clean; 1 on any lint failure; 2 on bad usage or unreadable input.
+clean; 1 on any lint failure; 2 on bad usage, or an unreadable spec or
+`--ontology` file.
 
-CLI: `spec_lint.py [--converged|--unattended] <spec.md>` — at most one mode
+CLI: `spec_lint.py [--converged|--unattended] [--ontology <file>] <spec.md>` — at most one mode
 flag, given before the path; omitting it runs the light pass (the default,
 backward-compatible `lint(text)` mode). Programmatically,
 `lint(text, mode="light"|"converged"|"unattended")`.
