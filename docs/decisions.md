@@ -37,3 +37,9 @@ sections; this file is the cross-spec log.
   `factory/ontology-step-work`. Source: owner (merge), agent (reopen, per the 2026-12-02 decision).
 - 2026-12-03: The owner merged PR #136 (T16, the audit fixes) into `factory/ontology-step-work`.
   The ontology step and the documentation audit are complete on this branch. Source: owner.
+- 2026-12-03: Spec and run a `forge.py gate-plan` pre-run check unattended
+  (`docs/factory/2026-12-03-forge-gate-plan-spec.md`). Work branch `factory/gate-plan-work`,
+  cut from `factory/ontology-step-work` (D4). Source: owner.
+- 2026-12-03: verification-skill-forge does not declare `consumes task-plan/v1`; gate-plan
+  reads the envelope as data and meets the receiver duties itself (D3). Source: advisor, at
+  the owner's request.
