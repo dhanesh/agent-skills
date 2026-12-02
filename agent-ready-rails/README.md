@@ -86,6 +86,11 @@ agent-ready-rails/
 ├── references/
 │   ├── rubric.md            all ten rails: probe / 0-1-2 scoring / fix, per rail (Tier 1 R1–R6, Tier 2 R7–R10)
 │   └── grounding.md         the Honk case + research grounding + sibling-skill map
+├── assets/
+│   ├── collect_evidence.py  read-only evidence collector for the six Build rails (R1–R6); it does not score
+│   └── test_collect_evidence.py  unit tests for the collector
+├── eval/
+│   └── run_eval.py          outcome eval: runs the collector on fixture repos, negative ones included
 └── README.md                this file
 ```
 

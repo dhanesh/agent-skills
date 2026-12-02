@@ -753,7 +753,8 @@ def idea_arm():
         shutil.rmtree(root, ignore_errors=True)
 
 
-# ── Ontology arm (2.9.0): rules O1-O5 on a ## Ontology section. Every fixture is FULL
+# ── Ontology arm (2.9.0): rules O1-O5 on a ## Ontology section (O6, the USE import, is
+# graded in assets/test_spec_ontology_import.py). Every fixture is FULL
 # (which passes --unattended lint) plus one section, so only the ontology defect can fail it.
 ONTOLOGY = """\
 - TERM Format: an export file format (identity: format id; values: csv | tsv)

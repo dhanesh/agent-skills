@@ -42,8 +42,10 @@ not the solution.>
        STD Backend: <standard the term follows> (suite: <conformance suite or none>)
      With that example, a requirement carries a hint such as
      "[covers: Backend.file x reopen, Backend.memory x query, Backend.file x query]".
-     Grammar and rules O1 to O5: references/spec-format.md, "Ontology
-     section". -->
+     Grammar and rules O1 to O6: references/spec-format.md, "Ontology
+     section". To import terms from the repo's docs/ontology.md, use
+     "- USE <Name>" bullets and lint with --ontology docs/ontology.md (rule
+     O6; see "Importing from a durable ontology" there). -->
 - none
 
 ## Required truths

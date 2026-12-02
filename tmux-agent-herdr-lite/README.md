@@ -43,6 +43,8 @@ Version 2.3.1: the installer finds Python with `find_python.sh` and checks that 
 
 Version 2.3.2: every inline Python call in the `agent-*` scripts and in the installer runs with `-I` (isolated mode). Python then does not import a module from the current directory. A `json.py`, `hashlib.py` or `shlex.py` in the pane's directory cannot run in place of the standard module. `assets/test_python_isolation.py` checks this.
 
+Version 2.3.3: `agent-pane` gives the command to the program as separate words. Before, it joined the words into one string for `sh -c`, so a word with `;`, `$(...)` or a quote ran as shell code or broke the wrapper. Now each word reaches the program as one literal argument. To run shell code, wrap it in `sh -c '...'`. The record keeps the command as one shell-quoted string, and `agent-resume` splits it back into words. `assets/test_agent_pane_argv.py` checks this.
+
 ## What it sets up
 
 - **Popup menus and dashboard** — `prefix a d` opens the dashboard popup; `prefix a m` opens an action menu (jump, worktree, resume, splits); `prefix a s` rescans; `prefix a t` opens the session tree.

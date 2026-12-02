@@ -1226,8 +1226,9 @@ def lint(text, mode="light", durable=None):
         issues.append("a spec with '## Idea' needs its '## External evidence (untrusted)' "
                       "section, as idea_request.py wrote it")
 
-    # O1-O5. The ## Ontology section's grammar, names, matrix coverage, INV
-    # requirements and distinct TERM values (every mode; a missing section is a WARN).
+    # O1-O6. The ## Ontology section's grammar, names, matrix coverage, INV
+    # requirements, distinct TERM values and USE imports from --ontology (every mode;
+    # a missing section is a WARN).
     if durable is not None:
         issues += durable["errors"]
     issues += lint_ontology(spec, durable)

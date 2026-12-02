@@ -83,7 +83,9 @@ otherwise stop and tell the user that this skill needs Python 3.10 or newer.
    sets how deep the whys chain and the prevention items need to go. Skip anything the
    conversation already answered.
 2. **Reconstruct the timeline from evidence.** Work the records: `git log`/`git blame`
-   around the suspect area, CI runs, logs, issue and PR threads, alert history. Produce
+   around the suspect area, CI runs, logs, issue and PR threads, alert history, and the
+   incident-watch record (`.skill-contract/incidents/records/<id>.json`) when the
+   handoff names one. Produce
    ordered entries — trigger, propagation, detection, mitigation, fix — each carrying a
    timestamp and an evidence citation; label unbacked reconstruction *(inference)*.
    Where records conflict, prefer the machine-generated one and note the conflict.

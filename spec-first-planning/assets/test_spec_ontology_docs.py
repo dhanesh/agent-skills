@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Doc tests for the ## Ontology step (2.9.0): spec-format.md, spec-template.md and SKILL.md
-name the section, rules O1-O5, the [covers: ...] hint and the Constrain-step question, and
+name the section, rules O1-O6, the [covers: ...] hint and the Constrain-step question, and
 SKILL.md carries version 2.9.0. The template's section must also lint clean, and the
-example in spec-format.md must pass rules O1-O5. Stdlib-only, offline, deterministic.
+example in spec-format.md must pass rules O1-O5 (it has no USE import, so O6 does not apply). Stdlib-only, offline, deterministic.
 
 Run standalone:  python3 spec-first-planning/assets/test_spec_ontology_docs.py
 """
@@ -67,7 +67,7 @@ class SpecFormatDocs(unittest.TestCase):
             self.assertIn("`%s`" % kind, self.onto, "INV kind %r is not listed" % kind)
 
     def test_rules_table(self):
-        for n in range(1, 6):
+        for n in range(1, 7):
             self.assertRegex(self.onto, r"(?m)^\| O%d \|" % n, "no table row for O%d" % n)
 
     def test_covers_hint(self):
@@ -140,8 +140,10 @@ class SkillDocs(unittest.TestCase):
         self.assertIn("`- none`", loop)
         self.assertIn("[covers:", loop)
         self.assertIn("references/spec-format.md", loop)
-        for n in (1, 5):
+        for n in (1, 6):
             self.assertIn("o%d" % n, body)
+        self.assertIn("--ontology docs/ontology.md", loop)
+        self.assertIn("- USE <Name>", loop)
 
     def test_contract_mentions_ontology(self):
         contract = section(self.text, r"^(##) The contract")

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Unit tests for the ## Ontology section (rules O1-O5): ontology_grammar.py and its use in
-spec_lint.py — stdlib-only, offline, deterministic.
+spec_lint.py — stdlib-only, offline, deterministic. Rule O6 (USE imports with --ontology)
+is tested in test_spec_ontology_import.py.
 
 Run standalone:  python3 spec-first-planning/assets/test_spec_ontology.py
 """
