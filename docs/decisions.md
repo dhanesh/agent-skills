@@ -35,3 +35,5 @@ sections; this file is the cross-spec log.
 - 2026-12-03: The owner merged PR #134 (run 2) into `factory/ontology-step-work`. GitHub closed
   #135 when the run branch was deleted, so T16 reopens as a new PR from the same branch against
   `factory/ontology-step-work`. Source: owner (merge), agent (reopen, per the 2026-12-02 decision).
+- 2026-12-03: The owner merged PR #136 (T16, the audit fixes) into `factory/ontology-step-work`.
+  The ontology step and the documentation audit are complete on this branch. Source: owner.
