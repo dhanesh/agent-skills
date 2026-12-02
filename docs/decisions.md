@@ -15,3 +15,8 @@ sections; this file is the cross-spec log.
   decisions (D17-D22 in `docs/factory/2026-12-02-domain-ontology-step-spec.md`). Grant
   `autonomy-grant-v1-20261202T114101Z-6b8526` accepted, expiring 2026-12-05 11:30 UTC.
   Tests that need isolation from the host MAY run in a smolvm VM. Source: owner.
+- 2026-12-02: Run 1 (`run-20261202T114127Z-06b43a`) stopped on a prep defect: the feature map
+  anchored `postmortem-ontology` to `spec_lint.py`, and the evidence gate unions base and
+  head anchors, so T1 could not pass. T8 was proven; PR #133 holds only T8 and is to be
+  closed, not merged. Run 2 starts from a fixed prep and a renamed spec (D23). Source:
+  advisor under the owner's delegation; the owner confirms on the run 2 grant.

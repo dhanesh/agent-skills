@@ -2,7 +2,7 @@
 
 - id: postmortem-ontology
 - proven: no
-- anchors: bug-autopsy/assets/postmortem_lint.py, bug-autopsy/references/postmortem-template.md, bug-autopsy/references/five-whys.md, spec-first-planning/assets/spec_lint.py
+- anchors: bug-autopsy/assets/postmortem_lint.py, bug-autopsy/references/postmortem-template.md, bug-autopsy/references/five-whys.md
 
 ## What it is
 
@@ -49,14 +49,22 @@ python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name pm-vendo
   cmp bug-autopsy/assets/ontology_grammar.py spec-first-planning/assets/ontology_grammar.py
 ```
 
-Expected observations:
+Expected observations. Each one holds from the requirement named in brackets. Before
+that requirement has merged, the capture shows the "before" state, and a verifier MUST NOT
+count that as a failure of an earlier task:
 
-- `pm-valid`: exit 0, PASS. `pm-bad-missing`, `pm-bad-none`, `pm-two`: exit non-zero,
-  FAIL, with a line that names the Ontology section.
-- `pm-absent`: exit 0, PASS, and a `WARN` line that names the missing Ontology section.
-- `pm-proposals`: exactly one `PROPOSAL:` line, naming `valid.md`. A hash of every file
-  under `$I/pm` before and after the run is the same.
-- `pm-vendored`: exit 0 and no output.
+- `pm-vendored` [from R9]: exit 0 and no output. Before R9: exit 2, no bug-autopsy copy.
+- `pm-valid` [from R10]: exit 0, PASS. `pm-bad-missing`, `pm-bad-none`, `pm-two`
+  [from R10]: exit non-zero, FAIL, with a line that names the Ontology section. Before
+  R10: all four exit 0 with no Ontology line.
+- `pm-absent` [from R10]: exit 0, PASS, and a `WARN` line that names the missing Ontology
+  section. Before R10: exit 0 and no WARN line.
+- `pm-proposals` [from R11]: exactly one `PROPOSAL:` line, naming `valid.md`. A hash of
+  every file under `$I/pm` before and after the run is the same. Before R11: exit 2, the
+  tool does not exist.
+
+A task's own proof (its `[proof: ...]` predicate) is what decides its verdict; the
+captures for later requirements are context.
 
 Before the change (dry run on `0ca31a8`): `postmortem_lint.py` has no Ontology check.
 A post-mortem with `- None: 3` in an Ontology section gets no Ontology line, and the

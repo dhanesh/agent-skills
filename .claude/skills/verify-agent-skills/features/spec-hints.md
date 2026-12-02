@@ -97,10 +97,22 @@ python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name sh-onto-
   python3 spec-first-planning/assets/spec_to_tasks.py --json "$WT/.verify-run/$INSTANCE/onto-na.md"
 ```
 
-Expected: `sh-onto-gap` exits 1 with an O3 FAIL that names `Backend.file x reopen`.
-`sh-onto-na`, `sh-onto-none` and `sh-onto-absent` exit 0; `sh-onto-absent` also prints a
-`WARN` line for the missing section. In `sh-onto-plan`, no title holds a covers hint, and
-the R1 task's verify text names the three covered cells.
+Expected observations. Each one holds from the requirement named in brackets. Before
+that requirement has merged, the capture shows the "before" state, and a verifier MUST NOT
+count that as a failure of an earlier task:
+
+- `sh-onto-none` and `sh-onto-absent` [from R1]: exit 0; `sh-onto-absent` also prints one
+  `WARN` line for the missing section. Before R1: exit 0 and no WARN.
+- A copy with a malformed TERM bullet [from R1]: exit 1 and an `O1` FAIL.
+- `sh-onto-gap` [from R3]: exit 1 with an `O3` FAIL that names `Backend.file x reopen`.
+  `sh-onto-na` [from R3]: exit 0. Before R3: both exit 0 with no O3 line.
+- `sh-onto-plan` [from R5]: no title holds a covers hint, and the R1 task's verify text
+  names the three covered cells. Before R5: the hint stays in the title.
+- `spec-first-planning/references/spec-format.md` describes the Ontology grammar [from R6].
+- `--ontology` imports with `- USE` [from R12].
+
+A task's own proof (its `[proof: ...]` predicate) is what decides its verdict; the
+captures for later requirements are context.
 
 Before the change (dry run on `0ca31a8`): `spec_lint.py` ignores the `## Ontology`
 section as an extra section, so `sh-onto-gap` passes with no O3 line, and no run prints a
