@@ -46,7 +46,7 @@ flowchart LR
   self_spec_first_planning ==>|"when: the plan comes from an intake item<br/>why: ops-intake marks the item planned<br/>envelope: task-plan/v1"| out_ops_intake
   self_spec_first_planning ==>|"when: the project releases with release-conductor<br/>why: the grant carries release defaults<br/>envelope: autonomy-grant/v1"| out_release_conductor
   self_spec_first_planning ==>|"when: an unattended grant covers the run<br/>why: the grant lifts its confirm step<br/>envelope: autonomy-grant/v1"| out_test_safety_net
-  self_spec_first_planning -->|"when: unattended: before the grant summary, or a verify skill is missing<br/>why: gate-plan finds plan defects, and it writes the verify skill"| out_verification_skill_forge
+  self_spec_first_planning -->|"when: unattended: before the grant summary, or no verify skill or contract<br/>why: gate-plan checks the plan, and it writes verify skills and contracts"| out_verification_skill_forge
   self_spec_first_planning ==>|"when: an unattended grant covers the run<br/>why: the grant lifts its confirm step<br/>envelope: autonomy-grant/v1"| out_verifier_installer
   classDef self stroke-width:4px,font-weight:bold
   class self_spec_first_planning self
