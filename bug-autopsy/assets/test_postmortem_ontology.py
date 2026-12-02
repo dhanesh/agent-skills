@@ -208,6 +208,133 @@ class SectionShapeTests(unittest.TestCase):
         self.assertEqual(len(pml.ontology_warnings(make_doc())), 1)
 
 
+PROPOSALS = os.path.join(HERE, "ontology_proposals.py")
+
+
+def tree_state(root):
+    """{relative path: sha256} of every file under root, dirs included as None."""
+    import hashlib
+    state = {}
+    for dirpath, dirnames, filenames in os.walk(root):
+        for d in dirnames:
+            state[os.path.relpath(os.path.join(dirpath, d), root) + "/"] = None
+        for name in filenames:
+            p = os.path.join(dirpath, name)
+            with open(p, "rb") as f:
+                state[os.path.relpath(p, root)] = hashlib.sha256(f.read()).hexdigest()
+    return state
+
+
+class ProposalsTool(unittest.TestCase):
+    """R11: ontology_proposals.py <dir> lists every Missing: bullet with its
+    path (relative to <dir>) and writes nothing."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = self._tmp.name
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def put(self, rel, text):
+        path = os.path.join(self.root, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def run_tool(self, *args):
+        before = tree_state(self.root) if os.path.isdir(self.root) else None
+        r = subprocess.run([sys.executable, PROPOSALS, *args],
+                           capture_output=True, text=True, timeout=30)
+        if before is not None:
+            self.assertEqual(tree_state(self.root), before,
+                             "ontology_proposals.py changed or added a file")
+        return r
+
+    @staticmethod
+    def lines(r, prefix):
+        return [ln for ln in r.stdout.splitlines() if ln.startswith(prefix)]
+
+    def test_one_proposal_listed_with_path(self):
+        self.put("valid.md", with_ontology(VALID_MISSING))
+        self.put("absent.md", make_doc())
+        r = self.run_tool(self.root)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        props = self.lines(r, "PROPOSAL:")
+        self.assertEqual(props, ["PROPOSAL: valid.md: " + VALID_MISSING[len("- Missing: "):]],
+                         r.stdout)
+        self.assertEqual(self.lines(r, "SKIP:"), [])
+
+    def test_zero_proposals_exit_0(self):
+        self.put("absent.md", make_doc())
+        self.put("none.md", with_ontology("- None: 5 — a CI cache key was stale"))
+        self.put("broke.md", with_ontology("- Broke: INV2 (docs/ontology.md)"))
+        r = self.run_tool(self.root)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout, "")
+
+    def test_empty_dir_exit_0(self):
+        r = self.run_tool(self.root)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout, "")
+
+    def test_unparseable_missing_is_skip_line(self):
+        self.put("bad.md", with_ontology(BAD_MISSING))
+        r = self.run_tool(self.root)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.lines(r, "PROPOSAL:"), [])
+        skips = self.lines(r, "SKIP:")
+        self.assertEqual(len(skips), 1, r.stdout)
+        self.assertTrue(skips[0].startswith("SKIP: bad.md: "), skips[0])
+        self.assertIn("does not parse", skips[0])
+
+    def test_nested_dirs_walked_in_sorted_order(self):
+        self.put("b/deep/two.md", with_ontology(
+            "- Missing: TERM Tenant: an isolated customer account (identity: tenant_id)"))
+        self.put("a/one.md", with_ontology(VALID_MISSING))
+        self.put("a/notes.txt", with_ontology(VALID_MISSING))  # not *.md
+        r = self.run_tool(self.root)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        paths = [ln.split(": ")[1] for ln in self.lines(r, "PROPOSAL:")]
+        self.assertEqual(paths, ["a/one.md", "b/deep/two.md"], r.stdout)
+
+    def test_fenced_example_is_not_a_proposal(self):
+        self.put("fenced.md", with_ontology(
+            "```text\n" + VALID_MISSING + "\n```\n\n- None: 5 — an ordinary bug"))
+        r = self.run_tool(self.root)
+        self.assertEqual(r.stdout, "")
+
+    def test_missing_dir_exit_2(self):
+        r = self.run_tool(os.path.join(self.root, "no-such-dir"))
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("not a directory", r.stderr)
+        self.assertEqual(r.stdout, "")
+
+    def test_no_argument_exit_2(self):
+        r = self.run_tool()
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("usage", r.stderr)
+
+    def test_no_bytecode_written_next_to_the_tool(self):
+        # Run fresh copies of the tool and its siblings, so no earlier import
+        # in this process can have cached them already.
+        import shutil
+        with tempfile.TemporaryDirectory() as tools:
+            for name in ("ontology_proposals.py", "postmortem_lint.py",
+                         "ontology_grammar.py"):
+                shutil.copy(os.path.join(HERE, name), tools)
+            self.put("valid.md", with_ontology(VALID_MISSING))
+            env = dict(os.environ)
+            env.pop("PYTHONDONTWRITEBYTECODE", None)
+            r = subprocess.run([sys.executable,
+                                os.path.join(tools, "ontology_proposals.py"), self.root],
+                               env=env, capture_output=True, text=True, timeout=30)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(len(self.lines(r, "PROPOSAL:")), 1, r.stdout)
+            self.assertEqual(sorted(os.listdir(tools)),
+                             ["ontology_grammar.py", "ontology_proposals.py",
+                              "postmortem_lint.py"])
+
 def skill_version(path):
     """metadata.version from a SKILL.md frontmatter, or None."""
     with open(path, encoding="utf-8") as f:
