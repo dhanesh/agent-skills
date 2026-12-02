@@ -346,6 +346,11 @@ SINCE_RUN5 = "a643177"  # the autonomous factory, run 5: its first commit, the r
 # a merge commit, so the hash stays the same on the way into main.
 SINCE_OKF_MD_SYMLINK = "dc04763"  # okf-site-kit 1.2.1: a .md symlink to a file outside
 # the bundle (or to no file) is no longer read as a page, the follow-up run 5's T16 found.
+SINCE_ONTOLOGY_STEP = "3c7f4c1"  # the domain-ontology step: the commit that adds its spec
+# (docs/factory/2026-12-02-domain-ontology-step-spec.md). spec-first-planning's
+# `## Ontology` rules O1-O6, bug-autopsy's ontology verdict and factory-pipeline's planner
+# rule 7 all come after it. Not SINCE_ONTOLOGY, which is world-model-ledger's older
+# predicate-ontology campaign.
 
 
 def _git_out(*args):
@@ -11989,6 +11994,248 @@ def check_run5_fixture_moves(old, new):
         "the eval reads leaky_workflow.yml now; its checks are the same", kind="guard")
 
 
+# ── the domain-ontology step (SINCE_ONTOLOGY_STEP) ──────────────────────────
+# One small spec per historical gap (decision D21 of
+# docs/factory/2026-12-02-domain-ontology-step-spec.md). Each carries its `## Ontology`
+# section and is linted in light mode (the CLI default). A row tests the CHECK, given
+# the declaration: the baseline lint has no ontology rules, so it passes every gap.
+# The corrected fixture must pass on the same tree, or the row cannot count: a lint that
+# fails everything would otherwise look like a win.
+def _onto_spec(title, ontology, reqs):
+    """A light-mode spec that is clean apart from its `## Ontology` section."""
+    rlines = "\n".join("- R%d: %s" % (i + 1, r) for i, r in enumerate(reqs))
+    crit = "\n".join("- R%d: `python3 tests/check_r%d.py` exits 0." % (i + 1, i + 1)
+                     for i in range(len(reqs)))
+    rts = ", ".join("R%d" % (i + 1) for i in range(len(reqs)))
+    return ("# Spec: %s\n\n## Problem\nA variant of the %s concept shipped with no proof "
+            "on one surface.\n\n## Users\n- Maintainers of the service\n\n## Goals\n"
+            "- Every declared variant is proven on every surface\n\n## Non-goals\n"
+            "- New variants\n\n## Constraints\n- B1 [invariant]: Every declared variant "
+            "behaves the same on every surface.\n\n## Required truths\n"
+            "- RT1 [SPECIFICATION_READY]: Each variant is proven on each surface. "
+            "(parent: OUTCOME; maps_to: B1; reqs: %s; confidence: 0.8; "
+            "check: python3 tests/check_all.py)\n\n## Ontology\n%s\n## Requirements\n%s\n\n"
+            "## Acceptance criteria\n%s\n\n## Open questions\n- (none)\n"
+            % (title, title, rts, ontology, rlines, crit))
+
+
+# (key, label, ontology body, requirements with one "%s" slot, the slot's fix, rule,
+#  dimension). The gap fixture fills the slot with "", the corrected one with the fix.
+_ONTO_FIXTURES = (
+    ("graph_d", "per-node order",
+     "- TERM Backend: a storage engine that holds the graph (identity: backend id; "
+     "values: memory | file)\n"
+     "- VARSET Backend: memory, file over insert, reopen\n"
+     "- NA Backend.memory x reopen: a memory backend has no state to reopen\n"
+     "- INV1: Per-node edge order is the same on every backend (terms: Backend; "
+     "kind: order; reqs: R1, R2)\n",
+     ("Inserting edges must keep per-node order on each backend. "
+      "[covers: Backend.memory x insert, Backend.file x insert]",
+      "Reopening a file backend must keep per-node order.%s"),
+     " [covers: Backend.file x reopen]", "O3",
+     "the 'Backend.file x reopen' cell is neither covered nor NA"),
+    ("phronesis", "principal kinds over surfaces",
+     "- TERM Principal: who a request acts for (identity: principal id; "
+     "values: session | key)\n"
+     "- VARSET Principal: session, key over /mcp, /api/pages\n"
+     "- INV1: Every principal kind is authorised on every surface (terms: Principal; "
+     "kind: completeness; reqs: R1, R2)\n",
+     ("A session principal must be authorised on /mcp and /api/pages. "
+      "[covers: Principal.session x /mcp, Principal.session x /api/pages]",
+      "A key principal must be authorised on /mcp and /api/pages. "
+      "[covers: Principal.key x /mcp%s]"),
+     ", Principal.key x /api/pages", "O3",
+     "the 'Principal.key x /api/pages' cell is neither covered nor NA"),
+    ("ubilink", "capability over adapter",
+     "- TERM Capability: an action the link offers (identity: capability name; "
+     "values: send | receive)\n"
+     "- TERM Adapter: a transport the link talks through (identity: adapter name)\n"
+     "- VARSET Capability: send, receive over slack, email\n"
+     "- INV1: Every claimed capability has an adapter (terms: Capability, Adapter; "
+     "kind: completeness; reqs: R1, R2)\n",
+     ("Send must work through the slack and email adapters. "
+      "[covers: Capability.send x slack, Capability.send x email]",
+      "Receive must work through the slack and email adapters. "
+      "[covers: Capability.receive x slack%s]"),
+     ", Capability.receive x email", "O3",
+     "receive is claimed with no email adapter: 'Capability.receive x email' is open"),
+    ("albauth", "two proxy kinds declared",
+     "- TERM Proxy: the auth proxy in front of the app (identity: proxy kind; "
+     "values: alb | oauth2-proxy)\n"
+     "- VARSET Proxy: alb, oauth2-proxy over no-session answer, session cookie\n"
+     "- INV1: Every proxy kind is handled on every auth path (terms: Proxy; "
+     "kind: completeness; reqs: R1, R2)\n",
+     ("The ALB proxy must be handled on both auth paths. "
+      "[covers: Proxy.alb x no-session answer, Proxy.alb x session cookie]",
+      "The oauth2-proxy must be handled on both auth paths. "
+      "[covers: Proxy.oauth2-proxy x no-session answer%s]"),
+     ", Proxy.oauth2-proxy x session cookie", "O3",
+     "the 'Proxy.oauth2-proxy x session cookie' cell is neither covered nor NA"),
+    ("mockstar", "delivery identity",
+     "- TERM Delivery: one webhook delivery attempt (identity: delivery id)\n"
+     "- INV1: A delivery id is unique per delivery (terms: Delivery; "
+     "kind: identity%s)\n",
+     ("Each delivery must carry a unique delivery id.",),
+     "; reqs: R1", "O4", "INV1 names no requirement in 'reqs:'"),
+)
+
+_ONTO_SPF_PROBE = r"""
+import subprocess
+LINT = os.path.join(sys.path[0], "spec_lint.py")
+FIXTURES = json.loads(%r)
+def lint(text):
+    d = tempfile.mkdtemp()
+    p = os.path.join(d, "spec.md")
+    with open(p, "w", encoding="utf-8") as f:
+        f.write(text)
+    r = subprocess.run([sys.executable, "-I", LINT, p], capture_output=True, text=True,
+                       cwd=d, timeout=60)
+    return r.returncode, r.stdout
+out = {}
+for key, gap, fixed, rule in FIXTURES:
+    rc, so = lint(gap)
+    fails = [ln for ln in so.splitlines() if ln.startswith("FAIL: ")]
+    hit = int(any(ln.startswith("FAIL: %%s:" %% rule) for ln in fails))
+    frc, fso = lint(fixed)
+    out[key] = {"rc": rc, "hit": hit, "fails": len(fails), "fixed_rc": frc,
+                "fixed_pass": int(frc == 0 and "LINT_RESULT: PASS" in fso)}
+print(json.dumps(out))
+"""
+
+
+def _onto_spf_fixtures():
+    built = []
+    for key, label, onto, reqs, fix, rule, _dim in _ONTO_FIXTURES:
+        title = "%s (%s)" % (key, label)
+        if "%s" in onto:   # the slot is in the ontology section (mockstar's reqs:)
+            gap = _onto_spec(title, onto % "", list(reqs))
+            fixed = _onto_spec(title, onto % fix, list(reqs))
+        else:
+            gap = _onto_spec(title, onto, [r.replace("%s", "") for r in reqs])
+            fixed = _onto_spec(title, onto, [r.replace("%s", fix) for r in reqs])
+        built.append((key, gap, fixed, rule))
+    return built
+
+
+def check_ontology_step_spf(old, new):
+    code = _ONTO_SPF_PROBE % json.dumps(_onto_spf_fixtures())
+    a = probe(old, "spec-first-planning/assets", code)
+    b = probe(new, "spec-first-planning/assets", code)
+    if _errored(a, b):
+        return
+
+    def shown(m, rule):
+        return "exit %d, %s %s" % (m["rc"], rule, "FAIL" if m["hit"] else "absent")
+
+    for key, label, _o, _r, _f, rule, dim in _ONTO_FIXTURES:
+        x, y = a[key], b[key]
+        row("spec-first-planning (ontology step)",
+            "%s, %s: light lint fails the gap with %s" % (key, label, rule),
+            shown(x, rule), shown(y, rule),
+            x["rc"] == 0 and not x["hit"] and y["rc"] == 1 and y["hit"]
+            and y["fails"] == 1 and y["fixed_pass"] == 1,
+            "%s. The head fails it with exactly one FAIL, %s; the corrected fixture passes "
+            "on the head (exit %d). The baseline has no ontology rules and passes the gap"
+            % (dim, rule, y["fixed_rc"]), since=SINCE_ONTOLOGY_STEP)
+
+
+_ONTO_BA_PROBE = r"""
+import subprocess
+LINT = os.path.join(sys.path[0], "postmortem_lint.py")
+DOC = json.loads(%r)
+def lint(verdict):
+    d = tempfile.mkdtemp()
+    p = os.path.join(d, "pm.md")
+    with open(p, "w", encoding="utf-8") as f:
+        f.write(DOC + "\n## Ontology\n\n" + verdict + "\n")
+    r = subprocess.run([sys.executable, "-I", LINT, p], capture_output=True, text=True,
+                       timeout=60)
+    return r.returncode, r.stdout
+rc, so = lint("- None: 3 — a timeout was too short")
+frc, fso = lint("- None: 5 — a timeout was too short")
+fails = [ln for ln in so.splitlines() if ln.startswith("LINT:") and "FAIL" in ln]
+print(json.dumps({"rc": rc, "fails": len(fails),
+                  "hit": int(any("Ontology" in ln and "category '3'" in ln for ln in fails)),
+                  "fixed_pass": int(frc == 0 and "POSTMORTEM_LINT: PASS" in fso)}))
+"""
+
+# A post-mortem that passes the baseline lint: every section, evidence on every Why and
+# timeline line, checkbox prevention. Only its `## Ontology` verdict differs.
+_ONTO_BA_DOC = (
+    "# Post-mortem: stale cache served cross-tenant data\n\n## Summary\n\n"
+    "A cache key omitted the tenant id, so tenant B was served tenant A's dashboard for "
+    "up to 5 minutes.\n\n## Impact\n\n3 tenants affected over 42 minutes; no writes "
+    "corrupted; 2 support tickets.\n\n## Timeline\n\nAll times UTC.\n\n"
+    "- 2026-06-30 18:41 — commit abc1234 changed the cache key builder (evidence: "
+    "git show abc1234, cache/keys.py:57)\n"
+    "- 2026-07-01 09:03 — first cross-tenant read served (inference; evidence: "
+    "app.log 09:03:12)\n"
+    "- 2026-07-01 09:45 — support ticket filed (evidence: issue link below)\n"
+    "- 2026-07-01 10:12 — fix deployed, cache flushed (evidence: commit def5678, "
+    "CI run 9912)\n\n## Root cause\n\n"
+    "1. **Why did tenant B see tenant A's data?** The dashboard cache key matched for "
+    "both tenants (evidence: cache/keys.py:57 at abc1234).\n"
+    "2. **Why did the key match?** The tenant id was dropped from the key in a refactor "
+    "(evidence: diff of abc1234).\n"
+    "3. **Why did the refactor drop it silently?** No test pins tenant isolation of "
+    "cache keys (evidence: no such case under tests/).\n"
+    "4. **Why was there no such test?** Cache-key construction has no stated invariant "
+    "a reviewer would see (systemic: missing guardrail).\n\n## Contributing factors\n\n"
+    "- Cache TTL of 5 minutes widened the exposure window (evidence: "
+    "cache/config.py:12).\n\n## Fix\n\nKey builder re-includes the tenant id; regression "
+    "test added. Verified by commit def5678 and test_cache_keys.py passing in CI run "
+    "9912.\n\n## Prevention\n\n"
+    "- [ ] Lint rule: every cache key includes the tenant id (owner: platform; check: "
+    "rule fires on abc1234's diff)\n"
+    "- [x] Regression test for tenant isolation of cache keys (owner: platform; check: "
+    "test_cache_keys.py in CI)\n\n## Links\n\n"
+    "- Issue #4821; fix PR #4830; incident channel archive.\n")
+
+
+def check_ontology_step_autopsy(old, new):
+    code = _ONTO_BA_PROBE % json.dumps(_ONTO_BA_DOC)
+    a = probe(old, "bug-autopsy/assets", code)
+    b = probe(new, "bug-autopsy/assets", code)
+    if _errored(a, b):
+        return
+
+    def shown(m):
+        return "exit %d, ontology %s" % (m["rc"], "FAIL" if m["hit"] else "unchecked")
+
+    row("bug-autopsy (ontology step)",
+        "`- None: 3` in `## Ontology` fails the post-mortem lint",
+        shown(a), shown(b),
+        a["rc"] == 0 and not a["hit"] and b["rc"] == 1 and b["hit"] and b["fails"] == 1
+        and b["fixed_pass"] == 1,
+        "category 3 is an ontology gap, so `None:` is not allowed; the head fails it with "
+        "exactly one FAIL, the ontology check, and `- None: 5 — <reason>` on the same "
+        "post-mortem passes. The baseline does not read the section",
+        since=SINCE_ONTOLOGY_STEP)
+
+
+_ONTO_FP_PROBE = r"""
+import pipeline as P
+t = P.PLANNER_PROMPT
+print(json.dumps({"rule": int("Write an Ontology section (`## Ontology`)" in t
+                              and "write the single bullet `- none`" in t
+                              and "[covers: ...]" in t and "`reqs:`" in t)}))
+"""
+
+
+def check_ontology_step_pipeline(old, new):
+    a = probe(old, "factory-pipeline/assets", _ONTO_FP_PROBE)
+    b = probe(new, "factory-pipeline/assets", _ONTO_FP_PROBE)
+    if _errored(a, b):
+        return
+    row("factory-pipeline (ontology step)",
+        "PLANNER_PROMPT asks the planner for a `## Ontology` section (1=yes)",
+        a["rule"], b["rule"], a["rule"] == 0 and b["rule"] == 1,
+        "rule 7 of the planner prompt: write `## Ontology`, `- none` when no concept has "
+        "two or more kinds, otherwise cover each cell with [covers: ...] and name `reqs:` "
+        "on each INV", since=SINCE_ONTOLOGY_STEP)
+
+
+
 def main():
     if "--self-test" in sys.argv[1:]:
         return self_test()
@@ -12125,6 +12372,9 @@ def main():
         check_run5_loops(old, REPO)
         check_run5_test_safety_net(old, REPO)
         check_run5_fixture_moves(old, REPO)
+        check_ontology_step_spf(old, REPO)
+        check_ontology_step_autopsy(old, REPO)
+        check_ontology_step_pipeline(old, REPO)
         if report_dir:
             # The evals need the baseline tree, so they run before it is removed.
             import ab_report
