@@ -486,6 +486,13 @@ def _sha(b):
     return hashlib.sha256(b).hexdigest()
 
 
+def without_ontology_warn(stdout):
+    """spec_lint.py stdout without its one 'no ## Ontology section' WARN line (2.9.0).
+    The pinned digest predates that advisory line; everything else stays byte-identical."""
+    return "".join(ln for ln in stdout.splitlines(keepends=True)
+                   if not ln.startswith("WARN: spec has no '## Ontology' section"))
+
+
 class TestNoIntakeIsByteIdentical(unittest.TestCase):
     """Pinned before the intake path existed (2.5.0): a spec without ## Intake derives the
     same payload, markdown and CLI output, byte for byte."""
@@ -526,7 +533,8 @@ class TestNoIntakeIsByteIdentical(unittest.TestCase):
             with open(path, "w", encoding="utf-8") as f:
                 f.write(FULL)
             self.assertEqual(_sha(run(SPEC_TO_TASKS, path).stdout.encode()), self.pin("tasks-stdout", "FULL"))
-            self.assertEqual(_sha(run(SPEC_LINT, path).stdout.encode()), self.pin("lint-stdout", "FULL"))
+            self.assertEqual(_sha(without_ontology_warn(run(SPEC_LINT, path).stdout).encode()),
+                             self.pin("lint-stdout", "FULL"))
         finally:
             shutil.rmtree(d, ignore_errors=True)
 
