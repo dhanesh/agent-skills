@@ -64,7 +64,8 @@ conflicts.
 **Verdict:** adopt at write boundaries of persistent state and at loop-step outputs; do not
 bolt onto read-only report-producing skills (`bug-autopsy`, `feynman-walkthrough`,
 `security-posture-audit`), where a wrong sentence is reviewable prose, not state that
-compounds.
+compounds. (Update 2026-12-02: `bug-autopsy` is now guarded. See
+[bug-autopsy: now guarded](#bug-autopsy-now-guarded-2026-12-02).)
 
 ## Follow-ups (shipped)
 
@@ -113,6 +114,41 @@ validated thing be as open as its own spec demands.** Two of three follow-ups we
 
 ### Still not done (deliberately)
 
-Read-only report-producing skills (`bug-autopsy`, `feynman-walkthrough`'s walkthrough half,
+Read-only report-producing skills (`feynman-walkthrough`'s walkthrough half,
 `security-posture-audit`, `base-in-reality`) remain unguarded by design — a wrong sentence
 there is reviewable prose, not state that compounds.
+
+### bug-autopsy: now guarded (2026-12-02)
+
+This reverses the earlier verdict that `bug-autopsy` stays unguarded.
+
+**What changed.** A post-mortem now has a `## Ontology` section with exactly one bullet:
+
+- `Broke:` names the INV or TERM that the failure broke.
+- `Missing:` proposes a new rule in the `spec-first-planning` Ontology grammar.
+- `None: 4` or `None: 5` says why no rule applies.
+
+The owner can copy a `Missing:` proposal into `docs/ontology.md`. `spec-first-planning`
+specs then import terms from that file with `- USE` bullets and
+`spec_lint.py --ontology <file>`.
+
+**Why.** The autopsy's conclusion now feeds durable state that later specs rely on. A wrong
+rule in `docs/ontology.md` does not stay in one report. Each spec that imports it carries it
+forward. That is state that compounds, so the write boundary needs a guard.
+
+**The guard.**
+
+1. Form lint. `postmortem_lint.py` checks the Ontology bullet. It uses
+   `ontology_grammar.py`, a byte-identical copy of the `spec-first-planning` grammar, so a
+   `Missing:` proposal parses the same way in both skills.
+2. Owner-only promotion. `assets/ontology_proposals.py` lists each open `Missing:` proposal
+   with its post-mortem path. It writes no file. Only the ontology owner copies a proposal
+   into `docs/ontology.md`.
+3. No autopsy write. `bug-autopsy` never writes `docs/ontology.md`. The proposal stays in
+   the post-mortem until a human promotes it.
+
+The skill graph records this link as a handoff edge from `bug-autopsy` to
+`spec-first-planning` through `docs/ontology.md`.
+
+Design: [2026-12-02 domain ontology step](superpowers/specs/2026-12-02-domain-ontology-step-design.md),
+Phase 2. Evidence: [2026-12-02 ontology evidence](research/2026-12-02-ontology-evidence/README.md).

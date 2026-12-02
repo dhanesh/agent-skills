@@ -34,9 +34,11 @@ flowchart LR
   subgraph callees["Calls"]
     direction TB
     out_feynman_walkthrough["feynman-walkthrough"]
+    out_spec_first_planning["spec-first-planning"]
   end
   in_incident_watch --o|"when: the owner closes the incident<br/>why: the record is timeline evidence for the post-mortem"| self_bug_autopsy
   self_bug_autopsy -.->|"when: it saves the post-mortem<br/>why: its okf.py re-pins the source fingerprints"| out_feynman_walkthrough
+  self_bug_autopsy --o|"when: a post-mortem proposes a Missing rule and the owner promotes it<br/>why: specs import the rule from docs/ontology.md with USE"| out_spec_first_planning
   classDef self stroke-width:4px,font-weight:bold
   class self_bug_autopsy self
 ```
