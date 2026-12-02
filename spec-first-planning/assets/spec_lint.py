@@ -1283,6 +1283,7 @@ def parse_ontology_file(text, path):
       terms     -- {name: TERM entry}
       varsets   -- {name: VARSET entry}
       proposed  -- the set of names that bullets under '## Proposed' declare
+      proposed_varsets -- the set of names that VARSET bullets under '## Proposed' declare
       errors    -- issue strings, each naming the path
     """
     main, proposed_bullets = [], []
@@ -1312,13 +1313,16 @@ def parse_ontology_file(text, path):
     if not onto["none"]:
         errors += _ontology_o2({"requirements": []}, onto)
         errors += _ontology_o5(onto)
-    proposed = set()
+    proposed, proposed_varsets = set(), set()
     for bullet in proposed_bullets:
         entry, _ = ontology_grammar.parse_bullet(re.sub(r"(?i)^missing\s*:\s*", "", bullet))
         if entry is not None and entry.get("name"):
             proposed.add(entry["name"])
+            if entry["kind"] == "varset":
+                proposed_varsets.add(entry["name"])
     return {"path": path, "terms": {t["name"]: t for t in onto["terms"]},
             "varsets": {v["name"]: v for v in onto["varsets"]}, "proposed": proposed,
+            "proposed_varsets": proposed_varsets,
             "errors": [_prefix_path(e, path) for e in errors]}
 
 
@@ -1386,6 +1390,19 @@ def _resolve_imports(onto, durable):
                 eff["terms"].append(dict(term, imported=path))
             if vs is not None:
                 eff["bare"].add(name)
+                if name in local_varsets:
+                    issues.append("O6: '## %s' declares 'VARSET %s', but %s already has 'VARSET "
+                                  "%s' — a spec does not fork a durable matrix: remove the local "
+                                  "VARSET and write 'USE %s: <variants> over <surfaces>', or ask "
+                                  "the ontology owner to change the durable VARSET"
+                                  % (ontology_grammar.SECTION, name, path, name, name))
+            continue
+        if vs is None and name in durable.get("proposed_varsets", ()):
+            issues.append("O6: 'USE %s: ...' imports a subset, but 'VARSET %s' is under "
+                          "'## Proposed' in %s, which is a proposal, not an agreed matrix — ask "
+                          "the ontology owner to move it out of '## Proposed', or write 'USE %s' "
+                          "to import the TERM only" % (name, name, path, name))
+            eff["unresolved"].add(name)
             continue
         if vs is None:
             issues.append("O6: 'USE %s: ...' imports a subset, but %s has no 'VARSET %s' — "

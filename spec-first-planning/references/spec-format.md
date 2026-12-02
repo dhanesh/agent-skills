@@ -211,10 +211,10 @@ than one cell, and more than one requirement can cover the same cell.
 - R2: A query must return nodes in insert order on both backends. [covers: Backend.memory x query, Backend.file x query]
 ```
 
-### Rules O1 to O5
+### Rules O1 to O6
 
 `spec_lint.py` runs these rules in every mode: light, `--converged` and
-`--unattended`. A `- none` section passes O1 and skips O2 to O5.
+`--unattended`. A `- none` section passes O1 and skips O2 to O6.
 
 | # | Rule | Failure it catches |
 |---|------|--------------------|
@@ -254,6 +254,9 @@ Rules for imports:
   in the spec can name it.
 - A `[covers: ...]` hint can name only a cell of the imported subset. To cover
   a cell of a bare `USE <Name>`, change it to the subset form.
+- A spec cannot fork a durable matrix. When the durable file has a VARSET for
+  a name, a local VARSET with that name fails. Import a subset instead. When
+  the durable file has no VARSET for the name, a local VARSET is allowed.
 - A local TERM with the same name as an import is an O1 duplicate. So is a
   local VARSET with the same name as a subset import, and a second `USE`
   bullet for the same name.
@@ -264,8 +267,9 @@ Rules for imports:
   pass `--ontology <file>`.
 - A name that is not a TERM in the file fails, and so does a variant or a
   surface that is not in the file's VARSET.
-- A name that is only under the file's `## Proposed` heading fails. A proposal
-  is not an agreed term. Ask the ontology owner to move it out of
+- A name that is only under the file's `## Proposed` heading fails. So does a
+  subset of a VARSET that is only under `## Proposed`. A proposal is not an
+  agreed term. Ask the ontology owner to move it out of
   `## Proposed`.
 
 The durable file:

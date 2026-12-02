@@ -219,6 +219,26 @@ class TestImportDecisions(_Base):
         self.assert_one_fail(r, "FAIL: O6: 'USE Region' names a bullet under '## Proposed'",
                              "ask the ontology owner to move it out of '## Proposed'")
 
+    def test_proposed_varset_cannot_be_imported(self):
+        doc = DURABLE + "- VARSET Tenant: free, paid over web, api\n"
+        r = self.run_lint(self.subset_spec("- USE Tenant: free over web\n", cells=None),
+                          durable=doc)
+        self.assert_one_fail(r, "FAIL: O6: 'USE Tenant: ...' imports a subset",
+                             "'VARSET Tenant' is under '## Proposed'",
+                             "ask the ontology owner to move it out of '## Proposed'")
+
+    def test_local_varset_over_bare_import_with_durable_varset_fails(self):
+        section = "- USE Backend\n- VARSET Backend: sqlite, redis over cookie\n"
+        cells = ("Backend.sqlite x cookie, Backend.redis x cookie")
+        r = self.run_lint(self.subset_spec(section, cells))
+        self.assert_one_fail(r, "FAIL: O6: '## Ontology' declares 'VARSET Backend'",
+                             "already has 'VARSET Backend'", "write 'USE Backend: <variants>")
+
+    def test_local_varset_over_bare_import_without_durable_varset_passes(self):
+        section = "- USE Tenant\n- VARSET Tenant: free, paid over web\n"
+        cells = "Tenant.free x web, Tenant.paid x web"
+        self.assert_pass(self.run_lint(self.subset_spec(section, cells)))
+
     def test_none_section_unchanged_with_ontology_flag(self):
         self.assert_pass(self.run_lint(with_ontology(self.base, "- none\n"), "--unattended"))
         self.assert_pass(self.run_lint(with_ontology(self.base, "- none\n"), "--unattended",
