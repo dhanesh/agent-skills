@@ -32,3 +32,6 @@ sections; this file is the cross-spec log.
 - 2026-12-02: T16 lands as a follow-up PR (#135, branch `factory/ontology-step-audit-fixes`)
   stacked on #134, with CI's `make gate` as the whole-gate proof. A one-task re-run was not
   chosen. Source: owner.
+- 2026-12-03: The owner merged PR #134 (run 2) into `factory/ontology-step-work`. GitHub closed
+  #135 when the run branch was deleted, so T16 reopens as a new PR from the same branch against
+  `factory/ontology-step-work`. Source: owner (merge), agent (reopen, per the 2026-12-02 decision).
