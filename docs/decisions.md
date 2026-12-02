@@ -20,3 +20,12 @@ sections; this file is the cross-spec log.
   head anchors, so T1 could not pass. T8 was proven; PR #133 holds only T8 and is to be
   closed, not merged. Run 2 starts from a fixed prep and a renamed spec (D23). Source:
   advisor under the owner's delegation; the owner confirms on the run 2 grant.
+- 2026-12-02: The owner merged PR #133 (run 1's T8 only) into `factory/ontology-step-work`.
+  Run 2 continues unchanged: its T8 is the same change (a cherry-pick of `e417c11`), and the
+  run 2 branch merges onto the updated base with no conflict. Source: owner.
+- 2026-12-02: Run 2 (`run-20261202T124955Z-ff3097`) finished with 15 tasks proven and T16
+  parked. T16's verify step `make gate` cannot finish inside the conductor's fixed 600 s
+  per-command cap, so no commit could pass verify. Its work is kept at `c893f95` and
+  `e57375b` (the executor's own `make gate` passed; the conductor did not verify it).
+  Integration passed at `3a19dcb`, and PR #134 is open against this branch. How T16 lands is
+  the owner's call. Source: advisor under the owner's delegation.
