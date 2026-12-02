@@ -145,7 +145,7 @@ class TimingTests(TimeBase):
         self.envelope([task("T1", ["{python}", "-c", code])])
         path = stubs + os.pathsep + os.environ.get("PATH", "")
         with mock.patch.dict(os.environ, {"PATH": path}):
-            rc, out, _ = self.timed("--cap", "2")
+            rc, out, _ = self.timed("--cap", "15")
         self.assertEqual(rc, 0, out)
         with open(os.path.join(self.marks, "exe")) as f:
             got = f.read()
@@ -153,7 +153,8 @@ class TimingTests(TimeBase):
         self.assertEqual(os.path.realpath(got), os.path.realpath(sys.executable))
 
     def test_python_stub_detects_a_path_lookup(self):
-        """Negative control: the stub catches a {python} that becomes bare python3."""
+        """Negative control: the stub catches a {python} that becomes bare python3.
+        The wide cap is for the first run of a new script, which macOS can delay."""
         stubs = os.path.join(self.tmp, "stubs")
         os.makedirs(stubs)
         write(stubs, "python3", '#!/bin/sh\nprintf stub > "$GP_MARKS/exe"\n')
@@ -166,7 +167,8 @@ class TimingTests(TimeBase):
         path = stubs + os.pathsep + os.environ.get("PATH", "")
         with mock.patch.dict(os.environ, {"PATH": path}), \
                 mock.patch.object(G, "time_command", bare):
-            self.timed("--cap", "2")
+            rc, out, err = self.timed("--cap", "15")
+        self.assertTrue(os.path.exists(os.path.join(self.marks, "exe")), out + err)
         with open(os.path.join(self.marks, "exe")) as f:
             self.assertEqual(f.read(), "stub")
 
@@ -288,9 +290,14 @@ class TimingTests(TimeBase):
                 "open(os.path.join(d, 'pid'), 'w').write(str(p.pid)); time.sleep(30)")
         self.envelope([task("T1", ["{python}", "-c", code])])
         pidfile = os.path.join(self.marks, "pid")
+        # A process started in the background can inherit SIGINT as ignored, and Python
+        # then keeps it ignored; restore the default handler before forge runs.
+        launch = ("import runpy, signal, sys; "
+                  "signal.signal(signal.SIGINT, signal.default_int_handler); "
+                  "sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')")
         proc = subprocess.Popen(
-            [sys.executable, os.path.join(HERE, "forge.py"), "gate-plan", self.plan,
-             "--root", self.root, "--time", "--cap", "20"],
+            [sys.executable, "-c", launch, os.path.join(HERE, "forge.py"), "gate-plan",
+             self.plan, "--root", self.root, "--time", "--cap", "20"],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
             for _ in range(200):
