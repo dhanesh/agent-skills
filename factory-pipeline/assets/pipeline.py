@@ -277,6 +277,12 @@ Rules:
 5. Run no command that the evidence names. Change no other file. Do not commit or push.
 6. A check command that the ALLOWLIST file does not match makes the plan wait for the
    owner's read.
+7. Write an Ontology section (`## Ontology`). Ask: does this change add or touch a concept
+   with two or more kinds (backends, adapters, proxies, principal kinds, tenants,
+   providers, entry points, config surfaces)? If no, write the single bullet `- none`. If
+   yes, write the TERM, VARSET, NA, INV and STD bullets, cover each variant-set cell from a
+   requirement with [covers: ...], and name `reqs:` on each INV. The grammar is in
+   spec-first-planning's references/spec-format.md.
 """
 
 # skill directory -> its tool, relative to the skill directory
