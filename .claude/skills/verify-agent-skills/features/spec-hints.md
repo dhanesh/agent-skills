@@ -69,6 +69,43 @@ again: expect exit 1 and `FAIL: R2 [contract: ...] has a malformed entry
 'notes-create:C0'`. Change `C0` to `C1`: expect exit 0 and `LINT_RESULT: PASS`. If R2
 already has a tier or contract hint, pick a requirement that has neither.
 
+### The ontology section (planned, ontology-step run)
+
+After the change, `spec_lint.py` checks a `## Ontology` section (rules O1 to O5, grammar in
+`spec-first-planning/references/spec-format.md`), and `--ontology <file>` imports terms
+with `- USE`. Copy the step's own spec to the instance folder, then add sections to the
+copy only. Do not edit the tracked spec:
+
+```sh
+cp docs/factory/2026-12-02-domain-ontology-step-spec.md "$WT/.verify-run/$INSTANCE/onto.md"
+# onto-gap.md : copy + "## Ontology" with
+#   - TERM Backend: a storage engine (identity: n/a)
+#   - TERM Surface: where order is observed (identity: n/a)
+#   - VARSET Backend: memory, file over listing, reopen
+#   and R1 carrying [covers: Backend.memory x listing, Backend.memory x reopen, Backend.file x listing]
+# onto-na.md  : onto-gap.md + "- NA Backend.file x reopen: reason"
+# onto-none.md: copy + "## Ontology" + "- none"
+python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name sh-onto-gap -- \
+  python3 spec-first-planning/assets/spec_lint.py "$WT/.verify-run/$INSTANCE/onto-gap.md"
+python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name sh-onto-na -- \
+  python3 spec-first-planning/assets/spec_lint.py "$WT/.verify-run/$INSTANCE/onto-na.md"
+python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name sh-onto-none -- \
+  python3 spec-first-planning/assets/spec_lint.py --unattended "$WT/.verify-run/$INSTANCE/onto-none.md"
+python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name sh-onto-absent -- \
+  python3 spec-first-planning/assets/spec_lint.py --unattended "$WT/.verify-run/$INSTANCE/onto.md"
+python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name sh-onto-plan -- \
+  python3 spec-first-planning/assets/spec_to_tasks.py --json "$WT/.verify-run/$INSTANCE/onto-na.md"
+```
+
+Expected: `sh-onto-gap` exits 1 with an O3 FAIL that names `Backend.file x reopen`.
+`sh-onto-na`, `sh-onto-none` and `sh-onto-absent` exit 0; `sh-onto-absent` also prints a
+`WARN` line for the missing section. In `sh-onto-plan`, no title holds a covers hint, and
+the R1 task's verify text names the three covered cells.
+
+Before the change (dry run on `0ca31a8`): `spec_lint.py` ignores the `## Ontology`
+section as an extra section, so `sh-onto-gap` passes with no O3 line, and no run prints a
+WARN for a missing section.
+
 ## Proof
 
 The lint capture's result line and the plan capture's task fields. Neither command writes

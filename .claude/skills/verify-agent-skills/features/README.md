@@ -25,3 +25,4 @@ One file per user-facing CLI surface, in sweep order.
 - [loop-templates](loop-templates.md) — check that crafting-self-prompting-loops' human-checkpointed template acts only on an explicit approval (run 5)
 - [tsn-discovery](tsn-discovery.md) — discover a Node repo's tests with test-safety-net, running repo TypeScript only on opt-in (run 5)
 - [reentry-timer](reentry-timer.md) — install, show and remove the conductor and pipeline timers only with the grant's consent (run 5)
+- [postmortem-ontology](postmortem-ontology.md) — a post-mortem names the ontology rule that broke or was missing, and proposals are listed, never written (ontology-step run)
