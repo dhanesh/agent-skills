@@ -3,8 +3,10 @@
 
 bug-autopsy/assets/ontology_grammar.py is a byte-for-byte copy of
 spec-first-planning/assets/ontology_grammar.py (the source of truth). This
-suite fails when the two differ, so the copies cannot drift. When bug-autopsy
-is installed alone, the source copy is absent and the identity test skips.
+suite fails when the two differ, so the copies cannot drift. The identity
+test skips only when bug-autopsy is installed alone (no spec-first-planning/
+directory next to it). When that directory exists but the grammar file is
+missing, the test fails: a moved or renamed source does not drop the guard.
 
 Run standalone: python3 bug-autopsy/assets/test_ontology_grammar_vendored.py
 """
@@ -17,11 +19,35 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.abspath(os.path.join(HERE, os.pardir, os.pardir))
 VENDORED = os.path.join(HERE, "ontology_grammar.py")
-SOURCE = os.path.join(REPO_ROOT, "spec-first-planning", "assets",
-                      "ontology_grammar.py")
+SOURCE_SKILL = "spec-first-planning"
+SOURCE_REL = os.path.join(SOURCE_SKILL, "assets", "ontology_grammar.py")
+SOURCE = os.path.join(REPO_ROOT, SOURCE_REL)
 FIX = ("re-copy it byte for byte: "
        "cp spec-first-planning/assets/ontology_grammar.py "
        "bug-autopsy/assets/ontology_grammar.py (from the repository root)")
+
+
+def source_problem(repo_root):
+    """Decide whether the source of truth can be compared against.
+
+    Returns (state, message). state is "present" (compare), "standalone"
+    (bug-autopsy installed without spec-first-planning: skip), or "missing"
+    (spec-first-planning exists but the grammar file does not: fail).
+    """
+    skill_dir = os.path.join(repo_root, SOURCE_SKILL)
+    source = os.path.join(repo_root, SOURCE_REL)
+    if os.path.isfile(source):
+        return "present", None
+    if not os.path.isdir(skill_dir):
+        return "standalone", (
+            "source %s not found and %s/ is absent: bug-autopsy is installed "
+            "without spec-first-planning, so there is nothing to compare "
+            "against" % (source, skill_dir))
+    return "missing", (
+        "source of truth %s is missing, but %s/ exists — the grammar was "
+        "moved or renamed. Restore it at that path, or update SOURCE_REL in "
+        "%s to its new location, then re-copy the vendored file"
+        % (source, skill_dir, os.path.abspath(__file__)))
 
 
 def vendored_difference(source, vendored):
@@ -49,13 +75,45 @@ class VendoredGrammarIdentity(unittest.TestCase):
                         "missing %s — %s" % (VENDORED, FIX))
 
     def test_vendored_copy_is_byte_identical(self):
-        if not os.path.isfile(SOURCE):
-            self.skipTest("source %s not found: bug-autopsy is installed "
-                          "without spec-first-planning, so there is nothing "
-                          "to compare against" % SOURCE)
+        state, message = source_problem(REPO_ROOT)
+        if state == "standalone":
+            self.skipTest(message)
+        if state == "missing":
+            self.fail(message)
         diff = vendored_difference(SOURCE, VENDORED)
         if diff is not None:
             self.fail(diff)
+
+
+class SourceLocation(unittest.TestCase):
+    """Skip only when installed alone; a moved source fails, not skips."""
+
+    def _layout(self, tmp, skill_dir, grammar):
+        if skill_dir:
+            os.makedirs(os.path.join(tmp, SOURCE_SKILL, "assets"))
+        if grammar:
+            with open(os.path.join(tmp, SOURCE_REL), "wb") as fh:
+                fh.write(b"x")
+
+    def test_standalone_install_skips(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self._layout(tmp, skill_dir=False, grammar=False)
+            state, message = source_problem(tmp)
+            self.assertEqual(state, "standalone")
+            self.assertIn("installed without spec-first-planning", message)
+
+    def test_source_dir_present_but_file_missing_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self._layout(tmp, skill_dir=True, grammar=False)
+            state, message = source_problem(tmp)
+            self.assertEqual(state, "missing")
+            self.assertIn(os.path.join(tmp, SOURCE_REL), message)
+            self.assertIn("moved or renamed", message)
+
+    def test_source_present_is_compared(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self._layout(tmp, skill_dir=True, grammar=True)
+            self.assertEqual(source_problem(tmp), ("present", None))
 
 
 class ComparisonCanFail(unittest.TestCase):
