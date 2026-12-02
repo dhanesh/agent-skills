@@ -699,5 +699,200 @@ class TestRuntimeProofFields(unittest.TestCase):
             self.assertNotIn(key, p["tasks"][0])
 
 
+def _schema_errors(value, schema, path="$"):
+    """A stdlib check of the JSON Schema subset task-plan.v1.json uses: type, required,
+    properties, items, minItems, maxItems, pattern, enum, const, oneOf, minimum, maximum
+    and maxLength. [] means the value validates."""
+    import re as _re
+    errs = []
+    types = {"object": dict, "array": list, "string": str, "null": type(None),
+             "boolean": bool}
+    t = schema.get("type")
+    if t == "number":
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return ["%s: not a number" % path]
+    elif t == "integer":
+        if isinstance(value, bool) or not isinstance(value, int):
+            return ["%s: not an integer" % path]
+    elif t is not None and not isinstance(value, types[t]):
+        return ["%s: not a %s" % (path, t)]
+    if "const" in schema and value != schema["const"]:
+        errs.append("%s: not %r" % (path, schema["const"]))
+    if "enum" in schema and value not in schema["enum"]:
+        errs.append("%s: not in enum" % path)
+    if "oneOf" in schema:
+        if sum(1 for sub in schema["oneOf"] if not _schema_errors(value, sub, path)) != 1:
+            errs.append("%s: matches not exactly one oneOf branch" % path)
+    if isinstance(value, str):
+        if "pattern" in schema and not _re.search(schema["pattern"], value):
+            errs.append("%s: does not match %s" % (path, schema["pattern"]))
+        if "maxLength" in schema and len(value) > schema["maxLength"]:
+            errs.append("%s: too long" % path)
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        if "minimum" in schema and value < schema["minimum"]:
+            errs.append("%s: below minimum" % path)
+        if "maximum" in schema and value > schema["maximum"]:
+            errs.append("%s: above maximum" % path)
+    if isinstance(value, list):
+        if len(value) < schema.get("minItems", 0):
+            errs.append("%s: too few items" % path)
+        if "maxItems" in schema and len(value) > schema["maxItems"]:
+            errs.append("%s: too many items" % path)
+        if "items" in schema:
+            for i, item in enumerate(value):
+                errs.extend(_schema_errors(item, schema["items"], "%s[%d]" % (path, i)))
+    if isinstance(value, dict):
+        for key in schema.get("required", []):
+            if key not in value:
+                errs.append("%s: missing %s" % (path, key))
+        for key, sub in schema.get("properties", {}).items():
+            if key in value:
+                errs.extend(_schema_errors(value[key], sub, "%s.%s" % (path, key)))
+    return errs
+
+
+_SCHEMA = os.path.join(_HERE, "schemas", "task-plan.v1.json")
+_SCHEMA_REL = "spec-first-planning/assets/schemas/task-plan.v1.json"
+
+# R2 covers two cells (one repeated, to prove duplicates are dropped); R1's prose
+# quotes the hint in an inline code span, which is prose and stays in the title.
+COVERS = GOOD.replace(
+    '- R1: The report page must offer a "Download CSV" action for every saved report.',
+    '- R1: The report page must offer a "Download CSV" action for every saved report, '
+    'documented as `[covers: Fake.x x y]`.', 1).replace(
+    "- R2: The exported CSV must contain the same rows and columns as the on-screen "
+    "table, in the same order.",
+    "- R2: The exported CSV must contain the same rows and columns as the on-screen "
+    "table, in the same order. [covers: Export.csv x web, Export.csv x api, "
+    "Export.csv x web]", 1)
+
+
+class TestCoversHint(unittest.TestCase):
+    """R5 (domain-ontology step): [covers: ...] leaves the title like [where: ...] and
+    its cells go into the verify text; the task-plan/v1 schema does not change."""
+
+    def setUp(self):
+        self.assertNotEqual(COVERS, GOOD)  # the fixture edits really applied
+        self.plan = spec_to_tasks.derive_plan(COVERS)
+        self.tasks = {t["requirement_ids"][0]: t for t in self.plan["tasks"]}
+
+    def test_hint_is_stripped_from_every_title(self):
+        for t in self.plan["tasks"]:
+            self.assertNotIn("[covers:", t["title"].replace("`[covers: Fake.x x y]`", ""))
+        self.assertEqual(self.tasks["R2"]["title"],
+                         "The exported CSV must contain the same rows and columns as "
+                         "the on-screen table, in the same order")
+
+    def test_cells_are_appended_to_the_first_verify_step_once(self):
+        t = self.tasks["R2"]
+        self.assertEqual(t["_verify_steps"][0],
+                         "`python3 tests/compare_export.py fixtures/report.json export.csv` "
+                         "exits 0 (row/column parity). Covers: Export.csv x web, "
+                         "Export.csv x api.")
+        self.assertNotIn("Covers:", t["_verify_steps"][1])
+        self.assertIn("Covers: Export.csv x web, Export.csv x api.", t["verify"])
+        self.assertEqual(t["verify"].count("Covers:"), 1)
+
+    def test_backticked_hint_in_prose_is_left_alone(self):
+        t = self.tasks["R1"]
+        self.assertIn("`[covers: Fake.x x y]`", t["title"])
+        self.assertNotIn("Covers:", t["verify"])
+        self.assertNotIn("Fake", t["verify"])
+
+    def test_cli_json_titles_hold_no_hint_and_verify_names_the_cells(self):
+        with tempfile.TemporaryDirectory() as d:
+            spec = os.path.join(d, "spec.md")
+            with open(spec, "w", encoding="utf-8") as f:
+                f.write(COVERS)
+            r = subprocess.run([sys.executable, _SCRIPT, spec, "--json"],
+                               capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = json.loads(r.stdout)
+        r2 = [t for t in out["tasks"] if t["requirement_ids"] == ["R2"]][0]
+        self.assertNotIn("[covers:", r2["title"])
+        self.assertIn("Export.csv x web", r2["verify"])
+        self.assertIn("Export.csv x api", r2["verify"])
+        self.assertEqual(sorted(r2.keys()), ["id", "requirement_ids", "title", "verify"])
+
+    def test_envelope_payload_validates_against_the_schema(self):
+        with open(_SCHEMA, encoding="utf-8") as f:
+            schema = json.load(f)
+        root = tempfile.mkdtemp()
+        try:
+            os.makedirs(os.path.join(root, "docs"))
+            spec = os.path.join(root, "docs", "spec.md")
+            with open(spec, "w", encoding="utf-8") as f:
+                f.write(COVERS)
+            r = subprocess.run([sys.executable, _SCRIPT, spec, "--json", "--envelope", root],
+                               capture_output=True, text=True, timeout=60)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            env = [ln for ln in (r.stdout + r.stderr).splitlines()
+                   if ln.startswith("ENVELOPE: ")]
+            if env:
+                path = env[0][len("ENVELOPE: "):]
+            else:
+                edir = contract_check.envelope_dir(root)
+                path = os.path.join(edir, sorted(os.listdir(edir))[-1])
+            with open(path, encoding="utf-8") as f:
+                payload = json.load(f)["predicate"]["payload"]
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+        self.assertEqual(_schema_errors(payload, schema), [])
+        self.assertEqual(spec_to_tasks.payload_errors(payload), [])
+        r2 = [t for t in payload["tasks"] if t["requirement_ids"] == ["R2"]][0]
+        self.assertTrue(r2["verify"][0]["text"].endswith(
+            "Covers: Export.csv x web, Export.csv x api."))
+        self.assertNotIn("covers", r2)  # cells live only in the verify text
+
+    def test_schema_validator_rejects_a_bad_payload(self):
+        # Negative control: the stdlib validator above is not a rubber stamp.
+        with open(_SCHEMA, encoding="utf-8") as f:
+            schema = json.load(f)
+        bad = spec_to_tasks.to_task_plan_payload(self.plan, "docs/spec.md")
+        bad["tasks"][0]["verify"] = "a string, not a list"
+        self.assertNotEqual(_schema_errors(bad, schema), [])
+
+    def test_schema_file_is_unchanged_from_head(self):
+        top = subprocess.run(["git", "-C", _HERE, "rev-parse", "--show-toplevel"],
+                             capture_output=True, text=True, timeout=30)
+        if top.returncode != 0:
+            self.skipTest("not inside a git checkout")
+        head = subprocess.run(["git", "-C", top.stdout.strip(), "show",
+                               "HEAD:" + _SCHEMA_REL], capture_output=True, timeout=30)
+        if head.returncode != 0:
+            self.skipTest("schema not in HEAD")
+        with open(_SCHEMA, "rb") as f:
+            self.assertEqual(f.read(), head.stdout)
+
+    def test_schema_has_no_covers_field(self):
+        with open(_SCHEMA, encoding="utf-8") as f:
+            self.assertNotIn("covers", f.read().lower())
+
+    def test_spec_without_hint_derives_identical_output(self):
+        # Removing the hint feature's input leaves GOOD's plan exactly as before:
+        # no "Covers:" anywhere, and stripping a hint from COVERS gives GOOD's R2 task.
+        plan = spec_to_tasks.derive_plan(GOOD)
+        blob = json.dumps(spec_to_tasks.to_json(plan), sort_keys=True)
+        self.assertNotIn("Covers:", blob)
+        r2 = [t for t in spec_to_tasks.to_json(plan)["tasks"]
+              if t["requirement_ids"] == ["R2"]][0]
+        self.assertEqual(r2["verify"],
+                         "`python3 tests/compare_export.py fixtures/report.json export.csv` "
+                         "exits 0 (row/column parity).; A report with zero rows exports a "
+                         "CSV containing only the header row.")
+        self.assertEqual(r2["title"], self.tasks["R2"]["title"])
+        self.assertEqual(spec_to_tasks._covers_suffix("no hint here"), "")
+        self.assertEqual(spec_to_tasks._with_covers("step", ""), "step")
+
+    def test_malformed_entry_is_dropped_from_verify_but_stripped_from_title(self):
+        text = GOOD.replace("in the same order.",
+                            "in the same order. [covers: not a cell, Export.csv x web]", 1)
+        t = [t for t in spec_to_tasks.derive_plan(text)["tasks"]
+             if t["requirement_ids"] == ["R2"]][0]
+        self.assertNotIn("[covers:", t["title"])
+        self.assertIn("Covers: Export.csv x web.", t["verify"])
+        self.assertNotIn("not a cell", t["verify"])
+
+
 if __name__ == "__main__":
     unittest.main()
