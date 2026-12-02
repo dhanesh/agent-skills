@@ -58,6 +58,27 @@ person. How to run and where to stop: [five-whys.md](five-whys.md).
 4. **Why <did nothing catch it earlier>?** <answer — keep going while the answer is still a mechanism> (evidence: <ref>)
 5. **Why <at bottom>?** <systemic cause: the gap that, once closed, prevents the whole class>
 
+## Ontology
+
+Name the ontology rule that this failure broke, propose the rule that was
+missing, or say why no rule applies. Write the verdict after the whys chain.
+Keep exactly one bullet, on one line, in one of these forms:
+
+```text
+- Broke: <INV id or TERM name> (<spec or docs/ontology.md path>)
+- Missing: <a TERM, VARSET or INV bullet in the spec-first-planning Ontology grammar>
+- None: <4|5> — <reason>
+```
+
+Use Broke when a spec or `docs/ontology.md` already had the rule. Use Missing
+when no rule existed, for a category 1-3 failure. The proposal stays in this
+document. Only the ontology owner copies it into `docs/ontology.md`. Use None
+only for category 4 (an external standard or third-party contract) or 5 (an
+ordinary bug). The categories are in [five-whys.md](five-whys.md). Replace
+the bullet below when Broke or Missing fits.
+
+- None: 5 — <one line: why no ontology rule would have prevented this failure>
+
 ## Contributing factors
 
 Not the root cause, but what widened the blast radius or delayed detection.

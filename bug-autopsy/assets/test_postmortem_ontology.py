@@ -1,0 +1,203 @@
+#!/usr/bin/env python3
+"""Tests for the post-mortem `## Ontology` check (R10) — stdlib-only, offline.
+
+The section holds exactly one bullet: `- Broke: <INV id or TERM name> (<path>)`,
+`- Missing: <a TERM, VARSET or INV bullet>` or `- None: <4|5> — <reason>`. A
+post-mortem with no section gets one WARN line and still passes.
+
+Run standalone: python3 bug-autopsy/assets/test_postmortem_ontology.py
+"""
+
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import postmortem_lint as pml  # noqa: E402
+from test_postmortem_lint import make_doc  # noqa: E402
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+LINT = os.path.join(HERE, "postmortem_lint.py")
+
+VALID_MISSING = ("- Missing: INV1: a delivery id is unique per delivery "
+                 "(terms: Delivery; kind: identity; reqs: R1)")
+BAD_MISSING = "- Missing: this is not a bullet in the grammar"
+BAD_NONE = "- None: 3 — reason"
+TWO = ("- Broke: INV2 (docs/ontology.md)\n"
+       "- None: 5 — a CI cache key was wrong")
+
+
+def with_ontology(body):
+    """The make_doc() base post-mortem plus a `## Ontology` section."""
+    return make_doc() + "\n## Ontology\n\n" + body + "\n"
+
+
+def ontology_check(text):
+    checks, _ = pml.lint_text(text)
+    hits = [(ok, detail) for name, ok, detail in checks if name == pml.ONTOLOGY_CHECK]
+    return hits[0] if hits else None
+
+
+def run_cli(text):
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "pm.md")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        return subprocess.run([sys.executable, LINT, path],
+                              capture_output=True, text=True, timeout=30)
+
+
+class ProofCases(unittest.TestCase):
+    """The five cases of the verify recipe, driven through the CLI."""
+
+    def assert_fail_names_ontology(self, r):
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("POSTMORTEM_LINT: FAIL", r.stdout)
+        fails = [ln for ln in r.stdout.splitlines()
+                 if ln.startswith("LINT:") and "FAIL" in ln]
+        self.assertEqual(len(fails), 1, r.stdout)
+        self.assertIn("Ontology", fails[0])
+
+    def test_valid_missing_passes(self):
+        r = run_cli(with_ontology(VALID_MISSING))
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertIn("POSTMORTEM_LINT: PASS", r.stdout)
+        self.assertNotIn("WARN", r.stdout)
+
+    def test_malformed_missing_fails(self):
+        r = run_cli(with_ontology(BAD_MISSING))
+        self.assert_fail_names_ontology(r)
+        self.assertIn("does not parse with the ontology grammar", r.stdout)
+
+    def test_none_3_fails(self):
+        r = run_cli(with_ontology(BAD_NONE))
+        self.assert_fail_names_ontology(r)
+        self.assertIn("category '3'", r.stdout)
+
+    def test_two_bullets_fail(self):
+        r = run_cli(with_ontology(TWO))
+        self.assert_fail_names_ontology(r)
+        self.assertIn("holds 2 bullets", r.stdout)
+
+    def test_absent_section_warns_and_passes(self):
+        r = run_cli(make_doc())
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertIn("POSTMORTEM_LINT: PASS", r.stdout)
+        warns = [ln for ln in r.stdout.splitlines() if ln.startswith("WARN:")]
+        self.assertEqual(len(warns), 1, r.stdout)
+        self.assertIn("Ontology", warns[0])
+
+    def test_check_count_grows_by_one_only_when_present(self):
+        absent, _ = pml.lint_text(make_doc())
+        present, _ = pml.lint_text(with_ontology(VALID_MISSING))
+        self.assertEqual(len(present), len(absent) + 1)
+
+
+class BrokeTests(unittest.TestCase):
+    def test_inv_id_and_term_name_pass(self):
+        for bullet in ("- Broke: INV3 (docs/specs/2026-01-01-cache.md)",
+                       "- Broke: Tenant (docs/ontology.md)",
+                       "- broke: INV1 (docs/ontology.md)"):
+            ok, detail = ontology_check(with_ontology(bullet))
+            self.assertTrue(ok, "%s: %s" % (bullet, detail))
+
+    def test_bad_broke_forms_fail(self):
+        for bullet in ("- Broke: INV3",                        # no path
+                       "- Broke: INV3 ()",                     # empty path
+                       "- Broke: cache key (docs/ontology.md)",  # not a name
+                       "- Broke: INV3 (<spec or docs/ontology.md path>)",
+                       "- Broke:"):
+            ok, detail = ontology_check(with_ontology(bullet))
+            self.assertFalse(ok, bullet)
+            self.assertIn("Ontology", detail)
+
+    def test_broke_does_not_open_the_named_file(self):
+        ok, _ = ontology_check(with_ontology("- Broke: INV1 (no/such/file.md)"))
+        self.assertTrue(ok)
+
+
+class MissingTests(unittest.TestCase):
+    def test_term_and_varset_pass(self):
+        for bullet in (
+                "- Missing: TERM Tenant: an isolated customer account (identity: tenant_id)",
+                "- Missing: VARSET Plan: free, paid over api, ui"):
+            ok, detail = ontology_check(with_ontology(bullet))
+            self.assertTrue(ok, "%s: %s" % (bullet, detail))
+
+    def test_entry_with_errors_fails(self):
+        # parse_bullet returns an entry AND errors here (kind is not in the set).
+        bullet = ("- Missing: INV1: ids are unique (terms: Delivery; kind: unique; "
+                  "reqs: R1)")
+        ok, detail = ontology_check(with_ontology(bullet))
+        self.assertFalse(ok)
+        self.assertIn("kind", detail)
+
+    def test_na_and_std_are_not_proposals(self):
+        for bullet in ("- Missing: NA Plan.free x api: free plans have no API",
+                       "- Missing: STD Email: RFC 5322 (suite: none)"):
+            ok, detail = ontology_check(with_ontology(bullet))
+            self.assertFalse(ok, bullet)
+            self.assertIn("TERM, VARSET or INV", detail)
+
+    def test_empty_missing_fails(self):
+        ok, detail = ontology_check(with_ontology("- Missing:"))
+        self.assertFalse(ok)
+        self.assertIn("empty", detail)
+
+
+class NoneTests(unittest.TestCase):
+    def test_4_and_5_with_any_dash_pass(self):
+        for bullet in ("- None: 4 — the payment provider changed its webhook format",
+                       "- None: 5 -- a CI cache key was stale",
+                       "- None: 5 - a race in the job runner",
+                       "- None: 5 – an expired certificate"):
+            ok, detail = ontology_check(with_ontology(bullet))
+            self.assertTrue(ok, "%s: %s" % (bullet, detail))
+
+    def test_other_categories_fail(self):
+        for cat in ("1", "2", "3", "6", "five"):
+            ok, detail = ontology_check(with_ontology("- None: %s — reason" % cat))
+            self.assertFalse(ok, cat)
+            self.assertIn("4", detail)
+
+    def test_missing_reason_fails(self):
+        for bullet in ("- None: 5", "- None: 5 —", "- None: 5 — <reason>"):
+            ok, detail = ontology_check(with_ontology(bullet))
+            self.assertFalse(ok, bullet)
+
+
+class SectionShapeTests(unittest.TestCase):
+    def test_empty_section_fails(self):
+        ok, detail = ontology_check(with_ontology("No verdict yet."))
+        self.assertFalse(ok)
+        self.assertIn("holds 0 bullets", detail)
+
+    def test_unknown_label_fails(self):
+        ok, detail = ontology_check(with_ontology("- Unknown: INV1 (docs/ontology.md)"))
+        self.assertFalse(ok)
+        self.assertIn("not Broke:, Missing: or None:", detail)
+
+    def test_prose_and_fenced_examples_are_ignored(self):
+        body = ("Pick one form.\n\n```text\n- Broke: <x>\n- None: 3 — no\n```\n\n"
+                "- None: 5 — an ordinary config bug")
+        ok, detail = ontology_check(with_ontology(body))
+        self.assertTrue(ok, detail)
+
+    def test_heading_prefix_is_case_insensitive(self):
+        text = make_doc() + "\n## ontology verdict\n\n- None: 5 — config\n"
+        ok, _ = ontology_check(text)
+        self.assertTrue(ok)
+        self.assertEqual(pml.ontology_warnings(text), [])
+
+    def test_lint_text_warnings_stay_blame_only(self):
+        # The Ontology WARN is printed by run(); lint_text's warnings list is
+        # the blame advisories only, so its (lineno, phrase) shape is kept.
+        _, warnings = pml.lint_text(make_doc())
+        self.assertEqual(warnings, [])
+        self.assertEqual(len(pml.ontology_warnings(make_doc())), 1)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

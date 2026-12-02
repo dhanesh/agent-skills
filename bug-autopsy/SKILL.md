@@ -17,7 +17,7 @@ license: MIT
 compatibility: Any filesystem agent with Python 3.10+ (`python3`, `python`, `py -3` or `$SKILL_PYTHON`), stdlib only, offline. Git history, CI logs, and issue-tracker access improve evidence quality but are optional; degrades to whatever records exist.
 metadata:
   author: dhanesh
-  version: "1.1.3"
+  version: "1.2.0"
   tags: "postmortem,incident-review,root-cause,five-whys,blameless,okf,knowledge"
 ---
 
@@ -97,10 +97,16 @@ otherwise stop and tell the user that this skill needs Python 3.10 or newer.
    sections: Summary; Impact; Timeline; Root cause (the whys chain); Contributing
    factors; Fix, naming the verifying commit/test/CI run; Prevention, as checkbox items
    each with an owner and a completion check; Links.
+   Fill the `## Ontology` section with exactly one bullet: `Broke:` names the INV or
+   TERM that the failure broke, `Missing:` proposes the rule in the spec-first-planning
+   Ontology grammar, and `None: 4` or `None: 5` says why no rule applies. The categories
+   are in [references/five-whys.md](references/five-whys.md). The proposal stays in the
+   post-mortem; only the ontology owner copies it into `docs/ontology.md`.
 5. **Lint and repair.** Run `python3 "$SKILL_DIR/assets/postmortem_lint.py" <file>` and fix findings
    until it prints `POSTMORTEM_LINT: PASS`. Structural failures (missing/empty sections,
-   untimestamped timeline entries, a shallow whys chain, non-checkbox prevention items)
-   are hard; blame-phrasing `WARN` lines are prompts to reframe — resolve them unless
+   untimestamped timeline entries, a shallow whys chain, non-checkbox prevention items,
+   a malformed Ontology bullet) are hard; a `WARN` line for a missing Ontology section
+   does not fail the lint, but add the section; blame-phrasing `WARN` lines are prompts to reframe — resolve them unless
    the flagged text is a direct quote you're preserving as evidence.
 6. **Persist into the OKF bundle and re-pin.** Write the document as
    `<subject>/postmortem.md` (concept `type: Postmortem` — the frontmatter ships at the
