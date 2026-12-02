@@ -9,6 +9,7 @@ Run standalone: python3 bug-autopsy/assets/test_postmortem_ontology.py
 """
 
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -20,6 +21,7 @@ from test_postmortem_lint import make_doc  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LINT = os.path.join(HERE, "postmortem_lint.py")
+SKILL_MD = os.path.join(HERE, os.pardir, "SKILL.md")
 
 VALID_MISSING = ("- Missing: INV1: a delivery id is unique per delivery "
                  "(terms: Delivery; kind: identity; reqs: R1)")
@@ -141,6 +143,13 @@ class MissingTests(unittest.TestCase):
             self.assertFalse(ok, bullet)
             self.assertIn("TERM, VARSET or INV", detail)
 
+    def test_wrapped_missing_says_keep_on_one_line(self):
+        wrapped = ("- Missing: INV1: a delivery id is unique per delivery\n"
+                   "  (terms: Delivery; kind: identity; reqs: R1)")
+        ok, detail = ontology_check(with_ontology(wrapped))
+        self.assertFalse(ok)
+        self.assertIn("one line", detail)
+
     def test_empty_missing_fails(self):
         ok, detail = ontology_check(with_ontology("- Missing:"))
         self.assertFalse(ok)
@@ -197,6 +206,34 @@ class SectionShapeTests(unittest.TestCase):
         _, warnings = pml.lint_text(make_doc())
         self.assertEqual(warnings, [])
         self.assertEqual(len(pml.ontology_warnings(make_doc())), 1)
+
+
+def skill_version(path):
+    """metadata.version from a SKILL.md frontmatter, or None."""
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    m = re.match(r"^---\n(.*?)\n---\n", text, re.DOTALL)
+    if not m:
+        return None
+    in_meta = False
+    for line in m.group(1).splitlines():
+        if re.match(r"^metadata:\s*$", line):
+            in_meta = True
+            continue
+        if in_meta and line and not line[0].isspace():
+            in_meta = False
+        v = re.match(r"^\s+version:\s*[\"']?([^\"'\s]+)[\"']?\s*$", line)
+        if in_meta and v:
+            return v.group(1)
+    return None
+
+
+class VersionTests(unittest.TestCase):
+    def test_skill_md_version_is_1_2_0(self):
+        found = skill_version(SKILL_MD)
+        self.assertEqual(found, "1.2.0",
+                         "bug-autopsy/SKILL.md metadata.version is %r; the Ontology "
+                         "section ships in 1.2.0, so set `version: \"1.2.0\"`" % found)
 
 
 if __name__ == "__main__":

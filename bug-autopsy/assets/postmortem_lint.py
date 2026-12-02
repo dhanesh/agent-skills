@@ -248,7 +248,9 @@ def _check_missing(rest):
         return "Missing: bullet is empty: write a TERM, VARSET or INV bullet after `Missing: `"
     entry, errors = ontology_grammar.parse_bullet(rest)
     if errors:
-        return "Missing: bullet does not parse with the ontology grammar: %s" % errors[0]
+        return ("Missing: bullet does not parse with the ontology grammar: %s "
+                "(keep the whole bullet on one line: the lint reads only the bullet "
+                "line, so a wrapped bullet loses its end)" % errors[0])
     if entry is None or entry["kind"] not in _MISSING_KINDS:
         return ("Missing: proposes a %s bullet; propose a TERM, VARSET or INV bullet "
                 "instead" % (entry["kind"].upper() if entry else "unknown"))
