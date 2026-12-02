@@ -102,6 +102,8 @@ otherwise stop and tell the user that this skill needs Python 3.10 or newer.
    Ontology grammar, and `None: 4` or `None: 5` says why no rule applies. The categories
    are in [references/five-whys.md](references/five-whys.md). The proposal stays in the
    post-mortem; only the ontology owner copies it into `docs/ontology.md`.
+   `python3 "$SKILL_DIR/assets/ontology_proposals.py" <dir>` lists every open `Missing:`
+   proposal with its post-mortem path and writes no file, so the owner can find them.
 5. **Lint and repair.** Run `python3 "$SKILL_DIR/assets/postmortem_lint.py" <file>` and fix findings
    until it prints `POSTMORTEM_LINT: PASS`. Structural failures (missing/empty sections,
    untimestamped timeline entries, a shallow whys chain, non-checkbox prevention items,
