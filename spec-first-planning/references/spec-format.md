@@ -50,6 +50,10 @@ A spec is one markdown file:
   `[contract: notes-create:C1, notes-create:C2]`, and `<n>` starts at 1 with no
   leading zero). Each of the two hints needs the other on the same requirement:
   a `[tier: ...]` with no `[contract: ...]` names no clause to gate, so it fails.
+- **Ontology hint** on a requirement (2.9.0): `[covers: <Name>.<variant> x
+  <surface>, ...]`, the `## Ontology` matrix cells that the requirement covers.
+  It is stripped from the task title, and its cells are added to the first
+  verify step. See "Ontology section" below.
 - **Verification** (optional `## Verification` section): one line
   `Verify skill: <repo-relative verify-<app> dir>`. Required whenever a
   requirement names a feature, because factory-conductor refuses a plan whose
@@ -134,6 +138,99 @@ pre-mortem and the decision sweep are in `references/unattended.md`:
   <question> -> <answer> (source: <where>)`. `→` is accepted in place of
   `->`, and the answer MUST be non-empty for unattended mode.
 
+## Ontology section (`## Ontology`, 2.9.0)
+
+The `## Ontology` section names the concepts of the change that have two or
+more kinds, and the matrix of kinds and surfaces that the requirements must
+cover. Examples of such concepts are backends, adapters, proxies, principal
+kinds, tenants, providers, entry points and config surfaces. The section is
+optional, but a spec without it gets a `WARN` line (see "When the section is
+missing" below). The planner fills it in the Constrain step.
+
+The parser is `assets/ontology_grammar.py`, a stdlib module that bug-autopsy
+also vendors.
+
+### Bullets
+
+The section holds the single bullet `- none`, or bullets of these five forms.
+Use `- none` when the change adds or touches no concept with two or more
+kinds. Do not mix `- none` with other bullets.
+
+- `- TERM <Name>: <definition> (identity: <key or n/a>; values: <v1 | v2 | ...>; standard: <citation or none>)`
+  defines a term. `identity:` is required. `values:` and `standard:` are
+  optional. When `values:` is present, the values are disjoint: write two or
+  more, separated by ` | `, and do not repeat one.
+- `- VARSET <Name>: <variant>, <variant>[, ...] over <surface>[, <surface> ...]`
+  declares a completeness matrix: each variant on each surface is one cell. A
+  VARSET needs two or more variants and one or more surfaces. `<Name>` is a
+  TERM.
+- `- NA <Name>.<variant> x <surface>: <reason>` marks one cell that does not
+  apply, and gives the reason.
+- `- INV<n>: <statement> (terms: <Name>, ...; kind: <kind>; reqs: R<k>, ...)`
+  states an invariant. `<kind>` is one of `identity`, `cardinality`,
+  `disjoint`, `order`, `ownership` or `completeness`. The ids are INV1..INVn,
+  in order, with no gaps or duplicates.
+- `- STD <Name>: <standard> (suite: <conformance suite or none>)` names the
+  standard that a term follows. `<Name>` is a TERM.
+
+A name is one token: a letter, then letters, digits, `_` or `-`. Names are
+case-sensitive. A cell is written `<Name>.<variant> x <surface>`.
+
+Each field list is found from the last `(identity:`, `(terms:` or `(suite:` on
+the line, so a definition or a statement can hold its own parentheses.
+
+### The `[covers: ...]` hint
+
+A requirement covers matrix cells with the hint
+`[covers: <Name>.<variant> x <surface>, ...]`. One requirement can cover more
+than one cell, and more than one requirement can cover the same cell.
+
+- `spec_to_tasks.py` removes the hint from the task title, as it does for
+  `[where: ...]`.
+- `spec_to_tasks.py` adds the cells to the end of the task's first verify step
+  as ` Covers: <cell>, <cell>.`, in hint order, with duplicates removed. The
+  reviewer then sees which cells the task must prove. The task-plan/v1 schema
+  does not change: the cells are only in the verify text.
+- A `[covers: ...]` inside an inline code span is prose, not a hint. Both tools
+  ignore it, and it stays in the title.
+
+### Example
+
+```markdown
+## Ontology
+- TERM Backend: a storage engine that holds the graph (identity: backend id; values: memory | file; standard: none)
+- VARSET Backend: memory, file over reopen, query
+- NA Backend.memory x reopen: a memory backend has no state to reopen
+- INV1: Node order is the same on every backend (terms: Backend; kind: order; reqs: R1, R2)
+
+## Requirements
+- R1: Node order must survive a reopen of the file backend. [covers: Backend.file x reopen]
+- R2: A query must return nodes in insert order on both backends. [covers: Backend.memory x query, Backend.file x query]
+```
+
+### Rules O1 to O5
+
+`spec_lint.py` runs these rules in every mode: light, `--converged` and
+`--unattended`. A `- none` section passes O1 and skips O2 to O5.
+
+| # | Rule | Failure it catches |
+|---|------|--------------------|
+| O1 | Bullet grammar as above: each bullet starts with `TERM`, `VARSET`, `NA`, `INV<n>` or `STD`, or is the single `- none`; INV ids are INV1..INVn with no gaps or duplicates; TERM, VARSET and STD names are unique; `kind:` is from the closed set; each `[covers: ...]` entry is a cell | an ontology that the tools cannot parse |
+| O2 | Every name in an INV's `terms:`, a VARSET, an STD, an NA line or a `[covers: ...]` hint is a TERM. Every variant and surface that an NA line or a hint names is in that name's VARSET | an undefined term, or a cell that is not in the matrix |
+| O3 | Every cell of every VARSET is covered by one or more `[covers: ...]` hints, or has exactly one NA line. No cell is both covered and NA. A VARSET whose name fails O2 is skipped, so one bad name fails once | a completeness gap: a variant that nobody proved on a surface |
+| O4 | Every INV names one or more known requirements in `reqs:`. A missing or empty `reqs:` fails, and so does an unknown id. Rule 5 then makes sure each of those requirements has a criterion | an invariant with no check |
+| O5 | A TERM with `values:` has two or more distinct values, and no value repeats. A TERM with no `values:` passes | values that overlap, or a set with only one value |
+
+### When the section is missing
+
+A spec with no `## Ontology` section passes the lint, in every mode, including
+`--unattended`. `spec_lint.py` prints exactly one `WARN:` line that tells you to
+add the section. The reason: no lint can see whether a change has a second kind
+of a concept. Only the planner can see that, in the Constrain step. A hard fail
+on a missing section would also break every spec written before 2.9.0.
+
+A section that is present but breaks O1 to O5 fails in every mode.
+
 ## Lint rules (`assets/spec_lint.py <spec.md>`)
 
 | # | Rule | Failure it catches |
@@ -197,7 +294,9 @@ passes, because a bug report often names the failing test and an honest check
 reuses it. The tripwire is not the boundary: the human's approval of every
 `CHECK_COMMAND:` line is.
 
-Output: one `FAIL: ...` line per issue, one `NOTE: ...` line per tripwire hit, final `LINT_RESULT: PASS (...,
+Output: one `FAIL: ...` line per issue, one `NOTE: ...` line per tripwire hit, one
+`WARN: ...` line when the spec has no `## Ontology` section (advisory; the lint can
+still pass), final `LINT_RESULT: PASS (...,
 mode=<mode>)` or `LINT_RESULT: FAIL (n issue(s), mode=<mode>)`. Exit 0 iff
 clean; 1 on any lint failure; 2 on bad usage or unreadable input.
 
@@ -250,7 +349,9 @@ plan payload gains `verification: {"skill": <path>}` when the spec has a
 resolved to at least one covering task; `verify_commands` (one argv or
 `null` per verify step, in step order) only when at least one of its
 criteria carried a `[cmd: ...]` hint. The markdown plan shows each command
-after its step as ``(cmd: `...`)``. A requirement with no hints derives
+after its step as ``(cmd: `...`)``. A requirement with a `[covers: ...]` hint
+gets ` Covers: <cell>, ...` at the end of its first verify step (see "Ontology
+section"). A requirement with no hints derives
 a plan byte-identical to one from before `[after: ...]` existed.
 Deterministic: same spec in, byte-identical plan out.
 
