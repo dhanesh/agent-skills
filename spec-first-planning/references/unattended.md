@@ -251,6 +251,9 @@ After `TASKS_RESULT: PASS` and the plan envelope, show the user one screen:
 - the budget: which caps are enforced, and which parts are only recorded (`stop_on`, and
   tokens and dollars that `enforce` does not name);
 - the System One setting;
+- the gate-plan result: the `GATE_PLAN:` line and the slowest `TIME:` line for a plain
+  plan, "not timed" for an intake or idea plan, or "gate-plan not run:
+  verification-skill-forge is not installed" (SKILL.md, Unattended mode, gives the command);
 - the line: "`merge`, `deploy`, `spend`, `external_message` and `delete` are never
   covered by a grant; I will always ask you before any of them";
 - how to revoke it.
