@@ -14,18 +14,50 @@ The anchor rule (feature_map_at, derived_features) copies factory-conductor's
 `feature_map_at` and `touched_features` exactly; a parity test keeps them together. The
 map is read from a commit (--base, default HEAD), never from the working tree.
 
-gate-plan only reports: it writes no file and approves nothing. Exit 0 on PASS, 1 on
-FAIL, 2 on unreadable input. stdlib only.
+With --time (R4, decision D2) gate-plan also runs each distinct verify command once, in a
+temporary clone of --base outside the repository that it removes afterwards, and stops
+each command's whole process group at the cap (--cap, default DEFAULT_CAP, which equals
+factory-conductor's VERIFY_TIMEOUT). A command is reported against the first task that
+uses it. The time is a lower bound: the task's own code does not exist yet, so a
+command's exit status is printed but not judged, and only a real timeout FAILs:
+
+    TIME: <task> <seconds>s <command> (exit <n>)
+    FAIL: <task> <command> did not finish inside <cap> s
+    WARN: <task> <command> took <s> s, over 80% of the <cap> s cap
+    WARN: <task> <command> not timed: it uses a {skill_dir} placeholder
+    FAIL: <task> <command> breaks the skill-contract command rule (C6): <why>; not run
+
+--time refuses a plan from intake or an idea (exit 2): no human has approved its
+commands to run.
+
+gate-plan only reports: it writes no file in the repository and approves nothing. Exit
+0 on PASS, 1 on FAIL, 2 on unreadable input. stdlib only.
 """
 import hashlib
 import json
+import math
 import os
 import re
+import shlex
+import shutil
+import signal
 import subprocess
 import sys
+import tempfile
+import time
 
 TASK_PLAN_TYPE = "https://github.com/dhanesh/agent-skills/skill-contract/task-plan/v1"
 SHA_RE = re.compile(r"^[0-9a-f]{40}([0-9a-f]{24})?$")
+# factory-conductor's VERIFY_TIMEOUT; test_gate_plan_time.py keeps the two equal.
+DEFAULT_CAP = 600
+WARN_SHARE = 0.8
+# skill-contract commandment 6 (C6), as contract_check.py's _check_command reads it.
+SKILL_DIR_RE = re.compile(r"^\{skill_dir:(?P<name>[a-z0-9]+(?:-[a-z0-9]+)*)\}")
+PLACEHOLDER_RE = re.compile(r"\{[^{}]*\}")
+BARE_PYTHON_RE = re.compile(r"^(?:python[0-9.]*|py)(?:\.exe)?$", re.IGNORECASE)
+# Variables that would point git, or a verify command's git, at the real repository.
+GIT_SCRUB = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
+             "GIT_CEILING_DIRECTORIES")
 
 
 class PlanError(Exception):
@@ -199,10 +231,201 @@ def findings(payload, fmap):
     return out
 
 
-def run(plan, root=".", base="HEAD", out=None, err=None):
-    """Run the static checks; return the exit status."""
+def c6_problems(cmd):
+    """[why] for every way cmd breaks the skill-contract command rule (C6): {python} or a
+    bare program name first, no absolute path, no placeholder but a leading {python} or
+    {skill_dir:<name>}. A copy of contract_check.py's _check_command (the skills install
+    apart, so gate-plan cannot import it)."""
+    if not isinstance(cmd, list) or not cmd or not all(isinstance(a, str) for a in cmd):
+        return ["command must be a non-empty list of strings"]
+    out = []
+    head = cmd[0]
+    if head != "{python}":
+        if "/" in head or "\\" in head or re.match(r"^[A-Za-z]:", head):
+            out.append("command names an interpreter or absolute path %r; use {python} "
+                       "or a bare program name" % head)
+        elif BARE_PYTHON_RE.match(head):
+            out.append("command names the interpreter %r; use {python}" % head)
+    for i, arg in enumerate(cmd):
+        if i == 0 and arg == "{python}":
+            continue
+        m = SKILL_DIR_RE.match(arg)
+        rest = arg[m.end():] if m else arg
+        if PLACEHOLDER_RE.search(rest):
+            out.append("command argument %r uses a placeholder other than a leading "
+                       "{python} or {skill_dir:<name>}" % arg)
+        elif not m and i > 0 and (arg.startswith("/") or re.match(r"^[A-Za-z]:[\\/]", arg)):
+            out.append("command argument %r is an absolute path" % arg)
+    return out
+
+
+def show(cmd):
+    """A command in the plan's own form ({python} unresolved), as one line."""
+    if isinstance(cmd, list) and all(isinstance(a, str) for a in cmd):
+        return " ".join(a if a and not re.search(r"[\s'\"\\]", a) else shlex.quote(a)
+                        for a in cmd)
+    return json.dumps(cmd)
+
+
+def distinct_commands(payload):
+    """[(command, [task ids])] for every distinct verify command, in plan order; the
+    first task id is the one the command is reported against."""
+    seen, order = {}, []
+    for t in payload["tasks"]:
+        steps = t.get("verify") if isinstance(t.get("verify"), list) else []
+        for step in steps:
+            cmd = step.get("command") if isinstance(step, dict) else None
+            if cmd is None:
+                continue
+            key = json.dumps(cmd)
+            if key not in seen:
+                seen[key] = (cmd, [])
+                order.append(key)
+            if t["id"] not in seen[key][1]:
+                seen[key][1].append(t["id"])
+    return [seen[k] for k in order]
+
+
+def over_warn_share(elapsed, cap):
+    """True when a command that finished took 80% of the cap or more."""
+    return elapsed >= WARN_SHARE * cap
+
+
+def run_env():
+    env = dict(os.environ)
+    for k in GIT_SCRUB:
+        env.pop(k, None)
+    return env
+
+
+def _kill_group(p):
+    """SIGKILL the command's process group. Idempotent. Misses a child that setsid()s."""
+    try:
+        os.killpg(p.pid, signal.SIGKILL)
+    except (OSError, AttributeError):
+        try:
+            p.kill()
+        except OSError:
+            pass
+
+
+def time_command(argv, cwd, cap):
+    """(returncode or None on timeout, elapsed seconds) for one argv run with no shell
+    and no stdin, in its own session; its process group is killed when it ends or at
+    the cap, so a backgrounded child cannot outlive it."""
+    start = time.monotonic()
+    try:
+        p = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             env=run_env(), start_new_session=True)
+    except OSError as e:
+        return "cannot run: %s" % e, time.monotonic() - start
+    try:
+        try:
+            rc = p.wait(timeout=cap)
+        except subprocess.TimeoutExpired:
+            rc = None
+        elapsed = time.monotonic() - start
+    finally:
+        # Always, and on KeyboardInterrupt too: start_new_session=True takes the group
+        # out of the terminal's SIGINT, so nothing else would stop it.
+        _kill_group(p)
+        try:
+            p.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            pass
+    return rc, elapsed
+
+
+def make_clone(root, sha, tmp):
+    """None after cloning root into <tmp>/checkout, checked out at sha; or why it could
+    not. tmp is a fresh directory outside root that the caller made and removes.
+    Nothing is written under root."""
+    if _inside(tmp, root):
+        return ("the temporary directory %s is inside the repository: set TMPDIR "
+                "to a directory outside %s" % (tmp, root))
+    path = os.path.join(tmp, "checkout")
+    env = run_env()
+    steps = [["git", "clone", "--quiet", "--no-hardlinks", "--no-checkout", "--template=",
+              root, path]]
+    r = subprocess.run(steps[0], capture_output=True, text=True, env=env)
+    if r.returncode == 0:
+        has = subprocess.run(["git", "-C", path, "cat-file", "-e", sha + "^{commit}"],
+                             capture_output=True, text=True, env=env)
+        if has.returncode != 0:  # a commit on no branch or tag: fetch it by id
+            r = subprocess.run(["git", "-C", path, "fetch", "--quiet", root, sha],
+                               capture_output=True, text=True, env=env)
+        if r.returncode == 0:
+            r = subprocess.run(["git", "-C", path, "checkout", "--quiet", "--detach", sha],
+                               capture_output=True, text=True, env=env)
+    if r.returncode != 0:
+        return ("cannot make a temporary clone of %s at %s (%s): check that git "
+                "can clone the repository" % (root, sha[:12], r.stderr.strip()))
+    return None
+
+
+def timing(payload, root, sha, cap, out):
+    """[(level, line)] for the timing pass; TIME and INFO lines go straight to out.
+    Raises PlanError when the clone cannot be made."""
+    found, runnable = [], []
+    for cmd, tids in distinct_commands(payload):
+        tid = tids[0]
+        why = c6_problems(cmd)
+        if why:
+            found.append(("FAIL", "%s %s breaks the skill-contract command rule (C6): %s; "
+                          "not run" % (tid, show(cmd), "; ".join(why))))
+        elif any(SKILL_DIR_RE.match(a) for a in cmd):
+            found.append(("WARN", "%s %s not timed: it uses a {skill_dir} placeholder"
+                          % (tid, show(cmd))))
+        else:
+            runnable.append((cmd, tids))
+    if not runnable:
+        return found
+    tmp = None
+    try:
+        # mkdtemp and the clone sit inside the try, so an interrupt or error at any
+        # point still removes the temporary directory.
+        tmp = tempfile.mkdtemp(prefix="gate-plan-time-")
+        why = make_clone(root, sha, tmp)
+        if why:
+            raise PlanError(why)
+        cwd = os.path.join(tmp, "checkout")
+        out.write("INFO: timing %d distinct command(s) in a temporary clone at %s, cap "
+                  "%g s; each is reported against the first task that uses it\n"
+                  % (len(runnable), sha[:12], cap))
+        for cmd, tids in runnable:
+            tid = tids[0]
+            argv = [sys.executable] + cmd[1:] if cmd[0] == "{python}" else list(cmd)
+            rc, elapsed = time_command(argv, cwd, cap)
+            shared = " (also %s)" % ", ".join(tids[1:]) if len(tids) > 1 else ""
+            if rc is None:
+                out.write("TIME: %s %.2fs %s (stopped at the cap)%s\n"
+                          % (tid, elapsed, show(cmd), shared))
+                found.append(("FAIL", "%s %s did not finish inside %g s"
+                              % (tid, show(cmd), cap)))
+                continue
+            status = ("exit %d" % rc) if isinstance(rc, int) else rc
+            out.write("TIME: %s %.2fs %s (%s)%s\n" % (tid, elapsed, show(cmd), status,
+                                                     shared))
+            if over_warn_share(elapsed, cap):
+                found.append(("WARN", "%s %s took %.2f s, over 80%% of the %g s cap"
+                              % (tid, show(cmd), elapsed, cap)))
+    finally:
+        if tmp:
+            shutil.rmtree(tmp, ignore_errors=True)
+    return found
+
+
+def run(plan, root=".", base="HEAD", out=None, err=None, time_it=False, cap=None):
+    """Run the static checks, and the timing pass when time_it; return the exit status."""
     out = out or sys.stdout
     err = err or sys.stderr
+    cap = DEFAULT_CAP if cap is None else cap
+    if time_it and (not isinstance(cap, (int, float)) or not math.isfinite(cap)
+                    or cap <= 0):
+        err.write("--cap %r is not a positive number of seconds: pass a cap above 0\n"
+                  % (cap,))
+        return 2
     root = os.path.realpath(root)
     if not os.path.isdir(root):
         err.write("--root %s is not a directory: pass the repository root\n" % root)
@@ -212,32 +435,49 @@ def run(plan, root=".", base="HEAD", out=None, err=None):
     except PlanError as e:
         err.write("%s\n" % e)
         return 2
-    skill = (payload.get("verification") or {}).get("skill") \
-        if isinstance(payload.get("verification"), dict) else None
-    if not payload.get("verification"):
+    kind = plan_kind(payload)
+    if time_it and kind != "plain":
+        err.write("--time refuses an %s plan: no human has approved its commands to run. "
+                  "Run gate-plan without --time for the static checks\n" % kind)
+        return 2
+    found = []
+    sha = None
+    verification = payload.get("verification")
+    if not verification:
         out.write("INFO: the plan has no verification block; feature checks skipped\n")
-        out.write("GATE_PLAN: PASS (0 findings)\n")
-        return 0
-    if not isinstance(skill, str) or not skill or os.path.isabs(skill) \
-            or ".." in skill.split("/"):
-        err.write("the plan's verification.skill %r is not a repo-relative path: "
-                  "re-emit the plan with a valid Verification section\n" % (skill,))
-        return 2
-    skill = skill.rstrip("/")
-    sha = resolve_commit(root, base)
-    if not sha:
-        err.write("--base %s does not resolve to a commit in %s: pass a branch, tag or "
-                  "SHA that exists there\n" % (base, root))
-        return 2
-    fmap = feature_map_at(root, sha, skill)
-    if fmap is None:
-        err.write("cannot read %s/features at %s (%s): commit the verify skill's "
-                  "feature map or pass the --base that carries it\n"
-                  % (skill, base, sha[:12]))
-        return 2
-    found = findings(payload, fmap)
-    for level, line in found:
-        out.write("%s: %s\n" % (level, line))
+    else:
+        skill = verification.get("skill") if isinstance(verification, dict) else None
+        if not isinstance(skill, str) or not skill or os.path.isabs(skill) \
+                or ".." in skill.split("/"):
+            err.write("the plan's verification.skill %r is not a repo-relative path: "
+                      "re-emit the plan with a valid Verification section\n" % (skill,))
+            return 2
+        skill = skill.rstrip("/")
+    if verification or time_it:
+        sha = resolve_commit(root, base)
+        if not sha:
+            err.write("--base %s does not resolve to a commit in %s: pass a branch, tag "
+                      "or SHA that exists there\n" % (base, root))
+            return 2
+    if verification:
+        fmap = feature_map_at(root, sha, skill)
+        if fmap is None:
+            err.write("cannot read %s/features at %s (%s): commit the verify skill's "
+                      "feature map or pass the --base that carries it\n"
+                      % (skill, base, sha[:12]))
+            return 2
+        found = findings(payload, fmap)
+        for level, line in found:
+            out.write("%s: %s\n" % (level, line))
+    if time_it:
+        try:
+            timed = timing(payload, root, sha, cap, out)
+        except PlanError as e:
+            err.write("%s\n" % e)
+            return 2
+        for level, line in timed:
+            out.write("%s: %s\n" % (level, line))
+        found += timed
     failed = any(level == "FAIL" for level, _ in found)
     out.write("GATE_PLAN: %s (%d findings)\n" % ("FAIL" if failed else "PASS",
                                                  len(found)))

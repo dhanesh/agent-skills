@@ -25,6 +25,7 @@ Usage:
                                                        # ESCAPE: <path>:<line> <token>
                                                        #   CHECK_PROOF_RESULT: PASS|FAIL
     python3 forge.py gate-plan <plan envelope> [--root <repo>] [--base <ref>]
+                                [--time [--cap <s>]]
                                                        # FAIL:/WARN: per finding,
                                                        #   GATE_PLAN: PASS|FAIL (<n> findings)
 
@@ -1051,7 +1052,10 @@ def cmd_gate_plan(a):
     """Check a task-plan envelope against the verify skill's feature map (gate_plan.py)."""
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import gate_plan
-    return gate_plan.run(a.plan, root=a.root, base=a.base)
+    if a.cap is not None and not a.time:
+        sys.stderr.write("--cap sets the --time cap: pass --time with it\n")
+        return 2
+    return gate_plan.run(a.plan, root=a.root, base=a.base, time_it=a.time, cap=a.cap)
 
 
 def main(argv=None):
@@ -1090,6 +1094,11 @@ def main(argv=None):
     s.add_argument("plan")
     s.add_argument("--root", default=".")
     s.add_argument("--base", default="HEAD")
+    s.add_argument("--time", action="store_true",
+                   help="also time each distinct verify command in a temporary clone")
+    s.add_argument("--cap", type=float, default=None,
+                   help="seconds before --time stops a command (default 600, "
+                        "factory-conductor's VERIFY_TIMEOUT)")
     a = p.parse_args(argv)
     return {"detect": cmd_detect, "scaffold": cmd_scaffold, "vendor": cmd_vendor,
             "lint": cmd_lint, "coverage": cmd_coverage, "seed": cmd_seed,
