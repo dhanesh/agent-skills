@@ -25,7 +25,8 @@ marked cell (O3), an INV with no `reqs:` (O4) and a `values:` list with fewer
 than two distinct values (O5) all parse cleanly here.
 
 A requirement may carry a trailing `[covers: <Name>.<variant> x <surface>, ...]`
-hint; parse_covers() parses it with the same cell grammar as an NA bullet.
+hint; parse_covers() parses it with the same cell grammar as an NA bullet. A
+'[covers: ...]' inside an inline code span is prose, not a hint, and is skipped.
 """
 
 import re
@@ -50,6 +51,9 @@ _STD_RE = re.compile(r"^STD\s+(\S+?)\s*:\s*(.*)\(\s*(suite\s*:.*)\)\s*$", re.IGN
 # "<Name>.<variant> x <surface>": the variant runs to the first " x ".
 _CELL_RE = re.compile(r"^(\S+?)\.(.+?)\s+x\s+(.+)$")
 COVERS_RE = re.compile(r"\[covers:\s*([^\]]*)\]", re.IGNORECASE)
+# A hint inside an inline code span is prose about the hint, not a hint: the
+# alternation consumes each code span first so finditer never looks inside one.
+_CODE_OR_COVERS_RE = re.compile(r"(`+).*?\1|" + COVERS_RE.pattern, re.IGNORECASE)
 
 # The bullet's keyword: "INV" may be followed directly by its number.
 _KEYWORD_RE = re.compile(r"^(TERM|VARSET|NA|STD|INV)(?=[0-9\s:]|$)", re.IGNORECASE)
@@ -128,8 +132,10 @@ def parse_covers(text):
     order; errors names each entry that is not a '<Name>.<variant> x <surface>' cell.
     The caller decides whether the names, variants and surfaces exist (rule O2)."""
     cells, errors = [], []
-    for m in COVERS_RE.finditer(text):
-        for tok in _list(m.group(1), ","):
+    for m in _CODE_OR_COVERS_RE.finditer(text):
+        if m.group(1) is not None:
+            continue  # an inline code span
+        for tok in _list(m.group(2), ","):
             cell = parse_cell(tok)
             if cell is None:
                 errors.append("%s: [covers: ...] entry '%s' is not a cell — write it as "
@@ -140,8 +146,8 @@ def parse_covers(text):
 
 
 def strip_covers(text):
-    """The text with every '[covers: ...]' hint removed."""
-    return COVERS_RE.sub("", text)
+    """The text with every '[covers: ...]' hint removed (inline code spans are kept)."""
+    return _CODE_OR_COVERS_RE.sub(lambda m: m.group(0) if m.group(1) is not None else "", text)
 
 
 def parse_bullet(bullet):
