@@ -12,6 +12,7 @@ another skill of this repository; when it is absent (a skill installed on its ow
 test skips with a reason that names the path."""
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -132,13 +133,42 @@ class TimingTests(TimeBase):
         self.assertTrue(out.endswith("GATE_PLAN: FAIL (4 findings)\n"), out)
 
     def test_python_placeholder_is_the_running_interpreter(self):
+        """{python} must become sys.executable, not a name looked up on PATH: a stub
+        python/python3 first on PATH writes 'stub' instead."""
+        stubs = os.path.join(self.tmp, "stubs")
+        os.makedirs(stubs)
+        for name in ("python", "python3", "py"):
+            write(stubs, name, '#!/bin/sh\nprintf stub > "$GP_MARKS/exe"\n')
+            os.chmod(os.path.join(stubs, name), 0o755)
         code = ("import os, sys; open(os.path.join(os.environ['GP_MARKS'], 'exe'), 'w')"
                 ".write(sys.executable)")
         self.envelope([task("T1", ["{python}", "-c", code])])
-        rc, out, _ = self.timed("--cap", "2")
+        path = stubs + os.pathsep + os.environ.get("PATH", "")
+        with mock.patch.dict(os.environ, {"PATH": path}):
+            rc, out, _ = self.timed("--cap", "2")
         self.assertEqual(rc, 0, out)
         with open(os.path.join(self.marks, "exe")) as f:
-            self.assertEqual(os.path.realpath(f.read()), os.path.realpath(sys.executable))
+            got = f.read()
+        self.assertNotEqual(got, "stub", "{python} resolved through PATH")
+        self.assertEqual(os.path.realpath(got), os.path.realpath(sys.executable))
+
+    def test_python_stub_detects_a_path_lookup(self):
+        """Negative control: the stub catches a {python} that becomes bare python3."""
+        stubs = os.path.join(self.tmp, "stubs")
+        os.makedirs(stubs)
+        write(stubs, "python3", '#!/bin/sh\nprintf stub > "$GP_MARKS/exe"\n')
+        os.chmod(os.path.join(stubs, "python3"), 0o755)
+        self.envelope([task("T1", ["{python}", "-c", "pass"])])
+        real = G.time_command
+
+        def bare(argv, cwd, cap):
+            return real(["python3"] + argv[1:], cwd, cap)
+        path = stubs + os.pathsep + os.environ.get("PATH", "")
+        with mock.patch.dict(os.environ, {"PATH": path}), \
+                mock.patch.object(G, "time_command", bare):
+            self.timed("--cap", "2")
+        with open(os.path.join(self.marks, "exe")) as f:
+            self.assertEqual(f.read(), "stub")
 
     def test_runs_in_a_removed_clone_of_base_outside_the_repo(self):
         write(self.root, "base.txt", "at base\n")
@@ -188,21 +218,101 @@ class TimingTests(TimeBase):
         self.assertFalse(alive(pid), "the grandchild outlived the cap")
         self.assertFalse(os.path.exists(cwd))
 
-    def test_clone_removed_on_error(self):
-        made = []
-        real = G.make_clone
+    def spy_mkdtemp(self):
+        made, real = [], tempfile.mkdtemp
 
-        def spy(root, sha):
-            tmp, why = real(root, sha)
-            made.append(tmp)
-            return tmp, why
+        def spy(*a, **k):
+            made.append(real(*a, **k))
+            return made[-1]
+        return made, mock.patch.object(G.tempfile, "mkdtemp", spy)
+
+    def test_clone_removed_on_error(self):
+        made, spy = self.spy_mkdtemp()
         self.envelope([task("T1", FAST)])
-        with mock.patch.object(G, "make_clone", spy), \
-                mock.patch.object(G, "time_command", side_effect=RuntimeError("boom")):
+        with spy, mock.patch.object(G, "time_command", side_effect=RuntimeError("boom")):
             with self.assertRaises(RuntimeError):
                 self.timed("--cap", "1")
         self.assertEqual(len(made), 1)
         self.assertFalse(os.path.exists(made[0]))
+
+    def test_clone_removed_on_interrupt_during_clone(self):
+        made, spy = self.spy_mkdtemp()
+        real_run = G.subprocess.run
+
+        def interrupt_clone(argv, *a, **k):
+            if argv[:2] == ["git", "clone"]:
+                real_run(argv, *a, **k)   # the clone is on disk when the interrupt lands
+                raise KeyboardInterrupt
+            return real_run(argv, *a, **k)
+        self.envelope([task("T1", FAST)])
+        with spy, mock.patch.object(G.subprocess, "run", interrupt_clone):
+            with self.assertRaises(KeyboardInterrupt):
+                self.timed("--cap", "1")
+        self.assertEqual(len(made), 1)
+        self.assertFalse(os.path.exists(made[0]), "an interrupted clone was left behind")
+
+    def test_interrupt_kills_the_command_group(self):
+        """An interrupt while a command runs (KeyboardInterrupt from wait) stops its
+        whole process group, grandchild included, before it propagates."""
+        code = ("import os, subprocess, time; d = os.environ['GP_MARKS']; "
+                "p = subprocess.Popen(['sleep', '30']); "
+                "open(os.path.join(d, 'pid'), 'w').write(str(p.pid)); time.sleep(30)")
+        self.envelope([task("T1", ["{python}", "-c", code])])
+        pidfile = os.path.join(self.marks, "pid")
+        real_wait = subprocess.Popen.wait
+
+        def wait(proc, timeout=None):
+            if timeout == 5:   # the cap: let the command start, then interrupt
+                for _ in range(100):
+                    if os.path.exists(pidfile) and os.path.getsize(pidfile):
+                        break
+                    time.sleep(0.05)
+                raise KeyboardInterrupt
+            return real_wait(proc, timeout=timeout)
+        with mock.patch.object(subprocess.Popen, "wait", wait):
+            with self.assertRaises(KeyboardInterrupt):
+                self.timed("--cap", "5")
+        with open(pidfile) as f:
+            pid = int(f.read())
+        for _ in range(50):
+            if not alive(pid):
+                break
+            time.sleep(0.05)
+        self.assertFalse(alive(pid), "the command outlived the interrupt")
+
+    def test_sigint_to_gate_plan_kills_the_command_group(self):
+        """The same with a real SIGINT sent to a gate-plan process."""
+        code = ("import os, subprocess, time; d = os.environ['GP_MARKS']; "
+                "p = subprocess.Popen(['sleep', '30']); "
+                "open(os.path.join(d, 'cwd'), 'w').write(os.getcwd()); "
+                "open(os.path.join(d, 'pid'), 'w').write(str(p.pid)); time.sleep(30)")
+        self.envelope([task("T1", ["{python}", "-c", code])])
+        pidfile = os.path.join(self.marks, "pid")
+        proc = subprocess.Popen(
+            [sys.executable, os.path.join(HERE, "forge.py"), "gate-plan", self.plan,
+             "--root", self.root, "--time", "--cap", "20"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            for _ in range(200):
+                if os.path.exists(pidfile) and os.path.getsize(pidfile):
+                    break
+                time.sleep(0.05)
+            self.assertTrue(os.path.exists(pidfile), "the command never started")
+            proc.send_signal(signal.SIGINT)
+            self.assertNotEqual(proc.wait(timeout=15), 0)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+        with open(pidfile) as f:
+            pid = int(f.read())
+        with open(os.path.join(self.marks, "cwd")) as f:
+            cwd = f.read()
+        for _ in range(50):
+            if not alive(pid):
+                break
+            time.sleep(0.05)
+        self.assertFalse(alive(pid), "the command outlived SIGINT to gate-plan")
+        self.assertFalse(os.path.exists(cwd), "the clone outlived SIGINT to gate-plan")
 
     def test_distinct_command_runs_once(self):
         code = ("import os; open(os.path.join(os.environ['GP_MARKS'], 'count'), 'a')"

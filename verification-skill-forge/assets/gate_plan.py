@@ -321,26 +321,29 @@ def time_command(argv, cwd, cap):
     except OSError as e:
         return "cannot run: %s" % e, time.monotonic() - start
     try:
-        rc = p.wait(timeout=cap)
-    except subprocess.TimeoutExpired:
-        rc = None
-    elapsed = time.monotonic() - start
-    _kill_group(p)
-    try:
-        p.wait(timeout=10)
-    except subprocess.TimeoutExpired:
-        pass
+        try:
+            rc = p.wait(timeout=cap)
+        except subprocess.TimeoutExpired:
+            rc = None
+        elapsed = time.monotonic() - start
+    finally:
+        # Always, and on KeyboardInterrupt too: start_new_session=True takes the group
+        # out of the terminal's SIGINT, so nothing else would stop it.
+        _kill_group(p)
+        try:
+            p.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            pass
     return rc, elapsed
 
 
-def make_clone(root, sha):
-    """(path, None) for a fresh temporary clone of root, checked out at sha, outside
-    root; or (None, why). The caller removes it. Nothing is written under root."""
-    tmp = tempfile.mkdtemp(prefix="gate-plan-time-")
+def make_clone(root, sha, tmp):
+    """None after cloning root into <tmp>/checkout, checked out at sha; or why it could
+    not. tmp is a fresh directory outside root that the caller made and removes.
+    Nothing is written under root."""
     if _inside(tmp, root):
-        shutil.rmtree(tmp, ignore_errors=True)
-        return None, ("the temporary directory %s is inside the repository: set TMPDIR "
-                      "to a directory outside %s" % (tmp, root))
+        return ("the temporary directory %s is inside the repository: set TMPDIR "
+                "to a directory outside %s" % (tmp, root))
     path = os.path.join(tmp, "checkout")
     env = run_env()
     steps = [["git", "clone", "--quiet", "--no-hardlinks", "--no-checkout", "--template=",
@@ -356,10 +359,9 @@ def make_clone(root, sha):
             r = subprocess.run(["git", "-C", path, "checkout", "--quiet", "--detach", sha],
                                capture_output=True, text=True, env=env)
     if r.returncode != 0:
-        shutil.rmtree(tmp, ignore_errors=True)
-        return None, ("cannot make a temporary clone of %s at %s (%s): check that git "
-                      "can clone the repository" % (root, sha[:12], r.stderr.strip()))
-    return tmp, None
+        return ("cannot make a temporary clone of %s at %s (%s): check that git "
+                "can clone the repository" % (root, sha[:12], r.stderr.strip()))
+    return None
 
 
 def timing(payload, root, sha, cap, out):
@@ -379,10 +381,14 @@ def timing(payload, root, sha, cap, out):
             runnable.append((cmd, tids))
     if not runnable:
         return found
-    tmp, why = make_clone(root, sha)
-    if why:
-        raise PlanError(why)
+    tmp = None
     try:
+        # mkdtemp and the clone sit inside the try, so an interrupt or error at any
+        # point still removes the temporary directory.
+        tmp = tempfile.mkdtemp(prefix="gate-plan-time-")
+        why = make_clone(root, sha, tmp)
+        if why:
+            raise PlanError(why)
         cwd = os.path.join(tmp, "checkout")
         out.write("INFO: timing %d distinct command(s) in a temporary clone at %s, cap "
                   "%g s; each is reported against the first task that uses it\n"
@@ -405,7 +411,8 @@ def timing(payload, root, sha, cap, out):
                 found.append(("WARN", "%s %s took %.2f s, over 80%% of the %g s cap"
                               % (tid, show(cmd), elapsed, cap)))
     finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+        if tmp:
+            shutil.rmtree(tmp, ignore_errors=True)
     return found
 
 
