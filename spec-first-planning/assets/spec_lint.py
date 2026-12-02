@@ -33,6 +33,11 @@ references/spec-template.md. This linter enforces the mechanical half of
       ontology_grammar.py. A malformed bullet, an INV id gap or duplicate, a
       repeated TERM, VARSET or STD name, or an unknown `kind:` fails in every
       mode. A spec with no section gets one WARN line and still passes.
+  O2. (ontology, 2.9.0) When the section is not `- none`, every name in an
+      INV's `terms:`, a VARSET, an STD, an NA line or a requirement's
+      `[covers: <Name>.<variant> x <surface>, ...]` hint must be a TERM
+      (case-sensitive), and every variant and surface an NA line or a hint
+      names must be in that name's VARSET. Fails in every mode.
 
   6-9. (always on, the Constrain + Anchor light pass) Constraints are typed
      bullets; every required truth has a known status, parent, constraint
@@ -1198,7 +1203,8 @@ def lint(text, mode="light"):
         issues.append("a spec with '## Idea' needs its '## External evidence (untrusted)' "
                       "section, as idea_request.py wrote it")
 
-    # O1. The ## Ontology section's grammar (every mode; a missing section is a WARN).
+    # O1-O2. The ## Ontology section's grammar and names (every mode; a missing
+    # section is a WARN).
     issues += lint_ontology(spec)
 
     # 6-9. Constrain + Anchor light pass: typed constraints, required truths,
@@ -1215,13 +1221,75 @@ def lint(text, mode="light"):
 
 
 def lint_ontology(spec):
-    """Rule O1 on the parsed ## Ontology section (every mode). A spec with no section
-    passes here; ontology_warnings() reports it. Later rules (O2-O5: undefined names,
-    matrix coverage, INV reqs, distinct values) add their checks to this function."""
+    """Rules O1 and O2 on the parsed ## Ontology section (every mode). A spec with no
+    section passes here; ontology_warnings() reports it; a '- none' section skips O2.
+    Later rules (O3-O5: matrix coverage, INV reqs, distinct values) add their checks
+    to this function."""
     onto = spec["ontology"]
     if onto is None:
         return []
-    return list(onto["errors"])
+    issues = list(onto["errors"])
+    if not onto["none"]:
+        issues += _ontology_o2(spec, onto)
+    return issues
+
+
+def _o2_name(where, name, terms):
+    """One O2 issue when name is not a TERM, else None. Names are case-sensitive."""
+    if name in terms:
+        return None
+    return ("O2: %s names '%s', which is not a TERM — add a 'TERM %s: <definition> "
+            "(identity: ...)' bullet to '## %s', or fix the name to one of: %s"
+            % (where, name, name, ontology_grammar.SECTION,
+               ", ".join(sorted(terms)) or "(no TERM defined)"))
+
+
+def _o2_cell(where, cell, terms, varsets):
+    """O2 issues for one '<Name>.<variant> x <surface>' cell of an NA line or a hint."""
+    name, variant, surface = cell
+    issue = _o2_name(where, name, terms)
+    if issue:
+        return [issue]
+    vs = varsets.get(name)
+    if vs is None:
+        return ["O2: %s names cell '%s.%s x %s', but '%s' has no VARSET — add a 'VARSET %s: "
+                "<variant>, <variant> over <surface>' bullet, or drop the cell"
+                % (where, name, variant, surface, name, name)]
+    out = []
+    if variant not in vs["variants"]:
+        out.append("O2: %s names variant '%s' of '%s', which is not in its VARSET (variants: %s)"
+                   " — fix the variant, or add it to 'VARSET %s'"
+                   % (where, variant, name, ", ".join(vs["variants"]), name))
+    if surface not in vs["surfaces"]:
+        out.append("O2: %s names surface '%s' of '%s', which is not in its VARSET (surfaces: %s)"
+                   " — fix the surface, or add it to 'VARSET %s'"
+                   % (where, surface, name, ", ".join(vs["surfaces"]), name))
+    return out
+
+
+def _ontology_o2(spec, onto):
+    """Rule O2: every name in terms:, VARSET, STD, NA and [covers: ...] is a TERM, and
+    every variant and surface an NA line or a hint names is in that name's VARSET."""
+    terms = {t["name"] for t in onto["terms"]}
+    varsets = {v["name"]: v for v in onto["varsets"]}
+    issues = []
+    for inv in onto["invs"]:
+        for name in inv["terms"]:
+            issues.append(_o2_name("%s 'terms:'" % inv["id"], name, terms))
+    for v in onto["varsets"]:
+        issues.append(_o2_name("VARSET %s" % v["name"], v["name"], terms))
+    for s in onto["stds"]:
+        issues.append(_o2_name("STD %s" % s["name"], s["name"], terms))
+    issues = [i for i in issues if i]
+    for na in onto["nas"]:
+        cell = (na["name"], na["variant"], na["surface"])
+        issues += _o2_cell("NA %s.%s x %s" % cell, cell, terms, varsets)
+    for num, text in spec["requirements"]:
+        cells, errors = ontology_grammar.parse_covers(text)
+        issues += [e.replace("O1: ", "O1: R%d " % num, 1) for e in errors]
+        for cell in cells:
+            issues += _o2_cell("R%d [covers: ...]" % num, cell, terms, varsets)
+    return issues
 
 
 def ontology_warnings(text):

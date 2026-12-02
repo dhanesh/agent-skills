@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit tests for the ## Ontology section (rule O1): ontology_grammar.py and its use in
+"""Unit tests for the ## Ontology section (rules O1 and O2): ontology_grammar.py and its use in
 spec_lint.py — stdlib-only, offline, deterministic.
 
 Run standalone:  python3 spec-first-planning/assets/test_spec_ontology.py
@@ -133,6 +133,112 @@ class TestSpecLintOntology(_Base):
         self.assertTrue(any(i.startswith("O1:") for i in issues), issues)
 
 
+def with_covers(text, rnum, hint):
+    """The spec with a '[covers: hint]' appended to requirement R<rnum>'s bullet."""
+    lines = text.split("\n")
+    for i, ln in enumerate(lines):
+        if ln.startswith("- R%d:" % rnum):
+            lines[i] = ln + " [covers: %s]" % hint
+            return "\n".join(lines)
+    raise AssertionError("no requirement R%d" % rnum)
+
+
+class TestSpecLintO2(_Base):
+    def o2(self, text, mode="unattended"):
+        return [i for i in spec_lint.lint(text, mode) if i.startswith("O2:")]
+
+    def one(self, text, *needles):
+        issues = spec_lint.lint(text, "unattended")
+        self.assertEqual(len(issues), 1, issues)
+        self.assertTrue(issues[0].startswith("O2: "), issues)
+        for n in needles:
+            self.assertIn(n, issues[0])
+        return issues[0]
+
+    def test_positive_section_and_hints_pass(self):
+        t = with_covers(with_ontology(self.base, FULL_SECTION), 1,
+                        "Backend.file x reopen, Backend.memory x /api/pages")
+        t = with_covers(t, 2, "Backend.file x session cookie")
+        self.assertEqual(spec_lint.lint(t, "unattended"), [])
+        r = self.run_lint(t, "--unattended")
+        self.assertEqual(r.returncode, 0, r.stdout)
+
+    def test_undefined_term_in_covers_fails_via_cli(self):
+        t = with_covers(with_ontology(self.base, FULL_SECTION), 1, "Proxy.alb x reopen")
+        for flags in ((), ("--converged",), ("--unattended",)):
+            with self.subTest(flags=flags):
+                r = self.run_lint(t, *flags)
+                self.assertEqual(r.returncode, 1, r.stdout)
+                fails = [ln for ln in r.stdout.splitlines() if ln.startswith("FAIL: ")]
+                self.assertEqual(len(fails), 1, r.stdout)
+                self.assertTrue(fails[0].startswith("FAIL: O2: R1 [covers: ...]"), fails)
+                self.assertIn("'Proxy', which is not a TERM", fails[0])
+                self.assertIn("add a 'TERM Proxy:", fails[0])
+
+    def test_undefined_term_in_inv_terms_fails(self):
+        body = FULL_SECTION.replace("(terms: Backend; kind: order", "(terms: Backend, Nope; kind: order")
+        self.one(with_ontology(self.base, body), "INV1 'terms:'", "'Nope', which is not a TERM")
+
+    def test_undefined_varset_name_fails(self):
+        body = FULL_SECTION + "- VARSET Proxy: alb, nginx over cookie\n"
+        self.one(with_ontology(self.base, body), "VARSET Proxy", "'Proxy', which is not a TERM")
+
+    def test_undefined_std_name_fails(self):
+        body = FULL_SECTION + "- STD Proxy: RFC 6265 (suite: none)\n"
+        self.one(with_ontology(self.base, body), "STD Proxy", "'Proxy', which is not a TERM")
+
+    def test_undefined_na_name_fails(self):
+        body = FULL_SECTION + "- NA Proxy.alb x reopen: no proxy on reopen\n"
+        self.one(with_ontology(self.base, body), "NA Proxy.alb x reopen",
+                 "'Proxy', which is not a TERM")
+
+    def test_names_are_case_sensitive(self):
+        body = FULL_SECTION.replace("- STD Backend:", "- STD backend:")
+        self.one(with_ontology(self.base, body), "STD backend", "'backend', which is not a TERM")
+
+    def test_unknown_variant_fails_in_na_and_covers(self):
+        body = FULL_SECTION + "- NA Backend.sqlite x reopen: not built\n"
+        self.one(with_ontology(self.base, body), "variant 'sqlite' of 'Backend'",
+                 "variants: memory, file")
+        t = with_covers(with_ontology(self.base, FULL_SECTION), 3, "Backend.sqlite x reopen")
+        self.one(t, "R3 [covers: ...]", "variant 'sqlite' of 'Backend'")
+
+    def test_unknown_surface_fails_in_na_and_covers(self):
+        body = FULL_SECTION + "- NA Backend.file x /api/nodes: not served\n"
+        self.one(with_ontology(self.base, body), "surface '/api/nodes' of 'Backend'",
+                 "surfaces: reopen, /api/pages, session cookie")
+        t = with_covers(with_ontology(self.base, FULL_SECTION), 2, "Backend.file x cookie")
+        self.one(t, "R2 [covers: ...]", "surface 'cookie' of 'Backend'")
+
+    def test_unknown_variant_and_surface_both_fail(self):
+        t = with_covers(with_ontology(self.base, FULL_SECTION), 1, "Backend.sqlite x cli")
+        self.assertEqual(len(self.o2(t)), 2)
+
+    def test_cell_of_a_term_with_no_varset_fails(self):
+        t = with_covers(with_ontology(self.base, FULL_SECTION), 1, "Surface.a x b")
+        self.one(t, "'Surface' has no VARSET")
+
+    def test_malformed_covers_entry_fails_o1(self):
+        t = with_covers(with_ontology(self.base, FULL_SECTION), 1, "Backend file")
+        issues = spec_lint.lint(t, "unattended")
+        self.assertEqual(len(issues), 1, issues)
+        self.assertTrue(issues[0].startswith("O1: R1 [covers: ...] entry 'Backend file'"), issues)
+
+    def test_covers_in_inline_code_is_prose(self):
+        t = with_ontology(self.base, FULL_SECTION).replace(
+            "- R1:", "- R1: see `[covers: Proxy.alb x reopen]` here;", 1)
+        self.assertEqual(spec_lint.lint(t, "unattended"), [])
+
+    def test_o2_runs_in_light_mode(self):
+        t = with_covers(with_ontology(self.base, FULL_SECTION), 1, "Proxy.alb x reopen")
+        self.assertEqual(len(self.o2(t, "light")), 1)
+
+    def test_none_and_missing_section_skip_o2(self):
+        t = with_covers(self.base, 1, "Proxy.alb x reopen")
+        self.assertEqual(spec_lint.lint(t, "unattended"), [])
+        self.assertEqual(spec_lint.lint(with_ontology(t, "- none\n"), "unattended"), [])
+
+
 class TestGrammar(unittest.TestCase):
     def section(self, text):
         return og.parse_section([ln[2:] for ln in text.splitlines() if ln.startswith("- ")])
@@ -219,6 +325,14 @@ class TestGrammar(unittest.TestCase):
         self.assertEqual(cells, [])
         self.assertEqual(len(errs), 1)
         self.assertEqual(og.strip_covers("R1: x [covers: A.b x c]").strip(), "R1: x")
+
+    def test_covers_in_code_span_is_not_a_hint(self):
+        text = "R1: a `[covers: ...]` hint and ``[covers: A.b x c]`` [covers: A.v x s]"
+        cells, errs = og.parse_covers(text)
+        self.assertEqual(cells, [("A", "v", "s")])
+        self.assertEqual(errs, [])
+        self.assertEqual(og.strip_covers(text).strip(),
+                         "R1: a `[covers: ...]` hint and ``[covers: A.b x c]``")
 
 
 if __name__ == "__main__":
