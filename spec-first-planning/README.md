@@ -46,7 +46,7 @@ flowchart LR
   self_spec_first_planning ==>|"when: the plan comes from an intake item<br/>why: ops-intake marks the item planned<br/>envelope: task-plan/v1"| out_ops_intake
   self_spec_first_planning ==>|"when: the project releases with release-conductor<br/>why: the grant carries release defaults<br/>envelope: autonomy-grant/v1"| out_release_conductor
   self_spec_first_planning ==>|"when: an unattended grant covers the run<br/>why: the grant lifts its confirm step<br/>envelope: autonomy-grant/v1"| out_test_safety_net
-  self_spec_first_planning -->|"when: unattended, with no verify skill or no contract for a tiered clause<br/>why: it writes the verify skill and the feature contracts"| out_verification_skill_forge
+  self_spec_first_planning -->|"when: unattended: before the grant summary, or a verify skill is missing<br/>why: gate-plan finds plan defects, and it writes the verify skill"| out_verification_skill_forge
   self_spec_first_planning ==>|"when: an unattended grant covers the run<br/>why: the grant lifts its confirm step<br/>envelope: autonomy-grant/v1"| out_verifier_installer
   classDef self stroke-width:4px,font-weight:bold
   class self_spec_first_planning self
@@ -54,6 +54,8 @@ flowchart LR
 
 An arrow from A to B means A sends work or data to B. `==>` contract envelope, `-->` required, `--o` handoff (you start the next skill), `-.->` optional (only when installed). The map of all skills is in the [root README](../README.md#how-the-skills-fit-together).
 <!-- skill-graph:end -->
+**2.10.0.** In unattended mode, the planner now runs verification-skill-forge's `forge.py gate-plan` on the plan envelope before it shows the grant summary. It fixes every `FAIL:` line first. For a plain plan it adds `--time` and puts the slowest verify command in the summary. For an intake or idea plan it does not time the commands, because no human has approved them yet. The summary then says "not timed". When forge is not installed, the summary says "gate-plan not run: verification-skill-forge is not installed". gate-plan only reports. The user's yes is still the gate.
+
 **2.9.0.** A spec has an `## Ontology` section. It names each concept that has two or more kinds (backends, adapters, providers and so on), the variants and surfaces of that concept, and the invariants that hold across them. `spec_lint.py` checks the section with rules O1 to O5: the grammar, undefined names, a variant-by-surface cell that no requirement covers, an invariant with no requirement, and a TERM with fewer than two distinct values. A requirement covers a cell with a `[covers: ...]` hint, and `spec_to_tasks.py` names the cells in the task's verify text. A spec with no section gets one `WARN` line and still passes. Rule O6: a spec can import owner-approved terms from the repo's `docs/ontology.md` with `- USE <Name>` bullets, and `spec_lint.py --ontology docs/ontology.md` checks each import.
 
 **2.8.1.** SKILL.md step 2 now tells the planner when to use the `[tier: ...]` and `[contract: ...]` hints, and to add a missing feature contract with verification-skill-forge before the run. Before, only `references/spec-format.md` described them.

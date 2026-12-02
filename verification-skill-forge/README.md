@@ -66,7 +66,7 @@ flowchart LR
   self_verification_skill_forge["verification-skill-forge"]
   in_factory_conductor -->|"when: the evidence gate parks a task as feature-unmapped<br/>why: its maintain mode maps the feature"| self_verification_skill_forge
   in_release_conductor -->|"when: the recipe names no verify skill<br/>why: staging cannot be proven without one"| self_verification_skill_forge
-  in_spec_first_planning -->|"when: unattended, with no verify skill or no contract for a tiered clause<br/>why: it writes the verify skill and the feature contracts"| self_verification_skill_forge
+  in_spec_first_planning -->|"when: unattended: before the grant summary, or a verify skill is missing<br/>why: gate-plan finds plan defects, and it writes the verify skill"| self_verification_skill_forge
   classDef self stroke-width:4px,font-weight:bold
   class self_verification_skill_forge self
 ```

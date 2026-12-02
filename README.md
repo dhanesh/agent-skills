@@ -123,7 +123,7 @@ flowchart TB
   s_growth_review -->|"metric breach"| s_ops_intake
   s_incident_watch -->|"recipe probes"| s_release_conductor
   s_release_conductor -->|"no verify skill"| s_verification_skill_forge
-  s_spec_first_planning -->|"no verify skill or contract"| s_verification_skill_forge
+  s_spec_first_planning -->|"gate-plan, verify skill"| s_verification_skill_forge
   s_agent_ready_rails --o|"hollow test rail"| s_test_safety_net
   s_agent_ready_rails --o|"weak R1 or R2"| s_verifier_installer
   s_ai_migration_operating_model --o|"pack ready"| s_crafting_self_prompting_loops

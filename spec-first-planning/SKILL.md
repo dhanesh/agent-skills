@@ -17,7 +17,7 @@ license: MIT
 compatibility: Requires Python 3.10+ (`python3`, `python`, `py -3` or `$SKILL_PYTHON`), stdlib only, and a POSIX-like shell; fully offline, no network.
 metadata:
   author: dhanesh
-  version: "2.9.0"
+  version: "2.10.0"
   skill-contract: "1"
   tags: "planning,spec,requirements,acceptance-criteria,task-decomposition,verification,coverage"
 ---
@@ -296,8 +296,36 @@ that will run.
 ## Unattended mode
 
 Opt-in only, and only when the user asks. Write the grant after step 6's `check-envelope`
-passes and before `check-grant`, whether or not a consumer exists. First show the grant summary: the decisions, the gate for each action class, the branch pattern,
-the expiry, the budget and, for an intake or idea plan, every `CHECK_COMMAND:` line (the layout and a
+passes and before `check-grant`, whether or not a consumer exists.
+
+**Gate the plan first.** Before you show the grant summary, run verification-skill-forge's gate-plan
+on the plan envelope, so a plan defect shows up before the user says yes and not as a parked
+task in the run. Locate forge the way you located this skill's helpers:
+
+```sh
+FORGE_DIR="$(dirname "$SKILL_DIR")/verification-skill-forge"   # installed next to this skill
+test -f "$FORGE_DIR/assets/forge.py" || FORGE_DIR=$(find ~/.claude ~/.config ~/.agents -type d -name 'verification-skill-forge' 2>/dev/null | head -1)
+test -f "$FORGE_DIR/assets/forge.py"   # fails: forge is not installed
+python3 "$FORGE_DIR/assets/forge.py" gate-plan <envelope> --root <repo> --time   # a plain plan
+python3 "$FORGE_DIR/assets/forge.py" gate-plan <envelope> --root <repo>          # an intake or idea plan
+```
+
+You MUST fix every `FAIL:` line, in the plan or in the feature map, and run gate-plan again
+before you show the summary, because a FAIL names a task that no commit can prove at
+factory-conductor's evidence gate. Exit 2 means gate-plan could not read its input (the reason
+is on stderr, such as a stale subject digest): fix the cause and run it again. For a plan that is
+not from intake or an idea, pass `--time` and report the slowest `TIME:` line (its task, seconds
+and command) in the grant summary. For an intake or idea plan, you MUST NOT pass `--time`,
+because its commands came partly from untrusted text that no human has approved yet, and
+`--time` runs them on this machine; write "not timed" in the summary instead. When `forge.py`
+is not found, write "gate-plan not run: verification-skill-forge is not installed" in the
+summary and go on. gate-plan approves nothing: a PASS is not the user's yes, and the user's
+explicit yes below is still the gate. Every finding line, flag and exit code is in
+verification-skill-forge's gate-plan reference.
+
+Then show the grant summary: the decisions, the gate for each action class, the branch pattern,
+the expiry, the budget, the gate-plan result (its `GATE_PLAN:` line and the slowest command, or
+"not timed", or the not-installed line) and, for an intake or idea plan, every `CHECK_COMMAND:` line (the layout and a
 filled `answers.json` are in `references/unattended.md`). You MUST wait for the user's explicit yes before running:
 
 ```sh
