@@ -28,6 +28,12 @@ references/spec-template.md. This linter enforces the mechanical half of
       skill-contract command rule (C6: {python} rather than an interpreter
       name, a bare program name, no absolute paths, no other placeholders).
       spec_to_tasks.py turns it into the verify step's `command`.
+  O1. (ontology, 2.9.0) An optional `## Ontology` section holds the single
+      bullet `- none`, or TERM, VARSET, NA, INV<n> and STD bullets parsed by
+      ontology_grammar.py. A malformed bullet, an INV id gap or duplicate, a
+      repeated TERM, VARSET or STD name, or an unknown `kind:` fails in every
+      mode. A spec with no section gets one WARN line and still passes.
+
   6-9. (always on, the Constrain + Anchor light pass) Constraints are typed
      bullets; every required truth has a known status, parent, constraint
      mapping, requirements and a runnable check, and traces back to OUTCOME;
@@ -71,7 +77,8 @@ Usage:
     python3 spec_lint.py -h | --help      (prints usage, exits 0)
 
 Output: one "FAIL: ..." line per issue, one "NOTE: ..." line per copy-tripwire
-hit (advisory; it never fails the lint), then a final
+hit (advisory; it never fails the lint), one "WARN: ..." line when the spec has
+no ## Ontology section (advisory, every mode), then a final
 "LINT_RESULT: PASS" or "LINT_RESULT: FAIL (n issue(s))" line.
 Exit 0 iff the spec is clean; 1 on lint failures; 2 on a usage error or an
 unreadable file. Stdlib-only, offline, deterministic.
@@ -83,6 +90,9 @@ import shlex
 import sys
 import unicodedata
 from collections import OrderedDict
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ontology_grammar  # noqa: E402  (pure parser, vendored by bug-autopsy)
 
 REQUIRED_SECTIONS = (
     "Problem",
@@ -758,6 +768,8 @@ def parse_spec(text):
       evidence                 -- True when the spec has ## External evidence (untrusted)
       tripwires                -- list aligned with criteria: the text a [cmd: ...]
                                   hint copies from the evidence block, or None
+      ontology                 -- None when the spec has no ## Ontology section, else
+                                  ontology_grammar.parse_section() of its bullets
     """
     title = ""
     sections = OrderedDict()
@@ -943,6 +955,9 @@ def parse_spec(text):
         "iterations": iterations,
         "decisions": decisions,
         "malformed_decisions": bad_dec,
+        "ontology": (ontology_grammar.parse_section(
+            _section_bullets(sections, ontology_grammar.SECTION))
+            if find_section(sections, ontology_grammar.SECTION) is not None else None),
     }
 
 
@@ -1183,6 +1198,9 @@ def lint(text, mode="light"):
         issues.append("a spec with '## Idea' needs its '## External evidence (untrusted)' "
                       "section, as idea_request.py wrote it")
 
+    # O1. The ## Ontology section's grammar (every mode; a missing section is a WARN).
+    issues += lint_ontology(spec)
+
     # 6-9. Constrain + Anchor light pass: typed constraints, required truths,
     # and traceability from constraint to RT to requirement (always on).
     issues += lint_light(spec)
@@ -1194,6 +1212,27 @@ def lint(text, mode="light"):
         issues += lint_unattended(spec)
 
     return issues
+
+
+def lint_ontology(spec):
+    """Rule O1 on the parsed ## Ontology section (every mode). A spec with no section
+    passes here; ontology_warnings() reports it. Later rules (O2-O5: undefined names,
+    matrix coverage, INV reqs, distinct values) add their checks to this function."""
+    onto = spec["ontology"]
+    if onto is None:
+        return []
+    return list(onto["errors"])
+
+
+def ontology_warnings(text):
+    """Advisory WARN lines, never a lint failure: exactly one when the spec has no
+    ## Ontology section (no lint can see whether a change has a second variant, so a
+    hard fail would break every spec written before the section existed)."""
+    if parse_spec(text)["ontology"] is not None:
+        return []
+    return ["spec has no '## %s' section — add one: the single bullet '- none' when the "
+            "change touches no concept with two or more kinds, else TERM, VARSET, INV<n> "
+            "and STD bullets" % ontology_grammar.SECTION]
 
 
 def tripwire_notes(text):
@@ -1234,6 +1273,8 @@ def main(argv):
         print("FAIL: %s" % issue)
     for note in tripwire_notes(text):
         print("NOTE: %s" % note)
+    for warn in ontology_warnings(text):
+        print("WARN: %s" % warn)
     if issues:
         print("LINT_RESULT: FAIL (%d issue(s), mode=%s)" % (len(issues), mode))
         return 1

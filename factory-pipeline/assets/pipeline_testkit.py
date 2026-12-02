@@ -19,7 +19,7 @@ behave(dir, skill, key, stdout=..., stderr=..., exit=..., sleep=...) changes one
 calls(dir) reads the log back. The stubs change nothing else.
 
 The stub spec-first-planning also gets copies of the real `assets/contract_check.py`,
-`intake_request.py`, `idea_request.py`, `spec_lint.py`, `spec_to_tasks.py` and
+`intake_request.py`, `idea_request.py`, `spec_lint.py`, `ontology_grammar.py`, `spec_to_tasks.py` and
 `allowlist.py` of the spec-first-planning skill beside factory-pipeline, so the tick's
 pipeline-grant check (R13) and its plan stage (R17) run the real tools. `real` names more
 keys that the stub hands to the real write_grant.py (such as `under-pipeline`), and no
@@ -149,7 +149,8 @@ REAL = {"spec-first-planning": (os.path.join(PLANNING_ASSETS, "write_grant.py"),
                                 ["pipeline-caps"])}
 # The real spec-first-planning tools the plan stage (R17) runs, copied into the stub.
 PLANNING_COPIES = ("contract_check.py", "intake_request.py", "idea_request.py", "spec_lint.py",
-                   "spec_to_tasks.py", "allowlist.py")
+                   "spec_to_tasks.py", "allowlist.py",
+                   "ontology_grammar.py")
 
 SIGNAL = json.dumps({"source": "growth", "source_id": "signups", "severity": 3,
                      "title": "metric: signups breached"})
