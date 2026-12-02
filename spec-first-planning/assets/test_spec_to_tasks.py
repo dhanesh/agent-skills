@@ -342,7 +342,7 @@ class TestEnvelope(unittest.TestCase):
         with open(os.path.join(_HERE, "..", "SKILL.md"), encoding="utf-8") as f:
             self.assertIn('version: "%s"' % spec_to_tasks.SKILL_VERSION, f.read())
 
-    def test_skill_version_is_2_7_0(self):
+    def test_skill_version_is_2_9_0(self):
         self.assertEqual(spec_to_tasks.SKILL_VERSION, "2.9.0")
 
 

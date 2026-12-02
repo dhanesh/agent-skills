@@ -54,6 +54,8 @@ flowchart LR
 
 An arrow from A to B means A sends work or data to B. `==>` contract envelope, `-->` required, `--o` handoff (you start the next skill), `-.->` optional (only when installed). The map of all skills is in the [root README](../README.md#how-the-skills-fit-together).
 <!-- skill-graph:end -->
+**2.9.0.** A spec has an `## Ontology` section. It names each concept that has two or more kinds (backends, adapters, providers and so on), the variants and surfaces of that concept, and the invariants that hold across them. `spec_lint.py` checks the section with rules O1 to O5: the grammar, undefined names, a variant-by-surface cell that no requirement covers, an invariant with no requirement, and a TERM with fewer than two distinct values. A requirement covers a cell with a `[covers: ...]` hint, and `spec_to_tasks.py` names the cells in the task's verify text. A spec with no section gets one `WARN` line and still passes. Rule O6: a spec can import owner-approved terms from the repo's `docs/ontology.md` with `- USE <Name>` bullets, and `spec_lint.py --ontology docs/ontology.md` checks each import.
+
 **2.8.1.** SKILL.md step 2 now tells the planner when to use the `[tier: ...]` and `[contract: ...]` hints, and to add a missing feature contract with verification-skill-forge before the run. Before, only `references/spec-format.md` described them.
 
 **2.8.0.** A requirement can carry `[tier: <t>]` and `[contract: <feature>:C<n>, ...]` hints. The compiler writes them to the task as `min_tier` and `clauses`, and the linter refuses a `tier:` hint that has no `contract:` hint. A `[proof: ...]` or `[where: ...]` value can now hold one level of brackets, such as `clauses [null]` or `app/notes/[id]/page.tsx`. Before, the first `]` ended the hint, and the rest of its text went into the task title.
@@ -211,10 +213,24 @@ built with the sibling `crafting-self-prompting-loops` skill (each task's verify
 loop's per-iteration done-check). Not a project-management tool: no estimates, sprints, or
 status tracking. It complements heavier PRD workflows rather than replacing them.
 
+## Ontology section (2.9.0)
+
+The Constrain step asks one question: does this change add or touch a concept with two or
+more kinds? If no, the `## Ontology` section is the single bullet `- none`. If yes, the
+spec names the concept (TERM), its variants and surfaces (VARSET), the cells that do not
+apply (NA), the invariants (INV) and any standard it follows (STD). Each requirement
+names the cells it covers with `[covers: <Name>.<variant> x <surface>, ...]`.
+`spec_lint.py` fails a cell that no requirement covers and an invariant with no
+requirement. When the repo keeps a durable ontology in `docs/ontology.md`, a spec imports
+its terms with `- USE <Name>` and lints with `--ontology docs/ontology.md` (rule O6).
+Only the ontology owner changes that file. Grammar and rules:
+`references/spec-format.md`, "Ontology section".
+
 ## Tests and eval
 
 ```bash
 cd spec-first-planning/assets && python3 test_spec_lint.py && python3 test_spec_to_tasks.py && python3 test_write_grant.py
+python3 test_spec_ontology.py && python3 test_spec_ontology_import.py && python3 test_spec_ontology_docs.py
 python3 spec-first-planning/eval/run_eval.py
 make gate-skill SKILL=spec-first-planning   # from the repo root
 ```

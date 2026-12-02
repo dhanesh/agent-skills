@@ -44,7 +44,10 @@ What runs today:
   `.skill-contract/intake/specs/`. Then the owner's planner completes it. The planner is
   the `planner` argv in the pipeline grant, which the owner accepted. It never comes from
   the queue or the evidence. The tick hands the plan on only when `spec_lint.py
-  --unattended` and `spec_to_tasks.py --allowlist` pass. Otherwise it prints
+  --unattended` and `spec_to_tasks.py --allowlist` pass. Since 0.2.0, the prompt to the
+  planner also asks for a `## Ontology` section in spec-first-planning's grammar, with the
+  single bullet `- none` when the change adds or touches no concept that has two or more
+  kinds. Otherwise it prints
   `PLAN: waiting <spec> reason=<reason>`, and the plan waits for the owner's read. The
   tick uses only the exit codes of these tools. It ignores what the planner says. A
   snapshot before and after the planner makes the plan wait when the planner changed any
@@ -168,6 +171,14 @@ finds each skill are in [`references/overview.md`](references/overview.md).
 - `assets/test_pipeline_caps.py`: the caps' unit suite (R15).
 - `assets/test_pipeline_schedule.py`: the schedule's unit suite (R16). It installs only
   through the timer module's dry-run hooks.
+- `assets/test_pipeline_incident.py`: the incident-probe stage's unit suite.
+- `assets/test_pipeline_ideas.py`: the idea follow-up stage's unit suite (R20).
+- `assets/test_pipeline_plan.py`: the plan stage's unit suite (R17).
+- `assets/test_pipeline_ontology_prompt.py`: checks that the planner prompt asks for an
+  Ontology section, and that SKILL.md carries 0.2.0.
+- `assets/test_pipeline_build.py`: the build stage's unit suite (R18).
+- `assets/test_pipeline_release.py`: the release stage's unit suite (R19).
+- `assets/test_pipeline_digest.py`: the digest stage's unit suite (R21).
 - `assets/test_factory_pipeline_smoke.py`: shape and status checks.
 - `eval/run_eval.py`: an outcome eval that runs the tick on stub skills and grades its
   lines (see the repo's `docs/eval-standard.md`).

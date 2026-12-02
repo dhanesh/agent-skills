@@ -79,10 +79,14 @@ kinds? (backends, adapters, proxies, principal kinds, tenants, providers, entry 
 config surfaces). If no, the `## Ontology` section is the single bullet `- none`. If yes,
 write its TERM, VARSET, NA, INV and STD bullets, then the requirements that cover them, each
 with a `[covers: <Name>.<variant> x <surface>, ...]` hint; `spec_lint.py` fails an uncovered
-cell or an invariant with no requirement (rules O1 to O5, every mode). Grammar and rules:
-`references/spec-format.md`, "Ontology section". *Tension* finds conflicting pairs and resolves each one. *Anchor* works back
-from the outcome, asking "what has to be TRUE?", and records each required truth with its
-parent, the constraints it serves, the requirements that deliver it, a confidence and a check.
+cell or an invariant with no requirement (rules O1 to O6, every mode). When the repo has
+`docs/ontology.md`, import its owner-approved terms with `- USE <Name>` bullets rather than
+redefining them, and pass `--ontology docs/ontology.md` to `spec_lint.py` (rule O6). Grammar
+and rules: `references/spec-format.md`, "Ontology section" and "Importing from a durable
+ontology".
+
+*Tension* finds conflicting pairs and resolves each one. *Anchor* works back from the
+outcome, asking "what has to be TRUE?", and records each required truth with its parent, the constraints it serves, the requirements that deliver it, a confidence and a check.
 *Choose* compares 2–4 options under the **pragmatic rule**: among the options that satisfy
 every invariant and every required truth, pick the lowest complexity, then the most
 reversible; a tie becomes a Decision. The light pass runs Constrain and Anchor once, and adds
@@ -158,7 +162,8 @@ otherwise stop and tell the user that this skill needs Python 3.10 or newer.
    `references/spec-format.md`.
 3. **Lint and repair** with `python3 "$SKILL_DIR/assets/spec_lint.py" <spec.md>` for the
    light pass. Add `--converged` before the path for the full loop, or `--unattended` in
-   unattended mode. Fix every `FAIL:` line (each names the requirement and the defect:
+   unattended mode. When the repo has `docs/ontology.md`, also add
+   `--ontology docs/ontology.md` before the path. Fix every `FAIL:` line (each names the requirement and the defect:
    missing section, id gap, missing modal, vague term with no metric, requirement with no
    criterion, a constraint no truth maps to, a `[cmd: ...]` that does not parse, breaks
    the command rule or holds a hidden or control character) and rerun until it prints `LINT_RESULT: PASS`.
