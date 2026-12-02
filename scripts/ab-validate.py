@@ -351,6 +351,9 @@ SINCE_ONTOLOGY_STEP = "3c7f4c1"  # the domain-ontology step: the commit that add
 # `## Ontology` rules O1-O6, bug-autopsy's ontology verdict and factory-pipeline's planner
 # rule 7 all come after it. Not SINCE_ONTOLOGY, which is world-model-ledger's older
 # predicate-ontology campaign.
+SINCE_GATE_PLAN = "e8a228b"  # verification-skill-forge: `forge.py gate-plan`, the pre-run
+# check of a task plan against the verify skill's feature map. The commit adds its spec,
+# the gate-plan feature file and a stub gate_plan.py; the command itself comes after it.
 
 
 def _git_out(*args):
@@ -12236,6 +12239,165 @@ def check_ontology_step_pipeline(old, new):
 
 
 
+# ── forge.py gate-plan (SINCE_GATE_PLAN) ────────────────────────────────────
+# A miniature of the run 1 defect, built at run time in a scratch git repo: the map
+# before the fix also anchored spec_lint.py under postmortem-ontology, so a task that
+# edits spec_lint.py and declares only spec-hints would have to prove a feature it never
+# named. The plan's subject digest is computed then, so no digest is committed here. The
+# baseline forge.py has no gate-plan command: argparse refuses it with exit 2.
+_GP_AB_PROBE = r"""
+import hashlib, subprocess
+FORGE = os.path.join(sys.path[0], "forge.py")
+WHICH = %r
+GENV = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t",
+            GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+GENV.pop("VERIFY_EVIDENCE_DIR", None)
+SKILL = ".claude/skills/verify-agent-skills"
+SPEC = "docs/spec.md"
+def git(root, *a):
+    return subprocess.run(["git", *a], cwd=root, capture_output=True, text=True,
+                          env=GENV, timeout=30).stdout.strip()
+def write(root, rel, text):
+    path = os.path.join(root, rel)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+def feature(fid, anchors):
+    return "# %%s\n\n- id: %%s\n- anchors: %%s\n\n## What it proves\n\n%%s works.\n" %% (
+        fid, fid, ", ".join("`%%s`" %% a for a in anchors), fid)
+def task(tid, where, feats, depends=None, cmd=None):
+    t = {"id": tid, "title": "task " + tid, "where": where, "features": feats,
+         "verify": [{"command": cmd or ["{python}", "-c", "pass"], "text": "runs"}]}
+    if depends:
+        t["depends_on"] = depends
+    return t
+tmp = tempfile.mkdtemp(prefix="ab-gate-plan-")
+root = os.path.join(tmp, "repo")
+os.makedirs(root)
+git(root, "init", "-q", "-b", "main")
+for rel in ("spec-first-planning/assets/spec_lint.py", "spec-first-planning/SKILL.md",
+            "bug-autopsy/assets/postmortem_lint.py", "bug-autopsy/SKILL.md"):
+    write(root, rel, "# %%s\n" %% rel)
+write(root, SPEC, "# spec\n\nR1. gate-plan must name the derived feature.\n")
+write(root, SKILL + "/SKILL.md", "# verify-agent-skills\n")
+write(root, SKILL + "/features/README.md", "# Features\n")
+feats = SKILL + "/features/%%s.md"
+write(root, feats %% "spec-hints", feature(
+    "spec-hints", ["spec-first-planning/assets/spec_lint.py",
+                   "spec-first-planning/SKILL.md"]))
+write(root, feats %% "postmortem-ontology", feature(
+    "postmortem-ontology", ["bug-autopsy/assets/postmortem_lint.py",
+                            "bug-autopsy/SKILL.md",
+                            "spec-first-planning/assets/spec_lint.py"]))
+git(root, "add", "-A")
+git(root, "commit", "-q", "-m", "map before the fix")
+before = git(root, "rev-parse", "HEAD")
+write(root, feats %% "postmortem-ontology", feature(
+    "postmortem-ontology", ["bug-autopsy/assets/postmortem_lint.py",
+                            "bug-autopsy/SKILL.md"]))
+git(root, "commit", "-q", "-am", "fixed map")
+fixed = git(root, "rev-parse", "HEAD")
+with open(os.path.join(root, SPEC), "rb") as f:
+    digest = hashlib.sha256(f.read()).hexdigest()
+def plan(name, tasks):
+    env = {"_type": "https://in-toto.io/Statement/v1",
+           "predicateType": "https://github.com/dhanesh/agent-skills/skill-contract/"
+                            "task-plan/v1",
+           "subject": [{"name": SPEC, "digest": {"sha256": digest}}],
+           "predicate": {"payload": {"title": "gate-plan A/B", "tasks": tasks,
+                                     "verification": {"skill": SKILL}}}}
+    path = os.path.join(tmp, name + ".json")
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(env, f, indent=1)
+    return path
+run1 = [task("T1", "spec-first-planning/assets/spec_lint.py, spec-first-planning/SKILL.md",
+             ["spec-hints"]),
+        task("T9", "bug-autopsy/assets/postmortem_lint.py, bug-autopsy/SKILL.md",
+             ["postmortem-ontology"], depends=["T1"])]
+if WHICH == "run1":
+    argv = [plan("run1", run1), "--base", before]
+elif WHICH == "fixed":
+    argv = [plan("run1", run1), "--base", fixed]
+else:
+    slow = [task("T1", "spec-first-planning/assets/spec_lint.py", ["spec-hints"],
+                 cmd=["{python}", "-c", "import time; time.sleep(3)"])]
+    argv = [plan("slow", slow), "--base", fixed, "--time", "--cap", "1"]
+r = subprocess.run([sys.executable, "-I", FORGE, "gate-plan", argv[0], "--root", root,
+                    *argv[1:]], capture_output=True, text=True, env=GENV, timeout=120)
+result = "none"
+for ln in r.stdout.splitlines():
+    if ln.startswith("GATE_PLAN: "):
+        result = ln.split()[1]
+fails = [ln for ln in r.stdout.splitlines() if ln.startswith("FAIL: ")]
+import shutil
+shutil.rmtree(tmp, ignore_errors=True)
+print(json.dumps({"rc": r.returncode, "result": result, "fails": fails,
+                  "no_command": int(r.returncode == 2 and "invalid choice" in r.stderr)}))
+"""
+
+
+def _gate_plan_probe(tree, which):
+    return probe(tree, "verification-skill-forge/assets", _GP_AB_PROBE % which)
+
+
+def gate_plan_run1(tree):
+    """The run 1 plan against the map before the fix: FAIL on a tree with gate-plan."""
+    return _gate_plan_probe(tree, "run1")
+
+
+def gate_plan_fixed(tree):
+    """The same plan against the fixed map: PASS on a tree with gate-plan."""
+    return _gate_plan_probe(tree, "fixed")
+
+
+def gate_plan_timeout(tree):
+    """A verify command that sleeps 3 s, under --time --cap 1: FAIL."""
+    return _gate_plan_probe(tree, "timeout")
+
+
+def _gp_shown(m):
+    if m["no_command"]:
+        return "exit 2, no gate-plan"
+    return "exit %d, %s" % (m["rc"], m["result"])
+
+
+def check_gate_plan(old, new):
+    s = "verification-skill-forge (gate plan)"
+    a, b = gate_plan_run1(old), gate_plan_run1(new)
+    if not _errored(a, b):
+        f = b["fails"]
+        row(s, "the run 1 plan against the map before the fix FAILs, naming T1",
+            _gp_shown(a), _gp_shown(b),
+            a["no_command"] == 1 and b["rc"] == 1 and b["result"] == "FAIL"
+            and len(f) == 1
+            and f[0].startswith("FAIL: T1 will have to prove postmortem-ontology"),
+            "T1 edits spec_lint.py and declares only spec-hints; the map before the fix "
+            "also anchors spec_lint.py under postmortem-ontology. The head says so before "
+            "the run starts, with exactly one FAIL. The baseline has no gate-plan command",
+            since=SINCE_GATE_PLAN)
+    a, b = gate_plan_fixed(old), gate_plan_fixed(new)
+    if not _errored(a, b):
+        row(s, "the same plan against the fixed map PASSes",
+            _gp_shown(a), _gp_shown(b),
+            a["no_command"] == 1 and b["rc"] == 0 and b["result"] == "PASS"
+            and not b["fails"],
+            "the control for the row above: once postmortem-ontology no longer anchors "
+            "spec_lint.py the head passes the plan, so the FAIL is the map's, not a check "
+            "that fails everything. The baseline cannot check a plan at all",
+            since=SINCE_GATE_PLAN)
+    a, b = gate_plan_timeout(old), gate_plan_timeout(new)
+    if not _errored(a, b):
+        f = b["fails"]
+        row(s, "--time --cap 1 FAILs a verify command that sleeps 3 s",
+            _gp_shown(a), _gp_shown(b),
+            a["no_command"] == 1 and b["rc"] == 1 and b["result"] == "FAIL"
+            and len(f) == 1 and "time.sleep(3)" in f[0]
+            and "did not finish inside 1 s" in f[0],
+            "the head runs each verify command in a clone at the base and fails the one "
+            "that outlives the cap, before a worker waits on it. The baseline has no "
+            "gate-plan command", since=SINCE_GATE_PLAN)
+
+
 def main():
     if "--self-test" in sys.argv[1:]:
         return self_test()
@@ -12375,6 +12537,7 @@ def main():
         check_ontology_step_spf(old, REPO)
         check_ontology_step_autopsy(old, REPO)
         check_ontology_step_pipeline(old, REPO)
+        check_gate_plan(old, REPO)
         if report_dir:
             # The evals need the baseline tree, so they run before it is removed.
             import ab_report
