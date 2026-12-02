@@ -17,7 +17,7 @@ license: MIT
 compatibility: Requires Python 3.10+ (`python3`, `python`, `py -3` or `$SKILL_PYTHON`), stdlib only, and a POSIX-like shell; fully offline, no network.
 metadata:
   author: dhanesh
-  version: "2.8.1"
+  version: "2.9.0"
   skill-contract: "1"
   tags: "planning,spec,requirements,acceptance-criteria,task-decomposition,verification,coverage"
 ---
@@ -53,7 +53,9 @@ test -d "$SKILL_DIR/assets" || test -d "$SKILL_DIR/scripts"   # verify before pr
   Required truths (each traced to a constraint and a requirement, with a runnable check),
   Requirements (numbered R1..Rn, each a single testable `must` statement), Acceptance
   criteria (≥1 per requirement, referencing its id, written as a runnable check), Open
-  questions (may be an empty list, but the section exists so unknowns have a home). The
+  questions (may be an empty list, but the section exists so unknowns have a home). An
+  `## Ontology` section (2.9.0) is expected too: a spec without it still passes, with one
+  `WARN` line. The
   full loop adds Tensions, Solution options and Iterations, and unattended mode adds
   Decisions; those are required only when that loop runs.
 - **The plan** — one or more tasks per requirement, each carrying *what* to change, *where*
@@ -72,9 +74,19 @@ The exact grammar, lint rules, JSON schema, and exit codes live in
 
 The method is manifold's: **constrain → tension → anchor → choose**. *Constrain* writes typed
 constraints (B business, T technical, U UX, S security, O operational), with a pre-mortem in
-the full loop. *Tension* finds conflicting pairs and resolves each one. *Anchor* works back
-from the outcome, asking "what has to be TRUE?", and records each required truth with its
-parent, the constraints it serves, the requirements that deliver it, a confidence and a check.
+the full loop. Constrain also asks: does this change add or touch a concept with two or more
+kinds? (backends, adapters, proxies, principal kinds, tenants, providers, entry points,
+config surfaces). If no, the `## Ontology` section is the single bullet `- none`. If yes,
+write its TERM, VARSET, NA, INV and STD bullets, then the requirements that cover them, each
+with a `[covers: <Name>.<variant> x <surface>, ...]` hint; `spec_lint.py` fails an uncovered
+cell or an invariant with no requirement (rules O1 to O6, every mode). When the repo has
+`docs/ontology.md`, import its owner-approved terms with `- USE <Name>` bullets rather than
+redefining them, and pass `--ontology docs/ontology.md` to `spec_lint.py` (rule O6). Grammar
+and rules: `references/spec-format.md`, "Ontology section" and "Importing from a durable
+ontology".
+
+*Tension* finds conflicting pairs and resolves each one. *Anchor* works back from the
+outcome, asking "what has to be TRUE?", and records each required truth with its parent, the constraints it serves, the requirements that deliver it, a confidence and a check.
 *Choose* compares 2–4 options under the **pragmatic rule**: among the options that satisfy
 every invariant and every required truth, pick the lowest complexity, then the most
 reversible; a tie becomes a Decision. The light pass runs Constrain and Anchor once, and adds
@@ -150,7 +162,8 @@ otherwise stop and tell the user that this skill needs Python 3.10 or newer.
    `references/spec-format.md`.
 3. **Lint and repair** with `python3 "$SKILL_DIR/assets/spec_lint.py" <spec.md>` for the
    light pass. Add `--converged` before the path for the full loop, or `--unattended` in
-   unattended mode. Fix every `FAIL:` line (each names the requirement and the defect:
+   unattended mode. When the repo has `docs/ontology.md`, also add
+   `--ontology docs/ontology.md` before the path. Fix every `FAIL:` line (each names the requirement and the defect:
    missing section, id gap, missing modal, vague term with no metric, requirement with no
    criterion, a constraint no truth maps to, a `[cmd: ...]` that does not parse, breaks
    the command rule or holds a hidden or control character) and rerun until it prints `LINT_RESULT: PASS`.

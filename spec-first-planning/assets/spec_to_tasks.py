@@ -31,6 +31,14 @@ the task(s) that cover R2 and R3 — and is stripped from the title exactly
 like "[where: ...]" is. depends_on is omitted from a task with no hint, so a
 spec with no hints derives a byte-identical plan to before this existed.
 
+An optional "[covers: <Name>.<variant> x <surface>, ...]" hint (the Ontology
+matrix cells a requirement covers, 2.9.0) is stripped from the title like
+"[where: ...]" is, and its cells are appended to the task's FIRST verify step as
+" Covers: <cell>, <cell>." (in hint order, duplicates dropped), so the reviewer
+sees which cells the task must prove. A hint inside an inline code span is prose
+and is left alone. The task-plan/v1 schema is unchanged: the cells live only in
+the verify text. A spec with no hint derives a byte-identical plan.
+
 An optional trailing "[cmd: <argv>]" hint on an acceptance criterion (see
 spec_lint.py) is split off the step's text and becomes that verify step's
 "command" in the task-plan/v1 envelope; a criterion without one gets
@@ -82,19 +90,40 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import spec_lint  # noqa: E402  (shared parser lives beside this script)
+import ontology_grammar  # noqa: E402  ([covers: ...] hint parser, same dir)
 # contract_check (the vendored skill-contract checker, same dir) is imported only
 # on the --envelope path: it requires Python >= 3.10 and exits 2 below that, so a
 # plain or --json run must not load it.
 
 TASK_PLAN_KIND = "https://github.com/dhanesh/agent-skills/skill-contract/task-plan/v1"
 SKILL_NAME = "spec-first-planning"
-SKILL_VERSION = "2.8.1"  # keep in step with SKILL.md metadata.version (a unit test checks)
+SKILL_VERSION = "2.9.0"  # keep in step with SKILL.md metadata.version (a unit test checks)
 USAGE = ("usage: spec_to_tasks.py <spec.md> [--json] [--waves] [--envelope <repo-root>] "
          "| <spec.md> --allowlist <file>")
 ALLOWLIST_FAIL_EXIT = 3
 NO_COMMAND = "(no command)"
 
 WHERE_RE = re.compile(r"\s*\[where:\s*" + spec_lint.NESTED_VALUE + r"\]", re.IGNORECASE)
+
+
+def _covers_suffix(rtext):
+    """' Covers: <cell>, <cell>.' for a requirement's [covers: ...] cells, or '' with none.
+
+    Uses ontology_grammar.parse_covers (which skips inline code spans); an entry that is
+    not a cell is dropped here — spec_lint's rule O2 reports it."""
+    cells, _ = ontology_grammar.parse_covers(rtext)
+    names = list(dict.fromkeys("%s.%s x %s" % c for c in cells))
+    return " Covers: %s." % ", ".join(names) if names else ""
+
+
+def _with_covers(step, suffix):
+    """The verify step's text with the covers suffix appended after a sentence end."""
+    if not suffix:
+        return step
+    step = step.rstrip()
+    if step and step[-1] not in ".!?":
+        step += "."
+    return step + suffix
 
 
 class PlanError(Exception):
@@ -197,6 +226,8 @@ def derive_plan(text):
         rid = "R%d" % num
         pairs = crit_by_req.get(num, [])
         steps = [text for text, _, _ in pairs]
+        if steps:
+            steps[0] = _with_covers(steps[0], _covers_suffix(rtext))
         if not steps:
             coverage[rid] = []
             uncovered.append(rid)
@@ -206,8 +237,10 @@ def derive_plan(text):
         # [after: ...] is lifted into depends_on (resolved below, once every
         # requirement has a task id) and stripped from the title exactly like
         # [where: ...] is.
-        title = spec_lint.strip_proof_hints(
-            spec_lint.AFTER_RE.sub("", WHERE_RE.sub("", rtext))).strip().rstrip(".")
+        # [covers: ...] is stripped first, with ontology_grammar's code-span rule, so
+        # a backticked `[covers: ...]` in the prose survives into the title.
+        title = spec_lint.strip_proof_hints(spec_lint.AFTER_RE.sub(
+            "", WHERE_RE.sub("", ontology_grammar.strip_covers(rtext)))).strip().rstrip(".")
         title = re.sub(r"\s{2,}", " ", title)
         tasks.append(
             {

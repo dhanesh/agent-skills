@@ -1,0 +1,39 @@
+# Decisions
+
+One line per decision the owner made, newest last. Specs keep their own `## Decisions`
+sections; this file is the cross-spec log.
+
+- 2026-12-02: Domain-ontology step, approach "1 then 2". Phase 1 adds a variant-triggered
+  `## Ontology` section with lint-enforced checks to spec-first-planning. Phase 2 adds
+  autopsy feedback in bug-autopsy and a durable repo ontology. The full OWL/RDF layer is
+  rejected. Evidence: `docs/research/2026-12-02-ontology-evidence/README.md`. Design:
+  `docs/superpowers/specs/2026-12-02-domain-ontology-step-design.md`. Source: owner.
+- 2026-12-02: After phase 2, run a final documentation audit: read every SKILL.md, every
+  skill README and the root README. Check that each skill calls the skills it needs, and
+  that the mermaid "who calls whom" diagrams are up to date. Fix what is wrong. Source: owner.
+- 2026-12-02: Spec and run the ontology step unattended; Jev and the advisor make the open
+  decisions (D17-D22 in `docs/factory/2026-12-02-domain-ontology-step-spec.md`). Grant
+  `autonomy-grant-v1-20261202T114101Z-6b8526` accepted, expiring 2026-12-05 11:30 UTC.
+  Tests that need isolation from the host MAY run in a smolvm VM. Source: owner.
+- 2026-12-02: Run 1 (`run-20261202T114127Z-06b43a`) stopped on a prep defect: the feature map
+  anchored `postmortem-ontology` to `spec_lint.py`, and the evidence gate unions base and
+  head anchors, so T1 could not pass. T8 was proven; PR #133 holds only T8 and is to be
+  closed, not merged. Run 2 starts from a fixed prep and a renamed spec (D23). Source:
+  advisor under the owner's delegation; the owner confirms on the run 2 grant.
+- 2026-12-02: The owner merged PR #133 (run 1's T8 only) into `factory/ontology-step-work`.
+  Run 2 continues unchanged: its T8 is the same change (a cherry-pick of `e417c11`), and the
+  run 2 branch merges onto the updated base with no conflict. Source: owner.
+- 2026-12-02: Run 2 (`run-20261202T124955Z-ff3097`) finished with 15 tasks proven and T16
+  parked. T16's verify step `make gate` cannot finish inside the conductor's fixed 600 s
+  per-command cap, so no commit could pass verify. Its work is kept at `c893f95` and
+  `e57375b` (the executor's own `make gate` passed; the conductor did not verify it).
+  Integration passed at `3a19dcb`, and PR #134 is open against this branch. How T16 lands is
+  the owner's call. Source: advisor under the owner's delegation.
+- 2026-12-02: T16 lands as a follow-up PR (#135, branch `factory/ontology-step-audit-fixes`)
+  stacked on #134, with CI's `make gate` as the whole-gate proof. A one-task re-run was not
+  chosen. Source: owner.
+- 2026-12-03: The owner merged PR #134 (run 2) into `factory/ontology-step-work`. GitHub closed
+  #135 when the run branch was deleted, so T16 reopens as a new PR from the same branch against
+  `factory/ontology-step-work`. Source: owner (merge), agent (reopen, per the 2026-12-02 decision).
+- 2026-12-03: The owner merged PR #136 (T16, the audit fixes) into `factory/ontology-step-work`.
+  The ontology step and the documentation audit are complete on this branch. Source: owner.

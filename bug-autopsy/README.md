@@ -34,9 +34,11 @@ flowchart LR
   subgraph callees["Calls"]
     direction TB
     out_feynman_walkthrough["feynman-walkthrough"]
+    out_spec_first_planning["spec-first-planning"]
   end
   in_incident_watch --o|"when: the owner closes the incident<br/>why: the record is timeline evidence for the post-mortem"| self_bug_autopsy
   self_bug_autopsy -.->|"when: it saves the post-mortem<br/>why: its okf.py re-pins the source fingerprints"| out_feynman_walkthrough
+  self_bug_autopsy --o|"when: a post-mortem proposes a Missing rule and the owner promotes it<br/>why: specs import the rule from docs/ontology.md with USE"| out_spec_first_planning
   classDef self stroke-width:4px,font-weight:bold
   class self_bug_autopsy self
 ```
@@ -83,11 +85,18 @@ is flagged as a warning to reframe.
 - `references/five-whys.md` — running the whys chain well: mechanics, where to stop,
   and the person-shaped-answer → system-question translation table.
 - `assets/postmortem_lint.py` (+ `test_postmortem_lint.py`) — the structural linter,
-  stdlib-only, offline, deterministic.
+  stdlib-only, offline, deterministic. `test_postmortem_ontology.py` tests its
+  `## Ontology` check.
+- `assets/ontology_grammar.py` (+ `test_ontology_grammar_vendored.py`) — a byte-for-byte
+  copy of spec-first-planning's ontology grammar. The linter uses it to parse a
+  `Missing:` bullet. The test fails when the two copies differ.
+- `assets/ontology_proposals.py` — lists every open `Missing:` proposal in a folder of
+  post-mortems, with its path. It is read-only.
 - `eval/run_eval.py` — outcome eval per the repo standard: known-good and known-bad
   fixture post-mortems through the linter, plus a filled-template usability check.
 
 ## Changes
 
+- **1.2.0.** The post-mortem has an `## Ontology` section with exactly one bullet. `Broke:` names the INV or TERM that the failure broke. `Missing:` proposes a new rule in the spec-first-planning Ontology grammar. `None: 4` or `None: 5` says why no rule applies. The linter checks the bullet, and a post-mortem with no section gets one `WARN` line and still passes. `assets/ontology_proposals.py` lists the open `Missing:` proposals for the ontology owner. The proposal stays in the post-mortem: only the owner copies it into `docs/ontology.md`.
 - **1.1.3.** The `compatibility` line now names `python3`, `python`, `py -3` or `$SKILL_PYTHON`, as the Python interpreter rule allows.
 - **1.1.2.** SKILL.md says how to find Python when `python3` is missing, too old or the macOS install stub.

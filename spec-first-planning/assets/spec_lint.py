@@ -28,6 +28,37 @@ references/spec-template.md. This linter enforces the mechanical half of
       skill-contract command rule (C6: {python} rather than an interpreter
       name, a bare program name, no absolute paths, no other placeholders).
       spec_to_tasks.py turns it into the verify step's `command`.
+  O1. (ontology, 2.9.0) An optional `## Ontology` section holds the single
+      bullet `- none`, or TERM, VARSET, NA, INV<n> and STD bullets parsed by
+      ontology_grammar.py. A malformed bullet, an INV id gap or duplicate, a
+      repeated TERM, VARSET or STD name, or an unknown `kind:` fails in every
+      mode. A spec with no section gets one WARN line and still passes.
+  O2. (ontology, 2.9.0) When the section is not `- none`, every name in an
+      INV's `terms:`, a VARSET, an STD, an NA line or a requirement's
+      `[covers: <Name>.<variant> x <surface>, ...]` hint must be a TERM
+      (case-sensitive), and every variant and surface an NA line or a hint
+      names must be in that name's VARSET. Fails in every mode.
+  O3. (ontology, 2.9.0) Every cell `<Name>.<variant> x <surface>` of a VARSET
+      must be covered by one or more requirement `[covers: ...]` hints, or
+      marked by exactly one NA line, and no cell may be both. Cells of a
+      VARSET whose name O2 already failed are skipped. Fails in every mode.
+  O4. (ontology, 2.9.0) Every INV must name one or more requirements in
+      `reqs: R<k>, ...`, and each id must be a known requirement. A missing or
+      empty `reqs:` and an unknown id both fail in every mode.
+  O5. (ontology, 2.9.0) A TERM with `values:` must hold two or more distinct
+      values, and no value may repeat (values are disjoint). A TERM with no
+      `values:` passes. Fails in every mode.
+  O6. (ontology import, phase 2) `--ontology <file>` names a durable ontology
+      file (the repo's docs/ontology.md). A spec bullet `- USE <Name>` imports
+      that file's TERM <Name>; `- USE <Name>: <variants> over <surfaces>` also
+      imports that subset of its VARSET <Name>, and O3 then asks only for the
+      cells of the subset. An imported name counts as a TERM for O2. A USE with
+      no --ontology, a name that is not a TERM in the file, a name that is only
+      under the file's `## Proposed` heading, a subset of a name with no VARSET,
+      and a variant or surface outside the file's VARSET each fail. A local TERM
+      (or VARSET) with the name of an import is an O1 duplicate. The file's own
+      bullets must pass O1, O2 and O5; their failures name the file.
+
   6-9. (always on, the Constrain + Anchor light pass) Constraints are typed
      bullets; every required truth has a known status, parent, constraint
      mapping, requirements and a runnable check, and traces back to OUTCOME;
@@ -67,14 +98,15 @@ with every decision answered, and a `[cmd: ...]` hint on every acceptance
 criterion (a grant exists only for runs a machine can prove).
 
 Usage:
-    python3 spec_lint.py [--converged|--unattended] <spec.md>
+    python3 spec_lint.py [--converged|--unattended] [--ontology <file>] <spec.md>
     python3 spec_lint.py -h | --help      (prints usage, exits 0)
 
 Output: one "FAIL: ..." line per issue, one "NOTE: ..." line per copy-tripwire
-hit (advisory; it never fails the lint), then a final
+hit (advisory; it never fails the lint), one "WARN: ..." line when the spec has
+no ## Ontology section (advisory, every mode), then a final
 "LINT_RESULT: PASS" or "LINT_RESULT: FAIL (n issue(s))" line.
 Exit 0 iff the spec is clean; 1 on lint failures; 2 on a usage error or an
-unreadable file. Stdlib-only, offline, deterministic.
+unreadable spec or --ontology file. Stdlib-only, offline, deterministic.
 """
 
 import os
@@ -83,6 +115,9 @@ import shlex
 import sys
 import unicodedata
 from collections import OrderedDict
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ontology_grammar  # noqa: E402  (pure parser, vendored by bug-autopsy)
 
 REQUIRED_SECTIONS = (
     "Problem",
@@ -758,6 +793,8 @@ def parse_spec(text):
       evidence                 -- True when the spec has ## External evidence (untrusted)
       tripwires                -- list aligned with criteria: the text a [cmd: ...]
                                   hint copies from the evidence block, or None
+      ontology                 -- None when the spec has no ## Ontology section, else
+                                  ontology_grammar.parse_section() of its bullets
     """
     title = ""
     sections = OrderedDict()
@@ -943,6 +980,9 @@ def parse_spec(text):
         "iterations": iterations,
         "decisions": decisions,
         "malformed_decisions": bad_dec,
+        "ontology": (ontology_grammar.parse_section(
+            _section_bullets(sections, ontology_grammar.SECTION))
+            if find_section(sections, ontology_grammar.SECTION) is not None else None),
     }
 
 
@@ -988,8 +1028,11 @@ def _after_cycle(after):
     return any(color[n] == WHITE and visit(n) for n in after)
 
 
-def lint(text, mode="light"):
+def lint(text, mode="light", durable=None):
     """Return the (deterministic, ordered) list of issue strings; [] = clean.
+
+    durable is None, or a parse_ontology_file() result: the durable ontology that
+    the spec's USE bullets import from (rule O6). Its own issues come first.
 
     mode is one of:
       "light"      -- (default, backward compatible) Constrain + Anchor rules
@@ -1183,6 +1226,13 @@ def lint(text, mode="light"):
         issues.append("a spec with '## Idea' needs its '## External evidence (untrusted)' "
                       "section, as idea_request.py wrote it")
 
+    # O1-O6. The ## Ontology section's grammar, names, matrix coverage, INV
+    # requirements, distinct TERM values and USE imports from --ontology (every mode;
+    # a missing section is a WARN).
+    if durable is not None:
+        issues += durable["errors"]
+    issues += lint_ontology(spec, durable)
+
     # 6-9. Constrain + Anchor light pass: typed constraints, required truths,
     # and traceability from constraint to RT to requirement (always on).
     issues += lint_light(spec)
@@ -1196,6 +1246,373 @@ def lint(text, mode="light"):
     return issues
 
 
+def lint_ontology(spec, durable=None):
+    """Rules O1-O6 on the parsed ## Ontology section (every mode). A spec with no
+    section passes here; ontology_warnings() reports it; a '- none' section skips
+    O2-O6. durable is the parse_ontology_file() result that USE bullets import
+    from, or None when no --ontology file was given."""
+    onto = spec["ontology"]
+    if onto is None:
+        return []
+    issues = list(onto["errors"])
+    if not onto["none"]:
+        eff, import_issues = _resolve_imports(onto, durable)
+        issues += import_issues
+        issues += _ontology_o2(spec, eff)
+        issues += _ontology_o3(spec, eff)
+        issues += _ontology_o4(spec, onto)
+        issues += _ontology_o5(onto)
+    return issues
+
+
+def _prefix_path(issue, path):
+    """'O1: ...' -> 'O1: <path>: ...', so a durable-file issue names the file."""
+    return re.sub(r"^(O[0-9]+): ", lambda m: "%s: %s: " % (m.group(1), path), issue, count=1)
+
+
+def parse_ontology_file(text, path):
+    """Parse a durable ontology file (the repo's docs/ontology.md).
+
+    Every bullet outside a fenced code block is an ontology bullet in the
+    ontology_grammar.py forms, except the bullets under a '## Proposed' heading:
+    those are proposals that only the owner can accept, so they cannot be
+    imported. The file's bullets must pass O1, O2 and O5 (O3 and O4 are the
+    importing spec's job), and may not hold a USE bullet.
+
+    Returns a dict:
+      path      -- the path as given, for messages
+      terms     -- {name: TERM entry}
+      varsets   -- {name: VARSET entry}
+      proposed  -- the set of names that bullets under '## Proposed' declare
+      proposed_varsets -- the set of names that VARSET bullets under '## Proposed' declare
+      errors    -- issue strings, each naming the path
+    """
+    main, proposed_bullets = [], []
+    heading, fence = None, None
+    for line in text.splitlines():
+        if fence is not None:
+            if re.match(r"^ {0,3}(%s{%d,})\s*$" % (re.escape(fence[0]), fence[1]), line):
+                fence = None
+            continue
+        fm = _FENCE_OPEN_RE.match(line)
+        if fm:
+            fence = (fm.group(1)[0], len(fm.group(1)))
+            continue
+        h2 = _H2_RE.match(line)
+        if h2 and not line.startswith("###"):
+            heading = h2.group(1).strip().lower()
+            continue
+        m = _BULLET_RE.match(line)
+        if m:
+            (proposed_bullets if heading == "proposed" else main).append(m.group(1))
+    onto = ontology_grammar.parse_section(main)
+    errors = list(onto["errors"])
+    for use in onto["uses"]:
+        errors.append("O6: Ontology bullet 'USE %s' imports from another file, but a durable "
+                      "ontology holds its own TERM and VARSET bullets — replace it with the "
+                      "TERM (and VARSET) bullets it means" % use["name"])
+    if not onto["none"]:
+        errors += _ontology_o2({"requirements": []}, onto)
+        errors += _ontology_o5(onto)
+    proposed, proposed_varsets = set(), set()
+    for bullet in proposed_bullets:
+        entry, _ = ontology_grammar.parse_bullet(re.sub(r"(?i)^missing\s*:\s*", "", bullet))
+        if entry is not None and entry.get("name"):
+            proposed.add(entry["name"])
+            if entry["kind"] == "varset":
+                proposed_varsets.add(entry["name"])
+    return {"path": path, "terms": {t["name"]: t for t in onto["terms"]},
+            "varsets": {v["name"]: v for v in onto["varsets"]}, "proposed": proposed,
+            "proposed_varsets": proposed_varsets,
+            "errors": [_prefix_path(e, path) for e in errors]}
+
+
+def load_ontology_file(path):
+    """parse_ontology_file() of the file at path. Raises OSError or UnicodeDecodeError
+    when the file cannot be read; main() turns that into exit 2."""
+    with open(path, encoding="utf-8") as f:
+        return parse_ontology_file(f.read(), path)
+
+
+def _resolve_imports(onto, durable):
+    """Rule O6: resolve the section's USE bullets against the durable file.
+
+    Returns (eff, issues). eff is a copy of onto with each resolved import added:
+    its TERM to 'terms', and for a subset import a VARSET entry that holds only the
+    subset to 'varsets'. eff['unresolved'] holds the names of imports that failed:
+    O2 accepts them as names and skips their cells, so one bad import fails once.
+    eff['bare'] holds the names imported with a bare 'USE <Name>' whose durable
+    entry has a VARSET, so O2 can say to use the subset form."""
+    uses = onto.get("uses", [])
+    eff = dict(onto, terms=list(onto["terms"]), varsets=list(onto["varsets"]),
+               unresolved=set(), bare=set())
+    if not uses:
+        return eff, []
+    issues = []
+    local_terms = {t["name"] for t in onto["terms"]}
+    local_varsets = {v["name"] for v in onto["varsets"]}
+    for use in uses:
+        name = use["name"]
+        if name in local_terms:
+            issues.append("O1: TERM name '%s' is declared in '## %s' and also imported by "
+                          "'USE %s' — remove the local TERM bullet to use the durable one, "
+                          "or remove the USE bullet" % (name, ontology_grammar.SECTION, name))
+        if use["variants"] is not None and name in local_varsets:
+            issues.append("O1: VARSET name '%s' is declared in '## %s' and also imported by "
+                          "'USE %s: ...' — keep one: the local VARSET bullet or the USE subset"
+                          % (name, ontology_grammar.SECTION, name))
+    if durable is None:
+        names = ", ".join("'USE %s'" % u["name"] for u in uses)
+        issues.append("O6: '## %s' imports with %s, but no durable ontology file was given — "
+                      "pass --ontology <file> (the repo's docs/ontology.md), or replace each "
+                      "USE bullet with a local TERM bullet" % (ontology_grammar.SECTION, names))
+        eff["unresolved"] = {u["name"] for u in uses}
+        return eff, issues
+    path = durable["path"]
+    known = ", ".join(sorted(durable["terms"])) or "(no TERM defined)"
+    for use in uses:
+        name = use["name"]
+        term = durable["terms"].get(name)
+        if term is None:
+            if name in durable["proposed"]:
+                issues.append("O6: 'USE %s' names a bullet under '## Proposed' in %s, which is "
+                              "a proposal, not an agreed term — ask the ontology owner to move "
+                              "it out of '## Proposed', or define '%s' in this spec"
+                              % (name, path, name))
+            else:
+                issues.append("O6: 'USE %s' names '%s', which is not a TERM in %s — fix the "
+                              "name to one of: %s, or ask the ontology owner to add 'TERM %s: "
+                              "...' to that file" % (name, name, path, known, name))
+            eff["unresolved"].add(name)
+            continue
+        vs = durable["varsets"].get(name)
+        if use["variants"] is None:
+            if name not in local_terms:
+                eff["terms"].append(dict(term, imported=path))
+            if vs is not None:
+                eff["bare"].add(name)
+                if name in local_varsets:
+                    issues.append("O6: '## %s' declares 'VARSET %s', but %s already has 'VARSET "
+                                  "%s' — a spec does not fork a durable matrix: remove the local "
+                                  "VARSET and write 'USE %s: <variants> over <surfaces>', or ask "
+                                  "the ontology owner to change the durable VARSET"
+                                  % (ontology_grammar.SECTION, name, path, name, name))
+            continue
+        if vs is None and name in durable.get("proposed_varsets", ()):
+            issues.append("O6: 'USE %s: ...' imports a subset, but 'VARSET %s' is under "
+                          "'## Proposed' in %s, which is a proposal, not an agreed matrix — ask "
+                          "the ontology owner to move it out of '## Proposed', or write 'USE %s' "
+                          "to import the TERM only" % (name, name, path, name))
+            eff["unresolved"].add(name)
+            continue
+        if vs is None:
+            issues.append("O6: 'USE %s: ...' imports a subset, but %s has no 'VARSET %s' — "
+                          "write 'USE %s' to import the TERM only, or ask the ontology owner "
+                          "to add the VARSET" % (name, path, name, name))
+            eff["unresolved"].add(name)
+            continue
+        bad = []
+        for label, want, have in (("variant", use["variants"], vs["variants"]),
+                                  ("surface", use["surfaces"], vs["surfaces"])):
+            outside = [w for w in want if w not in have]
+            if outside:
+                bad.append("O6: 'USE %s: ...' names %s %s, which %s not in 'VARSET %s' of %s "
+                           "(%ss: %s) — import only %ss of that VARSET, or ask the ontology "
+                           "owner to add %s"
+                           % (name, label + ("s" if len(outside) > 1 else ""),
+                              ", ".join("'%s'" % o for o in outside),
+                              "are" if len(outside) > 1 else "is", name, path, label,
+                              ", ".join(have), label, "them" if len(outside) > 1 else "it"))
+        if bad:
+            issues += bad
+            eff["unresolved"].add(name)
+            continue
+        if name not in local_terms:
+            eff["terms"].append(dict(term, imported=path))
+        if name not in local_varsets:
+            eff["varsets"].append({"kind": "varset", "name": name,
+                                   "variants": list(use["variants"]),
+                                   "surfaces": list(use["surfaces"]), "imported": path})
+    return eff, issues
+
+
+def _o2_name(where, name, terms):
+    """One O2 issue when name is not a TERM, else None. Names are case-sensitive."""
+    if name in terms:
+        return None
+    return ("O2: %s names '%s', which is not a TERM — add a 'TERM %s: <definition> "
+            "(identity: ...)' bullet to '## %s', or fix the name to one of: %s"
+            % (where, name, name, ontology_grammar.SECTION,
+               ", ".join(sorted(terms)) or "(no TERM defined)"))
+
+
+def _o2_cell(where, cell, terms, varsets, eff=None):
+    """O2 issues for one '<Name>.<variant> x <surface>' cell of an NA line or a hint."""
+    name, variant, surface = cell
+    eff = eff or {}
+    if name in eff.get("unresolved", ()) and name not in varsets:
+        return []  # O6 already failed this import
+    issue = _o2_name(where, name, terms)
+    if issue:
+        return [issue]
+    vs = varsets.get(name)
+    if vs is None:
+        if name in eff.get("bare", ()):
+            return ["O2: %s names cell '%s.%s x %s', but 'USE %s' imports the TERM only — "
+                    "write 'USE %s: <variants> over <surfaces>' to import the cells you cover"
+                    % (where, name, variant, surface, name, name)]
+        return ["O2: %s names cell '%s.%s x %s', but '%s' has no VARSET — add a 'VARSET %s: "
+                "<variant>, <variant> over <surface>' bullet, or drop the cell"
+                % (where, name, variant, surface, name, name)]
+    if vs.get("imported"):
+        fix = "add it to the 'USE %s: ...' subset (it must be in 'VARSET %s' of %s)" % (
+            name, name, vs["imported"])
+        label = "the imported subset"
+    else:
+        fix, label = "add it to 'VARSET %s'" % name, "its VARSET"
+    out = []
+    if variant not in vs["variants"]:
+        out.append("O2: %s names variant '%s' of '%s', which is not in %s (variants: %s)"
+                   " — fix the variant, or %s"
+                   % (where, variant, name, label, ", ".join(vs["variants"]), fix))
+    if surface not in vs["surfaces"]:
+        out.append("O2: %s names surface '%s' of '%s', which is not in %s (surfaces: %s)"
+                   " — fix the surface, or %s"
+                   % (where, surface, name, label, ", ".join(vs["surfaces"]), fix))
+    return out
+
+
+def _ontology_o2(spec, onto):
+    """Rule O2: every name in terms:, VARSET, STD, NA and [covers: ...] is a TERM, and
+    every variant and surface an NA line or a hint names is in that name's VARSET."""
+    terms = {t["name"] for t in onto["terms"]} | set(onto.get("unresolved", ()))
+    varsets = {v["name"]: v for v in onto["varsets"]}
+    issues = []
+    for inv in onto["invs"]:
+        for name in inv["terms"]:
+            issues.append(_o2_name("%s 'terms:'" % inv["id"], name, terms))
+    for v in onto["varsets"]:
+        issues.append(_o2_name("VARSET %s" % v["name"], v["name"], terms))
+    for s in onto["stds"]:
+        issues.append(_o2_name("STD %s" % s["name"], s["name"], terms))
+    issues = [i for i in issues if i]
+    for na in onto["nas"]:
+        cell = (na["name"], na["variant"], na["surface"])
+        issues += _o2_cell("NA %s.%s x %s" % cell, cell, terms, varsets, onto)
+    for num, text in spec["requirements"]:
+        cells, errors = ontology_grammar.parse_covers(text)
+        issues += [e.replace("O1: ", "O1: R%d " % num, 1) for e in errors]
+        for cell in cells:
+            issues += _o2_cell("R%d [covers: ...]" % num, cell, terms, varsets, onto)
+    return issues
+
+
+def _cell_name(cell):
+    """'<Name>.<variant> x <surface>', the form a hint or an NA line takes."""
+    return "%s.%s x %s" % cell
+
+
+def _ontology_o3(spec, onto):
+    """Rule O3: every VARSET cell is covered by one or more [covers: ...] hints or has
+    exactly one NA line, and no cell is both. Only the cells of a VARSET whose name is
+    a TERM count; a hint or NA line for any other cell is O2's to report, so O3 skips
+    it rather than fail the same bad name twice."""
+    terms = {t["name"] for t in onto["terms"]} | set(onto.get("unresolved", ()))
+    cells = []  # declaration order: VARSET, then variant, then surface
+    for v in onto["varsets"]:
+        if v["name"] not in terms:
+            continue
+        for variant in v["variants"]:
+            for surface in v["surfaces"]:
+                cell = (v["name"], variant, surface)
+                if cell not in cells:
+                    cells.append(cell)
+    covered = {}  # cell -> requirement numbers whose hint covers it
+    for num, text in spec["requirements"]:
+        for cell in ontology_grammar.parse_covers(text)[0]:
+            reqs = covered.setdefault(cell, [])
+            if num not in reqs:
+                reqs.append(num)
+    na_count = {}
+    for na in onto["nas"]:
+        cell = (na["name"], na["variant"], na["surface"])
+        na_count[cell] = na_count.get(cell, 0) + 1
+    issues = []
+    for cell in cells:
+        name, reqs, nas = _cell_name(cell), covered.get(cell, []), na_count.get(cell, 0)
+        if not reqs and not nas:
+            issues.append("O3: cell '%s' is not covered and not marked NA — add '[covers: %s]' "
+                          "to the requirement that proves it, or add the bullet '- NA %s: "
+                          "<reason>' to '## %s'"
+                          % (name, name, name, ontology_grammar.SECTION))
+        if reqs and nas:
+            ids = ", ".join("R%d" % n for n in reqs)
+            issues.append("O3: cell '%s' is covered by %s and also marked NA — remove the "
+                          "'NA %s' line, or remove the cell from the [covers: ...] hint of %s"
+                          % (name, ids, name, ids))
+        if nas > 1:
+            issues.append("O3: cell '%s' has %d NA lines — keep exactly one 'NA %s: <reason>' "
+                          "line" % (name, nas, name))
+    return issues
+
+
+def _ontology_o4(spec, onto):
+    """Rule O4: every INV names one or more known requirements in 'reqs:'. A missing
+    'reqs:' key parses cleanly (O1 allows it), so O4 owns both a missing and an
+    empty list."""
+    known = sorted({n for n, _ in spec["requirements"]})
+    known_text = ", ".join("R%d" % n for n in known) or "(no requirement defined)"
+    issues = []
+    for inv in onto["invs"]:
+        if not inv["reqs"]:
+            issues.append("O4: %s names no requirement in 'reqs:' — add 'reqs: R<k>, ...' "
+                          "naming the requirements whose checks prove it (known: %s)"
+                          % (inv["id"], known_text))
+            continue
+        for num in inv["reqs"]:
+            if num not in known:
+                issues.append("O4: %s 'reqs:' names R%d, which is not a requirement — fix the "
+                              "id to one of: %s, or add requirement R%d"
+                              % (inv["id"], num, known_text, num))
+    return issues
+
+
+def _ontology_o5(onto):
+    """Rule O5: a TERM with 'values:' holds two or more distinct values and repeats
+    none of them (values are disjoint). A TERM with no 'values:' passes. A list with
+    an empty value is O1's to report, so O5 skips it."""
+    issues = []
+    for term in onto["terms"]:
+        values = term["values"]
+        if values is None or any(not v for v in values):
+            continue
+        distinct = list(dict.fromkeys(values))
+        if len(distinct) < 2:
+            issues.append("O5: TERM %s has %d distinct value%s in 'values:' (%s) — list two or "
+                          "more distinct values as 'values: <v1> | <v2>', or drop 'values:' "
+                          "when the term has no fixed set"
+                          % (term["name"], len(distinct), "" if len(distinct) == 1 else "s",
+                             " | ".join(values)))
+            continue
+        dups = [v for v in distinct if values.count(v) > 1]
+        if dups:
+            issues.append("O5: TERM %s repeats value %s in 'values:' — values are disjoint, "
+                          "so keep each value once"
+                          % (term["name"], ", ".join("'%s'" % d for d in dups)))
+    return issues
+
+
+def ontology_warnings(text):
+    """Advisory WARN lines, never a lint failure: exactly one when the spec has no
+    ## Ontology section (no lint can see whether a change has a second variant, so a
+    hard fail would break every spec written before the section existed)."""
+    if parse_spec(text)["ontology"] is not None:
+        return []
+    return ["spec has no '## %s' section — add one: the single bullet '- none' when the "
+            "change touches no concept with two or more kinds, else TERM, VARSET, INV<n> "
+            "and STD bullets" % ontology_grammar.SECTION]
+
+
 def tripwire_notes(text):
     """The copy tripwire's advisory notes, one per [cmd: ...] hint that copies 12 or more
     characters from the external-evidence block. Never a lint failure (owner decision:
@@ -1207,7 +1624,8 @@ def tripwire_notes(text):
             for (ctext, _refs, _owner), hit in zip(spec["criteria"], spec["tripwires"]) if hit]
 
 
-USAGE = "usage: spec_lint.py [--converged|--unattended] <spec.md>"
+USAGE = ("usage: spec_lint.py [--converged|--unattended] <spec.md>\n"
+         "       spec_lint.py [--converged|--unattended] --ontology <file> <spec.md>")
 
 
 def main(argv):
@@ -1215,25 +1633,45 @@ def main(argv):
     if args and args[0] in ("-h", "--help"):
         print(USAGE)
         return 0
-    mode = "light"
-    if args and args[0] in ("--converged", "--unattended"):
-        mode = args[0][2:]
-        args = args[1:]
+    mode, onto_path = "light", None
+    while args and args[0] in ("--converged", "--unattended", "--ontology"):
+        flag = args.pop(0)
+        if flag == "--ontology":
+            if onto_path is not None or not args:
+                print(USAGE, file=sys.stderr)
+                return 2
+            onto_path = args.pop(0)
+        elif mode != "light":
+            print(USAGE, file=sys.stderr)
+            return 2
+        else:
+            mode = flag[2:]
     if len(args) != 1:
         print(USAGE, file=sys.stderr)
         return 2
     path = args[0]
+    durable = None
+    if onto_path is not None:
+        try:
+            durable = load_ontology_file(onto_path)
+        except (OSError, UnicodeDecodeError) as exc:
+            print("ERROR: cannot read --ontology file %s: %s — pass the path of a readable "
+                  "UTF-8 ontology file (the repo's docs/ontology.md)" % (onto_path, exc),
+                  file=sys.stderr)
+            return 2
     try:
         with open(path, encoding="utf-8") as f:
             text = f.read()
     except OSError as exc:
         print("ERROR: cannot read %s: %s" % (path, exc), file=sys.stderr)
         return 2
-    issues = lint(text, mode=mode)
+    issues = lint(text, mode=mode, durable=durable)
     for issue in issues:
         print("FAIL: %s" % issue)
     for note in tripwire_notes(text):
         print("NOTE: %s" % note)
+    for warn in ontology_warnings(text):
+        print("WARN: %s" % warn)
     if issues:
         print("LINT_RESULT: FAIL (%d issue(s), mode=%s)" % (len(issues), mode))
         return 1

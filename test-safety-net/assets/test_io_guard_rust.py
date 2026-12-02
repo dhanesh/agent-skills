@@ -2683,7 +2683,15 @@ class TestExitContract(WrapperCase):
             self.skipTest("no rustup: a rust-toolchain.toml pin is not honoured here")
         crate = self.scratch_copy()
         _write(os.path.join(crate, "rust-toolchain.toml"), '[toolchain]\nchannel = "1.81"\n')
-        code, out = self.guard(1, None, "t_clean", cwd=crate)
+        # A version-manager shim (mise, for example) ahead of rustup's own proxies sets
+        # RUSTUP_TOOLCHAIN again, which overrides the file's pin. This test is about the
+        # pin, so rustup's proxy directory goes first on the child's PATH.
+        path = os.environ.get("PATH", "")
+        proxies = os.path.join(os.environ.get("CARGO_HOME")
+                               or os.path.join(os.path.expanduser("~"), ".cargo"), "bin")
+        if os.path.isfile(os.path.join(proxies, "rustup")):
+            path = proxies + os.pathsep + path
+        code, out = self.guard(1, None, "t_clean", cwd=crate, PATH=path)
         self.assertEqual(code, 2, out[-800:])
         self.assertIn("1.81", out)
         self.assertRegex(out, r"is not installed|below this guard's floor")
