@@ -24,6 +24,9 @@ Usage:
     python3 forge.py check-proof [--root <repo>] --base <ref> --head <ref>
                                                        # ESCAPE: <path>:<line> <token>
                                                        #   CHECK_PROOF_RESULT: PASS|FAIL
+    python3 forge.py gate-plan <plan envelope> [--root <repo>] [--base <ref>]
+                                                       # FAIL:/WARN: per finding,
+                                                       #   GATE_PLAN: PASS|FAIL (<n> findings)
 
 A verify skill lives at <app root>/.claude/skills/verify-<app>/ and holds SKILL.md (five
 sections: Launch, Doctor, Drive, Evidence, Cleanup), scripts/verify_evidence.py (a
@@ -1044,6 +1047,13 @@ def cmd_check_proof(a):
     return 1 if hits else 0
 
 
+def cmd_gate_plan(a):
+    """Check a task-plan envelope against the verify skill's feature map (gate_plan.py)."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import gate_plan
+    return gate_plan.run(a.plan, root=a.root, base=a.base)
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="forge.py")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -1076,11 +1086,16 @@ def main(argv=None):
     s.add_argument("--root", default=".")
     s.add_argument("--base", required=True)
     s.add_argument("--head", required=True)
+    s = sub.add_parser("gate-plan")
+    s.add_argument("plan")
+    s.add_argument("--root", default=".")
+    s.add_argument("--base", default="HEAD")
     a = p.parse_args(argv)
     return {"detect": cmd_detect, "scaffold": cmd_scaffold, "vendor": cmd_vendor,
             "lint": cmd_lint, "coverage": cmd_coverage, "seed": cmd_seed,
             "finding": cmd_finding, "check-maintain": cmd_check_maintain,
-            "contract": cmd_contract, "check-proof": cmd_check_proof}[a.cmd](a)
+            "contract": cmd_contract, "check-proof": cmd_check_proof,
+            "gate-plan": cmd_gate_plan}[a.cmd](a)
 
 
 if __name__ == "__main__":
