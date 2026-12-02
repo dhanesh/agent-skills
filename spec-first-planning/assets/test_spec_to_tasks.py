@@ -755,7 +755,7 @@ _SCHEMA = os.path.join(_HERE, "schemas", "task-plan.v1.json")
 _SCHEMA_REL = "spec-first-planning/assets/schemas/task-plan.v1.json"
 # sha256 of the schema at the run base (b886b31). R5 forbids a schema change, so a
 # changed digest is a failure, not a pin to refresh.
-_SCHEMA_SHA256 = "be606f91ab1412590d4148667c0c0effedb233218ade8daac5131b6058c95749"
+_SCHEMA_SHA256 = "be606f91ab1412590d4148667c0c0effedb233218ade8daac5131b6058c95749"  # scan-leaks:ignore (a public file digest, not a secret)
 
 # R2 covers two cells (one repeated, to prove duplicates are dropped); R1's prose
 # quotes the hint in an inline code span, which is prose and stays in the title.
