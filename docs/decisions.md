@@ -114,3 +114,8 @@ sections; this file is the cross-spec log.
 - D9 says the run uses the copies installed from `main` at grant time. The agent reinstalled the three skills from `main` with every agent they already had. Each install matches `main`, and each `~/.claude/skills` entry is still a symlink.
 - The plan was compiled again with 2.11.0. T1 and T2 now carry `cells`; every other field of every task is unchanged, so the earlier `gate-plan --time` result still holds.
 - `ab-validate` no longer needs `BASE=factory/ontology-chain-work`: the merge base with `origin/main` is now the chain's tip.
+
+## 2026-12-03: feedback-fixes grant accepted
+
+- The owner answered "yes and do a feedback log to keep improving" to the prep commit, the grant and the budget (2 parallel, 2 repairs, 1440 min), as Dhanesh Purohit.
+- The run keeps a feedback log in `docs/factory/feedback/2026-12-03-feedback-fixes-run-log.md`, in the same format as the chain run's log, and ends with a ranked report.
