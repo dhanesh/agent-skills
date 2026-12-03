@@ -13085,8 +13085,9 @@ def replay_pins_critical(tree, fx):
 
 # conductor init on a plan whose task carries future_hint and whose critical list names it.
 _RP_CONDUCTOR_PROBE = r"""
-import contextlib, io, subprocess
+import atexit, contextlib, io, shutil, subprocess
 _home = tempfile.mkdtemp(prefix="ab-rp-home-")
+atexit.register(shutil.rmtree, _home, True)
 os.environ["HOME"] = _home
 os.environ["SPEC_LINT_SKILL_ROOTS"] = _home
 import conductor as C
