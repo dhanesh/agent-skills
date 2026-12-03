@@ -49,6 +49,8 @@ flowchart LR
 
 An arrow from A to B means A sends work or data to B. `==>` contract envelope, `-->` required, `--o` handoff (you start the next skill), `-.->` optional (only when installed). The map of all skills is in the [root README](../README.md#how-the-skills-fit-together).
 <!-- skill-graph:end -->
+**1.8.1.** The docs now say what `init` reports for a malformed plan. It reports the first problem of each bad field: one `cells` line for each bad task, however many of its cells are bad, and one line for each bad tier field. A tier problem stops `init` before it checks cells. `references/run-protocol.md` shows the lines for an example plan. The behaviour did not change.
+
 **1.8.0.** A task can carry ontology `cells`. `init` refuses a malformed `cells` (`FAIL: task <id> cells: <why>`) and `cells` in a plan with no `verification` block. The evidence gate checks cells last. It rejects a task as `cell-unproven <cell>` when no accepted record of a touched feature lists the cell, and sends a new verifier to the same head, up to `max_repairs_per_task` redos (then the task parks as `evidence_redo_exhausted`). It parks a task as `cells-unreadable` when the pinned plan's `cells` cannot be read. A new command, `conductor brief verifier`, prints the verifier brief filled from the plan, with the task's cells and how to record them with `--cell`. A record's cells are the verifier's claim.
 
 **1.7.1.** A proof record does not count when the runtime `evidence.json` beside it lists it as an artifact. An older recorder copied an `--artifact` named `proof-*.json` there, so a copied fixture record could pass as a proof. SKILL.md now says what `uncaught` means: twice, the mutant run passed or failed without its failure signature.

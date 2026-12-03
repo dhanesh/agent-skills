@@ -3,6 +3,7 @@
 - id: grant-check
 - proven: no
 - anchors: docs/skill-contract/SPEC.md:autonomy-grant/v1, docs/skill-contract/reference/contract_check.py:check_grant, spec-first-planning/assets/write_grant.py:build_grant
+- cells: InstalledCopy.older x grant, InstalledCopy.current x grant, InstalledCopy.unknown x grant
 
 ## What it is
 
@@ -41,7 +42,7 @@ json.dump({"branch_pattern": "factory/*", "expires_at": exp,
            "gate_policy": {"read_only": "auto", "local_reversible": "grant"}},
           open(sys.argv[1], "w"))
 PY
-PLAN=$(ls "$G"/.skill-contract/envelopes/task-plan-v1-*.json)
+PLAN="$(ls "$G"/.skill-contract/envelopes/task-plan-v1-*.json)"
 python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name gc-write -- \
   python3 spec-first-planning/assets/write_grant.py --root "$G" --spec docs/spec.md \
   --plan "$PLAN" --answers "$WT/.verify-run/$INSTANCE/gc-answers.json" --accepted-by Verifier
@@ -79,14 +80,72 @@ Refusals and revocation:
 - `revoke-grant --root "$G"` exits 0 with `REVOKED: <grant id>`. Then `check-grant`
   exits 3 with `GRANT: ASK id=<id of the revocation> reason=revoked`.
 
-### Ontology import (staged: ontology-chain R2)
+### Ontology import
 
-Until R2 merges `--ontology` is a usage error. Write a lint-clean unattended scratch spec
-whose `## Ontology` holds `- USE PlanKind: plain over static` and a requirement with
-`[covers: PlanKind.plain x static]`, compile its envelope, and run `write_grant.py` on it
-twice: without `--ontology` it prints `REFUSED:` with a message that names `--ontology`;
-with `--ontology docs/ontology.md` it prints `GRANT:`. Capture as `gc-onto-refused` and
-`gc-onto-granted`. Revoke the scratch grant afterwards.
+`write_grant.py --ontology <file>` lints the spec with that durable ontology, so a spec
+that imports a term with `- USE` can get a grant. Build a second repository, `gco`, from
+the same proof-tiers spec and a copy of `docs/ontology.md`. In the copy of the spec, put
+`## Ontology` with `- USE PlanKind: plain over static` just before `## Requirements`, and
+append `[covers: PlanKind.plain x static]` to the end of the `- R1:` line. Reuse
+`gc-answers.json` from above:
+
+```sh
+G2="$WT/.verify-run/$INSTANCE/gco"
+mkdir -p "$G2/docs" && git init -q -b factory/run "$G2"
+cp docs/factory/2026-10-22-proof-tiered-verification-spec.md "$G2/docs/spec.md"
+cp docs/ontology.md "$G2/docs/ontology.md"
+python3 - "$G2/docs/spec.md" <<'PY'
+import re, sys
+p = sys.argv[1]; s = open(p, encoding="utf-8").read()
+s = s.replace("\n## Requirements\n", "\n## Ontology\n\n- USE PlanKind: plain over static\n\n## Requirements\n", 1)
+s = re.sub(r"(?m)^(- R1: .*)$", lambda m: m.group(1) + " [covers: PlanKind.plain x static]", s, count=1)
+open(p, "w", encoding="utf-8").write(s)
+PY
+python3 spec-first-planning/assets/spec_to_tasks.py --envelope "$G2" "$G2/docs/spec.md"
+PLAN2="$(ls "$G2"/.skill-contract/envelopes/task-plan-v1-*.json)"
+python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name gc-onto-refused -- \
+  python3 spec-first-planning/assets/write_grant.py --root "$G2" --spec docs/spec.md \
+  --plan "$PLAN2" --answers "$WT/.verify-run/$INSTANCE/gc-answers.json" --accepted-by Verifier
+python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name gc-onto-granted -- \
+  python3 spec-first-planning/assets/write_grant.py --root "$G2" --spec docs/spec.md \
+  --plan "$PLAN2" --answers "$WT/.verify-run/$INSTANCE/gc-answers.json" --accepted-by Verifier \
+  --ontology docs/ontology.md
+python3 docs/skill-contract/reference/contract_check.py revoke-grant --root "$G2"
+```
+
+- `gc-onto-refused`: exit 1, `REFUSED: spec is not decision-closed: O6: '## Ontology'
+  imports with 'USE PlanKind', but no durable ontology file was given — pass --ontology
+  <file> (the repo's docs/ontology.md), or replace each USE bullet with a local TERM
+  bullet`. `ls "$G2/.skill-contract/envelopes"` still lists only the task plan.
+- `gc-onto-granted`: exit 0, the `NOTE:` line, then `GRANT: <G2>/.skill-contract/envelopes/autonomy-grant-v1-<time>-<hex>.json`.
+- `revoke-grant`: exit 0 and `REVOKED: <grant id>`.
+
+### A stale installed skill (staged: feedback-fixes R2)
+
+`write_grant.py` runs the unattended lint, so it refuses a grant while an installed
+skill is older than the default branch's copy. Build the `sf` fixture of
+`spec-hints.md` ("Installed-skill staleness"), with its 2.9.0 copy under
+`$I/installed`, compile its plan, and ask for a grant with `SPEC_LINT_SKILL_ROOTS` set:
+
+```sh
+I="$WT/.verify-run/$INSTANCE"; S="$I/sf"     # as in spec-hints.md
+python3 spec-first-planning/assets/spec_to_tasks.py --envelope "$S" "$S/docs/spec.md"
+PLAN3="$(ls "$S"/.skill-contract/envelopes/task-plan-v1-*.json)"
+python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name gc-stale -- \
+  env SPEC_LINT_SKILL_ROOTS="$I/installed" \
+  python3 spec-first-planning/assets/write_grant.py --root "$S" --spec docs/spec.md \
+  --plan "$PLAN3" --answers "$WT/.verify-run/$INSTANCE/gc-answers.json" --accepted-by Verifier
+```
+
+`gc-stale` exits 1 with `REFUSED:` and the `STALE: demo-skill installed 2.9.0 at ... is
+older than main 2.10.0; ...` text, and writes no grant. For the unknown case, compile
+the `sf-nomain` fixture of `spec-hints.md` (no `main` branch) and run the same command
+on it as `gc-stale-noref`: exit 0 and `GRANT:`, because an unknown comparison never
+refuses. Revoke that grant. Then copy a 2.10.0 `SKILL.md` into `$I/installed/demo-skill`
+and run `gc-stale` again as `gc-stale-current`: exit 0 and `GRANT:`. Revoke it. Before
+R2: `gc-stale` and `gc-stale-noref` each exit 0 with the grant's `NOTE:` line and
+`GRANT: <root>/.skill-contract/envelopes/autonomy-grant-v1-<time>-<hex>.json`; revoke
+each.
 
 ## Proof
 

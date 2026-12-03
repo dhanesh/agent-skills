@@ -212,6 +212,7 @@ with no pipeline grant, then write a grant and run it again:
 ```sh
 PT="$WT/.verify-run/$INSTANCE/pt"
 mkdir -p "$PT/repo"
+git init -q "$PT/repo"    # its own repo: without it, git in the tick resolves to the checkout under test
 python3 factory-pipeline/assets/pipeline_testkit.py stubs "$PT/skills"
 python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name pt-no-grant -- \
   python3 factory-pipeline/assets/pipeline.py --root "$PT/repo" --skills-dir "$PT/skills" tick
@@ -296,7 +297,7 @@ rm -rf "$PJ/skills/ops-intake"
 cp -R incident-watch release-conductor ops-intake "$PJ/skills/"
 python3 factory-pipeline/assets/pipeline_testkit.py grant "$PJ/repo"
 for n in 1 2 3; do
-  python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name pt-incident-open-$n -- \
+  python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name "pt-incident-open-$n" -- \
     python3 factory-pipeline/assets/pipeline.py --root "$PJ/repo" --skills-dir "$PJ/skills" tick
   python3 ops-intake/assets/intake.py --root "$PJ/repo" list \
     > "$WT/.verify-run/$INSTANCE/pt-incident-queue-$n.txt"
@@ -323,18 +324,22 @@ mkdir -p "$PT/repo/.skill-contract/intake"
 printf '{"items": [{"id": 1, "state": "new"}]}\n' > "$PT/repo/.skill-contract/intake/queue.json"
 shasum -a 256 "$PT/repo/.skill-contract/intake/queue.json" > "$WT/.verify-run/$INSTANCE/pt-queue-before.txt"
 : > "$PT/skills/calls.jsonl"
-python3 factory-pipeline/assets/pipeline_testkit.py hold "$PT/repo" 20 &
-sleep 2
+mkfifo "$WT/.verify-run/$INSTANCE/held.fifo"
+python3 factory-pipeline/assets/pipeline_testkit.py hold "$PT/repo" 20 > "$WT/.verify-run/$INSTANCE/held.fifo" &
+HOLDER=$!
+read -r HELD < "$WT/.verify-run/$INSTANCE/held.fifo"; echo "$HELD"
 python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name pt-locked -- \
   python3 factory-pipeline/assets/pipeline.py --root "$PT/repo" --skills-dir "$PT/skills" tick
 shasum -a 256 "$PT/repo/.skill-contract/intake/queue.json" > "$WT/.verify-run/$INSTANCE/pt-queue-after.txt"
 cp "$PT/skills/calls.jsonl" "$WT/.verify-run/$INSTANCE/pt-locked-calls.jsonl"
-wait
+wait "$HOLDER"
 python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name pt-unlocked -- \
   python3 factory-pipeline/assets/pipeline.py --root "$PT/repo" --skills-dir "$PT/skills" tick
 ```
 
-- `hold` prints `HELD: <repo>/.skill-contract/pipeline/.lock`.
+- `hold` prints `HELD: <repo>/.skill-contract/pipeline/.lock` once it holds the lock, and
+  `read` waits for that line, so the tick never starts before the lock is held. Do not
+  wait with `sleep`. `wait "$HOLDER"` returns 0 after the 20 s hold.
 - `pt-locked`: exit 3. The output holds
   `STOP: locked: another pipeline tick holds .skill-contract/pipeline/.lock`, no
   `TICK: grant` line and no `STAGE:` line.
@@ -348,6 +353,7 @@ it with no run result (an open run), then run a tick:
 ```sh
 CR="$WT/.verify-run/$INSTANCE/cr"
 mkdir -p "$CR/repo"
+git init -q "$CR/repo"
 python3 factory-pipeline/assets/pipeline_testkit.py stubs "$CR/skills"
 python3 factory-pipeline/assets/pipeline_testkit.py grant "$CR/repo"
 python3 factory-pipeline/assets/pipeline_testkit.py derived "$CR/repo"
@@ -378,14 +384,18 @@ kind, then install at 15 and 1440, and try 10 and 1500:
 ```sh
 SC="$WT/.verify-run/$INSTANCE/sc"
 mkdir -p "$SC/repo" "$SC/timer-home"
+git init -q "$SC/repo"
 python3 factory-pipeline/assets/pipeline_testkit.py stubs "$SC/skills"
 python3 factory-pipeline/assets/pipeline_testkit.py grant "$SC/repo"
 export FACTORY_CONDUCTOR_TIMER_DRYRUN=1 FACTORY_CONDUCTOR_TIMER_HOME="$SC/timer-home" FACTORY_CONDUCTOR_TIMER_KIND=launchd
 for N in 15 1440 10 1500; do
-  python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name pt-sched-$N -- \
-    python3 factory-pipeline/assets/pipeline.py --root "$SC/repo" --skills-dir "$SC/skills" schedule install --every $N
+  python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name "pt-sched-$N" -- \
+    python3 factory-pipeline/assets/pipeline.py --root "$SC/repo" --skills-dir "$SC/skills" schedule install --every "$N"
 done
 find "$SC/timer-home" -type f > "$WT/.verify-run/$INSTANCE/pt-sched-files.txt"
+cp "$SC"/timer-home/Library/LaunchAgents/*.plist "$WT/.verify-run/$INSTANCE/pt-sched.plist"
+python3 -c 'import plistlib, sys; print("StartInterval", plistlib.load(open(sys.argv[1], "rb"))["StartInterval"])' \
+  "$WT/.verify-run/$INSTANCE/pt-sched.plist" > "$WT/.verify-run/$INSTANCE/pt-sched-interval.txt"
 python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name pt-sched-uninstall -- \
   python3 factory-pipeline/assets/pipeline.py --root "$SC/repo" --skills-dir "$SC/skills" schedule uninstall
 unset FACTORY_CONDUCTOR_TIMER_DRYRUN FACTORY_CONDUCTOR_TIMER_HOME FACTORY_CONDUCTOR_TIMER_KIND
@@ -396,9 +406,12 @@ unset FACTORY_CONDUCTOR_TIMER_DRYRUN FACTORY_CONDUCTOR_TIMER_HOME FACTORY_CONDUC
   absolute interpreter path and ends `tick`.
 - `pt-sched-10` and `pt-sched-1500`: exit 2, `STOP: schedule every=<n>
   reason=out-of-range`, and no `SCHEDULE:` line.
-- `pt-sched-files.txt`: one plist, under `$SC/timer-home/Library/LaunchAgents/`, whose
-  `StartInterval` is 86400 (the 1440 install replaced the 15 one; the refusals changed
-  nothing). Nothing under the real `~/Library/LaunchAgents`.
+- `pt-sched-files.txt`: one file,
+  `$SC/timer-home/Library/LaunchAgents/io.agent-skills.factory-conductor.pipeline-<12 hex>.plist`.
+  `pt-sched.plist` is a copy of it, taken before `schedule uninstall` removes it, and
+  `pt-sched-interval.txt` holds `StartInterval 86400` (the 1440 install replaced the 15
+  one; the refusals changed nothing). Nothing under the real `~/Library/LaunchAgents`
+  names `pipeline-`.
 - `pt-sched-uninstall`: exit 0 and `SCHEDULE: uninstalled id pipeline-<12 hex>`.
 
 The plan stage (R17). Build three fixtures with a stub planner: one steered by the
@@ -472,7 +485,7 @@ os.remove(link)
 os.symlink(os.path.join(root, '..', 'evil', 'spec-first-planning'), link)
 EOF
 for F in edit retarget; do
-  python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name pt-link-$F -- \
+  python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name "pt-link-$F" -- \
     python3 factory-pipeline/assets/pipeline.py --root "$ST/$F/repo" --skills-dir "$ST/$F/skills" tick
   ls "$ST/$F" > "$WT/.verify-run/$INSTANCE/pt-link-$F-files.txt"
 done
@@ -638,6 +651,7 @@ PATH="$DG/bin:$PATH" python3 "$SKILL/scripts/drive.py" capture --instance "$INST
   python3 factory-pipeline/assets/pipeline.py --root "$DG/repo" --skills-dir "$DG/skills" tick
 cp "$DG/repo/.skill-contract/pipeline/digest.md" "$WT/.verify-run/$INSTANCE/pt-digest.md"
 git -C "$DG/repo" check-ignore -v .skill-contract/pipeline/digest.md > "$WT/.verify-run/$INSTANCE/pt-digest-ignored.txt"
+git -C "$PT/repo" check-ignore -v .skill-contract/pipeline/digest.md > "$WT/.verify-run/$INSTANCE/pt-digest-ignored-own.txt"
 ls "$DG" > "$WT/.verify-run/$INSTANCE/pt-digest-files.txt"
 ```
 
@@ -656,7 +670,12 @@ ls "$DG" > "$WT/.verify-run/$INSTANCE/pt-digest-files.txt"
   `## Plans waiting for a read (1)`: the pick with `plan it with spec-first-planning:
   \`<python> <intake_request.py> .skill-contract/intake/envelopes/item-3.json\``. Every
   `- ` entry has at least one `  - <label>: \`<command>\`` line under it.
-- `pt-digest-ignored.txt` names `.skill-contract/pipeline/.gitignore`.
+- `pt-digest-ignored.txt` holds `.gitignore:1:.skill-contract/	.skill-contract/pipeline/digest.md`
+  (`check-ignore` exits 0): the digest fixture's root `.gitignore` ignores all of
+  `.skill-contract/`, so git names that rule, not a `.gitignore` inside
+  `.skill-contract/pipeline/`. `pt-digest-ignored-own.txt` shows the pipeline's own rule:
+  `$PT/repo` (from the first block) has no root `.gitignore`, and git names
+  `.skill-contract/pipeline/.gitignore:2:*	.skill-contract/pipeline/digest.md`.
 - `pt-digest-files.txt` holds no `spy.log`: no `gh` and no `curl` ran.
 
 The production deploy, the rollback (a `prod_failed` release and an open incident-watch

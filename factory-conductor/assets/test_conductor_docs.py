@@ -7,8 +7,13 @@ runner table, the mutant floor, the escape-hatch scan, the `finish` re-run). The
 brief asks the reviewer to search a Rust diff for `assume(`, `admit(` and
 `external_body`. SKILL.md and run-protocol.md list `escape-hatch` as a repair, the clause
 rule and every `INTEGRATION:` proof outcome. CONDUCTOR_VERSION, LEDGER_VERSION and
-SKILL.md's `metadata.version` are 1.8.0, README.md has a 1.8.0 entry, and a run-result
-envelope that `finish` writes is attributed to version 1.8.0.
+SKILL.md's `metadata.version` are 1.8.1, README.md has a 1.8.1 entry, and a run-result
+envelope that `finish` writes is attributed to version 1.8.1.
+
+The init report (R8): SKILL.md and run-protocol.md say that `init` reports the first
+problem of each bad field, so one `cells` line for each bad task, and that a tier problem
+stops `init` before cells are checked. The example `FAIL:` lines in run-protocol.md are
+the lines a real `init` prints for the documented plan.
 """
 import contextlib
 import io
@@ -23,11 +28,12 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import conductor as C  # noqa: E402
 import ledger as L  # noqa: E402
-from conductor_testkit import GIT, new_run, repo  # noqa: E402
+from conductor_testkit import GIT, new_run, repo, write_grant, write_plan_envelope  # noqa: E402,E501
+from test_conductor_evidence import add_verify_skill, payload, task  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SKILL_ROOT = os.path.dirname(HERE)
-VERSION = "1.8.0"
+VERSION = "1.8.1"
 TIERS = ("proved", "bounded", "property", "runtime")
 OUTCOMES = ("pass", "fail", "flaky", "unavailable", "stale-mutant", "uncaught")
 TOKENS = ("assume(", "admit(", "external_body")
@@ -141,19 +147,94 @@ class EvidenceGateDocs(unittest.TestCase):
 
 
 class Versions(unittest.TestCase):
-    def test_all_three_versions_are_1_8_0(self):
+    def test_all_three_versions_are_1_8_1(self):
         self.assertEqual(C.CONDUCTOR_VERSION, VERSION)
         self.assertEqual(L.LEDGER_VERSION, VERSION)
         self.assertIn('  version: "%s"\n' % VERSION, read("SKILL.md"))
 
-    def test_the_readme_has_a_1_8_0_entry(self):
+    def test_the_readme_has_a_1_8_1_entry(self):
         self.assertRegex(read("README.md"), r"(?m)^\*\*%s\.\*\* \S" % re.escape(VERSION))
+
+
+REPORT_RULE = ("`init` reports the first problem of each bad field: one `cells` line for each "
+               "bad task, however many of its cells are bad, and one line for each bad tier "
+               "field (`min_tier`, `clauses`), so a task can get two tier lines")
+STOP_RULE = ("A tier problem stops `init` before it checks cells: a plan with both prints "
+             "only the tier lines")
+
+
+def subsection(text, heading):
+    """The body of the `### <heading>` section, up to the next `##` or `###` heading."""
+    m = re.search(r"^### %s\n(.*?)(?=^## |^### |\Z)" % re.escape(heading), text, re.S | re.M)
+    if not m:
+        raise AssertionError("no '### %s' section" % heading)
+    return m.group(1)
+
+
+class InitReportDocs(unittest.TestCase):
+    """Both docs state the one-problem rule and the tier-before-cells order (R8)."""
+
+    def test_skill_md_states_the_rule_and_the_order(self):
+        body = flat(section(read("SKILL.md"), "Preconditions"))
+        self.assertIn(REPORT_RULE, body)
+        self.assertIn(STOP_RULE, body)
+        self.assertNotIn("line each", body, "'line each' reads as one line per problem")
+
+    def test_run_protocol_states_the_rule_and_the_order(self):
+        body = flat(subsection(read("references", "run-protocol.md"), "init"))
+        self.assertIn(REPORT_RULE, body)
+        self.assertIn(STOP_RULE, body)
+
+
+@unittest.skipUnless(shutil.which("git"), "git not installed")
+class InitReport(unittest.TestCase):
+    """A real `init` on R8's plan (two bad cells in T1, a bad `min_tier` in T2) prints the
+    `FAIL:` lines that run-protocol.md shows, and once T2 is fixed, the cells line."""
+
+    FEATURES = {"notes-create": "t1.txt"}
+
+    def plan(self, tier_ok):
+        t1 = task("T1", ["notes-create"])
+        t1["cells"] = ["Note x api", "1Note.titled x api"]
+        t2 = task("T2", ["notes-create"])
+        t2["min_tier"] = "runtime" if tier_ok else "best"
+        t2["clauses"] = ["notes-create:C1"]
+        return payload([t1, t2])
+
+    def fails(self, tier_ok):
+        root = repo()
+        add_verify_skill(root, self.FEATURES)
+        path = write_plan_envelope(root, plan=self.plan(tier_ok))
+        write_grant(root, path)
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = C.main(["init", "--plan", path, "--root", root])
+        self.assertEqual(rc, 2, out.getvalue() + err.getvalue())
+        return [ln for ln in err.getvalue().splitlines() if ln.startswith("FAIL: ")]
+
+    def documented(self):
+        body = subsection(read("references", "run-protocol.md"), "init")
+        blocks = re.findall(r"^```text\n(.*?)```$", body, re.S | re.M)
+        self.assertEqual(len(blocks), 2, "run-protocol.md ### init has two example blocks")
+        return [b.splitlines() for b in blocks]
+
+    def test_a_tier_problem_hides_the_cells_problems(self):
+        lines = self.fails(tier_ok=False)
+        self.assertEqual(lines, ['FAIL: task T2 min_tier: "best" is not one of proved, '
+                                 'bounded, property, runtime'])
+        self.assertEqual(lines, self.documented()[0])
+
+    def test_two_bad_cells_give_one_line(self):
+        lines = self.fails(tier_ok=True)
+        self.assertEqual(len(lines), 1, lines)
+        self.assertTrue(lines[0].startswith('FAIL: task T1 cells: "Note x api" is not'), lines)
+        self.assertEqual(lines, self.documented()[1])
 
 
 @unittest.skipUnless(shutil.which("git"), "git not installed")
 class Envelope(unittest.TestCase):
     """A one-task run, finished with the push asking, writes a run-result envelope that
-    names this skill at 1.8.0."""
+    names this skill at 1.8.1."""
 
     def out(self, argv):
         buf, ebuf = io.StringIO(), io.StringIO()
@@ -161,7 +242,7 @@ class Envelope(unittest.TestCase):
             rc = C.main(argv)
         return rc, buf.getvalue()
 
-    def test_a_run_result_envelope_carries_version_1_8_0(self):
+    def test_a_run_result_envelope_carries_version_1_8_1(self):
         root = repo()
         plan = {"title": "Docs plan", "spec": "docs/spec.md", "coverage": {},
                 "uncovered": [],

@@ -101,3 +101,29 @@ sections; this file is the cross-spec log.
   `factory/ontology-chain-work` at `f23e9fc`. The feedback report and log were corrected after
   review (the redo cap is `max_repairs_per_task`; the timer entry is friction, not a defect; the
   version gap is 2.8.1 against 2.10.0). Source: owner (merge), agent (corrections).
+- 2026-12-03: The owner merged #140; the chain goes to `main` as PR #141 (merging stays the
+  owner's). The feedback-fixes spec is `docs/factory/2026-12-03-feedback-fixes-spec.md` on
+  `factory/feedback-fixes-work`. Its prep commit fixes the verify recipes from the run log, adds
+  `drive.py fixture task-plan` and a verus/kani shim, and stages the run's steps; it adds
+  `- cells:` lines for the InstalledCopy cells so the plan passes gate-plan whether or not the
+  planner that compiles it emits cells. Source: owner (merge, prep commit route), agent (content).
+
+## 2026-12-03: #141 merged; the fixes run uses main's new installs
+
+- The owner reported "#141 merged" (merge commit e02302d). `main` now holds spec-first-planning 2.11.0, verification-skill-forge 1.3.0 and factory-conductor 1.8.0.
+- D9 says the run uses the copies installed from `main` at grant time. The agent reinstalled the three skills from `main` with every agent they already had. Each install matches `main`, and each `~/.claude/skills` entry is still a symlink.
+- The plan was compiled again with 2.11.0. T1 and T2 now carry `cells`; every other field of every task is unchanged, so the earlier `gate-plan --time` result still holds.
+- `ab-validate` no longer needs `BASE=factory/ontology-chain-work`: the merge base with `origin/main` is now the chain's tip.
+
+## 2026-12-03: feedback-fixes grant accepted
+
+- The owner answered "yes and do a feedback log to keep improving" to the prep commit, the grant and the budget (2 parallel, 2 repairs, 1440 min), as Dhanesh Purohit.
+- The run keeps a feedback log in `docs/factory/feedback/2026-12-03-feedback-fixes-run-log.md`, in the same format as the chain run's log, and ends with a ranked report.
+
+## 2026-12-03: feedback-fixes run (run-20261203T143646Z-df6163), PR #142
+
+- Owner ruling, T3 (asked mid-run after the evidence gate rejected T3): "Narrow the rule". The checked rule matches whole words (`git grep -w -F`), only for code-shaped names (with `_`, `.`, an inner hyphen or camelCase). It skips plain words and bare `--flags`.
+- Owner ruling, T3: "Allow, those 4 steps only". This is a one-time S1/D3 exception. T3's repair could change only the expected results of sh-lint, sh-lone-tier-c1, sh-onto-none and sh-onto-absent in `features/spec-hints.md`.
+- The run finished with 9 of 9 tasks merged and integration passing at c039dd8. PR #142 targets `factory/feedback-fixes-work`. Merging stays with the owner.
+- For the owner after the run: `features/conductor-evidence-gate.md` still pins factory-conductor 1.8.0. Staged recipe steps still say "Before R<n>". See the feedback report, fix 8.
+- 2026-12-03: the owner reported "#142 merged" (f14fe03). Next steps: `make ab-report`, then the PR from `factory/feedback-fixes-work` to `main`, which the owner merges.

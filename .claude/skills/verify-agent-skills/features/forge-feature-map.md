@@ -48,13 +48,41 @@ python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name fm-lint-
 
 Expect exit 1, a line naming `notes-list.md` as not indexed, and `LINT_RESULT: FAIL`.
 
-### Cells in a feature (staged: ontology-chain R3)
+### Cells in a feature
 
-Until R3 merges a `- cells:` line is ignored. In a scratch verify skill, give one feature
-`- cells: Backend.file x reopen, Backend.file  x reopen` (a repeat after whitespace is
-normalised) and another `- cells: backend x reopen` (no `<Name>.`), and run
-`forge.py lint`: each prints a FAIL that names the feature file and the entry. Fix both
-and the lint passes. Capture as `ffm-cells-bad` and `ffm-cells-good`.
+`forge.py lint` checks each feature's `- cells:` line. Build a second fixture, `ffm`,
+and write four copies of its feature files under the instance directory, each with a
+`- cells:` line just after the `- anchors:` line. `notes-create` first repeats a cell
+(after whitespace is normalised) and `notes-list` first has an entry with no
+`<Name>.`. Commit the bad pair, lint, then commit the good pair and lint again:
+
+```sh
+I="$WT/.verify-run/$INSTANCE"
+python3 "$SKILL/scripts/drive.py" fixture verify-skill --instance "$INSTANCE" --name ffm
+F="$I/ffm/.claude/skills/verify-notes/features"; P=.claude/skills/verify-notes/features
+sed 's/^- anchors: \(.*\)$/- anchors: \1\n- cells: Backend.file x reopen, Backend.file  x reopen/' "$F/notes-create.md" > "$I/create-cells-bad.md"
+sed 's/^- anchors: \(.*\)$/- anchors: \1\n- cells: backend x reopen/' "$F/notes-list.md" > "$I/list-cells-bad.md"
+sed 's/^- anchors: \(.*\)$/- anchors: \1\n- cells: Backend.file x reopen/' "$F/notes-create.md" > "$I/create-cells-good.md"
+sed 's/^- anchors: \(.*\)$/- anchors: \1\n- cells: Backend.s3 x reopen/' "$F/notes-list.md" > "$I/list-cells-good.md"
+python3 "$SKILL/scripts/drive.py" fixture commit --instance "$INSTANCE" --name ffm \
+  --put "$P/notes-create.md=$I/create-cells-bad.md" --put "$P/notes-list.md=$I/list-cells-bad.md"
+python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name ffm-cells-bad -- \
+  python3 verification-skill-forge/assets/forge.py lint "$I/ffm/.claude/skills/verify-notes"
+python3 "$SKILL/scripts/drive.py" fixture commit --instance "$INSTANCE" --name ffm \
+  --put "$P/notes-create.md=$I/create-cells-good.md" --put "$P/notes-list.md=$I/list-cells-good.md"
+python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name ffm-cells-good -- \
+  python3 verification-skill-forge/assets/forge.py lint "$I/ffm/.claude/skills/verify-notes"
+```
+
+The `sed` commands use macOS (BSD) `sed`, which writes `\n` in the replacement as a
+newline; check with `grep -n cells "$I"/*-cells-*.md` that each file has the line as
+line 6. Then:
+
+- `ffm-cells-bad`: exit 1, `FAIL: features/notes-create.md: cells entry 'Backend.file  x
+  reopen' is listed twice (as Backend.file x reopen): remove the repeat`, `FAIL:
+  features/notes-list.md: cells entry 'backend x reopen' is not a cell: write it as
+  '<Name>.<variant> x <surface>'` and `LINT_RESULT: FAIL (2)`.
+- `ffm-cells-good`: exit 0 and `LINT_RESULT: PASS`.
 
 ## Proof
 

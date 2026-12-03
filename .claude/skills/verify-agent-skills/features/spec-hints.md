@@ -3,6 +3,7 @@
 - id: spec-hints
 - proven: a6fe65645bf97894f1bd8e7d8dbab9f5042722f2
 - anchors: spec-first-planning/assets/spec_lint.py, spec-first-planning/assets/spec_to_tasks.py, spec-first-planning/references/spec-format.md, spec-first-planning/assets/schemas/task-plan.v1.json
+- cells: InstalledCopy.older x lint, InstalledCopy.current x lint, InstalledCopy.unknown x lint, InstalledCopy.older x unattended, InstalledCopy.current x unattended, InstalledCopy.unknown x unattended
 
 ## What it is
 
@@ -36,7 +37,10 @@ python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name sh-plan 
   python3 spec-first-planning/assets/spec_to_tasks.py --json docs/factory/2026-10-22-proof-tiered-verification-spec.md
 ```
 
-Expect exit 0 from both: `LINT_RESULT: PASS (... mode=unattended)`, then a JSON object
+Expect exit 1 from `sh-lint`: the two checked-rule lines ``FAIL: D9 cites `tier-below-required`, found in tracked code (factory-conductor/assets/conductor.py), with no [checked: <argv>] hint; add one after its source: a command that shows the claim holds, run with forge.py gate-plan --time --cmd`` and ``FAIL: D11 cites `external_body`, found in tracked code (factory-conductor/assets/conductor.py), with no [checked: <argv>] hint; add one after its source: a command that shows the claim holds, run with forge.py gate-plan --time --cmd``, one
+`WARN: spec has no '## Ontology' section — ...` line (the
+proof-tiers spec has no such section) and `LINT_RESULT: FAIL (2 issue(s), mode=unattended)`.
+Expect exit 0 from `sh-plan`: a JSON object
 with `tasks`, `coverage` and `uncovered`. Every task carries `features`, `predicate` and
 `independence`, `coverage` maps every requirement to a task, and `uncovered` is `[]`. No
 title keeps a hint (`[where:`, `[feature:`, `[proof:`, `[after:`, `[parallel-safe]`).
@@ -60,72 +64,199 @@ s = re.sub(r"(?m)^(- R2: .*)$", r"\1 [tier: property]", s, count=1)
 open(p, "w", encoding="utf-8").write(s)
 PY
 python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name sh-lone-tier -- \
-  python3 spec-first-planning/assets/spec_lint.py --unattended .verify-run/$INSTANCE/lone-tier.md
+  python3 spec-first-planning/assets/spec_lint.py --unattended ".verify-run/$INSTANCE/lone-tier.md"
 ```
 
 Expect exit 1, the line `FAIL: R2 has a [tier: ...] hint but no [contract: ...] hint`
 and `LINT_RESULT: FAIL`. Add ` [contract: notes-create:C0]` after the tier and lint
 again: expect exit 1 and `FAIL: R2 [contract: ...] has a malformed entry
-'notes-create:C0'`. Change `C0` to `C1`: expect exit 0 and `LINT_RESULT: PASS`. If R2
+'notes-create:C0'`. Change `C0` to `C1` (`sh-lone-tier-c1`): expect exit 1, only the same two checked-rule
+lines as `sh-lint` and `LINT_RESULT: FAIL (2 issue(s), mode=unattended)`. If R2
 already has a tier or contract hint, pick a requirement that has neither.
 
-### The ontology section (planned, ontology-step run)
+### The ontology section and its cells
 
-After the change, `spec_lint.py` checks a `## Ontology` section (rules O1 to O6, grammar in
-`spec-first-planning/references/spec-format.md`), and `--ontology <file>` imports terms
-with `- USE`. Copy the step's own spec to the instance folder, then add sections to the
-copy only. Do not edit the tracked spec:
+`spec_lint.py` checks a `## Ontology` section (rules O1 to O6, grammar in
+`spec-first-planning/references/spec-format.md`), and `spec_to_tasks.py` gives each task
+whose requirement carries `[covers: ...]` a `cells` list. Copy the ontology step's own
+spec to the instance folder as `onto.md` and build four fixture specs from it:
+`onto-gap.md`, `onto-na.md`, `onto-none.md` and `onto-bad.md`. Do not edit the tracked
+spec. The script puts a `## Ontology` section just before `## Requirements` and, for the
+gap and NA specs, appends the covers hint to the end of the `- R1:` line:
 
 ```sh
-cp docs/factory/2026-12-02-domain-ontology-step-spec.md "$WT/.verify-run/$INSTANCE/onto.md"
-# onto-gap.md : copy + "## Ontology" with
-#   - TERM Backend: a storage engine (identity: n/a)
-#   - TERM Surface: where order is observed (identity: n/a)
-#   - VARSET Backend: memory, file over listing, reopen
-#   and R1 carrying [covers: Backend.memory x listing, Backend.memory x reopen, Backend.file x listing]
-# onto-na.md  : onto-gap.md + "- NA Backend.file x reopen: reason"
-# onto-none.md: copy + "## Ontology" + "- none"
-python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name sh-onto-gap -- \
-  python3 spec-first-planning/assets/spec_lint.py "$WT/.verify-run/$INSTANCE/onto-gap.md"
-python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name sh-onto-na -- \
-  python3 spec-first-planning/assets/spec_lint.py "$WT/.verify-run/$INSTANCE/onto-na.md"
+I="$WT/.verify-run/$INSTANCE"
+cp docs/factory/2026-12-02-domain-ontology-step-spec.md "$I/onto.md"
+grep -c '^## Ontology$' "$I/onto.md"
+python3 - "$I" <<'PY'
+import re, sys
+d = sys.argv[1]
+base = open(d + "/onto.md", encoding="utf-8").read()
+def make(name, section, covers):
+    s = base.replace("\n## Requirements\n", "\n## Ontology\n\n" + section + "\n## Requirements\n", 1)
+    if covers:
+        s = re.sub(r"(?m)^(- R1: .*)$", lambda m: m.group(1) + " " + covers, s, count=1)
+    open("%s/%s" % (d, name), "w", encoding="utf-8").write(s)
+gap = ("- TERM Backend: a storage engine (identity: n/a)\n"
+       "- TERM Surface: where order is observed (identity: n/a)\n"
+       "- VARSET Backend: memory, file over listing, reopen\n")
+cov = "[covers: Backend.memory x listing, Backend.memory x reopen, Backend.file x listing]"
+make("onto-gap.md", gap, cov)                                  # Backend.file x reopen left out
+make("onto-na.md", gap + "- NA Backend.file x reopen: reason\n", cov)
+make("onto-none.md", "- none\n", "")
+make("onto-bad.md", "- TERM Backend a storage engine\n", "")   # no ':' and no identity field
+PY
+for c in gap na bad; do
+  python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name "sh-onto-$c" -- \
+    python3 spec-first-planning/assets/spec_lint.py "$I/onto-$c.md"
+done
 python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name sh-onto-none -- \
-  python3 spec-first-planning/assets/spec_lint.py --unattended "$WT/.verify-run/$INSTANCE/onto-none.md"
+  python3 spec-first-planning/assets/spec_lint.py --unattended "$I/onto-none.md"
 python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name sh-onto-absent -- \
-  python3 spec-first-planning/assets/spec_lint.py --unattended "$WT/.verify-run/$INSTANCE/onto.md"
+  python3 spec-first-planning/assets/spec_lint.py --unattended "$I/onto.md"
 python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name sh-onto-plan -- \
-  python3 spec-first-planning/assets/spec_to_tasks.py --json "$WT/.verify-run/$INSTANCE/onto-na.md"
+  python3 spec-first-planning/assets/spec_to_tasks.py --json "$I/onto-na.md"
+python3 - "$I/captures/sh-onto-plan.json" <<'PY'
+import json, sys
+plan = json.loads(json.load(open(sys.argv[1]))["stdout"])
+for t in plan["tasks"]:
+    if "cells" in t:
+        print(t["id"], t["cells"], "[covers:" in t["title"], t["verify"][-80:])
+PY
 ```
 
-Expected observations. Each one holds from the requirement named in brackets. Before
-that requirement has merged, the capture shows the "before" state, and a verifier MUST NOT
-count that as a failure of an earlier task:
+The `grep -c` prints `0`: the step's spec names `## Ontology` only inside its prose, so
+check for the heading with `^## Ontology$`, never with a substring match. Then:
 
-- `sh-onto-none` and `sh-onto-absent` [from R1]: exit 0; `sh-onto-absent` also prints one
-  `WARN` line for the missing section. Before R1: exit 0 and no WARN.
-- A copy with a malformed TERM bullet [from R1]: exit 1 and an `O1` FAIL.
-- `sh-onto-gap` [from R3]: exit 1 with an `O3` FAIL that names `Backend.file x reopen`.
-  `sh-onto-na` [from R3]: exit 0. Before R3: both exit 0 with no O3 line.
-- `sh-onto-plan` [from R5]: no title holds a covers hint, and the R1 task's verify text
-  names the three covered cells. Before R5: the hint stays in the title.
-- `spec-first-planning/references/spec-format.md` describes the Ontology grammar [from R6].
-- `--ontology` imports with `- USE` [from R12].
+- `sh-onto-gap`: exit 1, `FAIL: O3: cell 'Backend.file x reopen' is not covered and not
+  marked NA — ...` and `LINT_RESULT: FAIL (1 issue(s), mode=light)`.
+- `sh-onto-na`: exit 0 and `LINT_RESULT: PASS (16 requirement(s), 20 acceptance criteria, mode=light)`.
+- `sh-onto-bad`: exit 1, `FAIL: O1: Ontology bullet 'TERM Backend a storage engine': is
+  malformed ...` and `LINT_RESULT: FAIL (1 issue(s), mode=light)`.
+- `sh-onto-none`: exit 1, the two checked-rule lines ``FAIL: D18 cites `ontology_proposals.py`, found in tracked code (bug-autopsy/assets/ontology_proposals.py), with no [checked: <argv>] hint; add one after its source: a command that shows the claim holds, run with forge.py gate-plan --time --cmd`` and ``FAIL: D22 cites `missing-call`, `phantom-call`, `diagram-drift`, `readme-drift`, found in tracked code (scripts/test_skill_audit.py), with no [checked: <argv>] hint; add one after its source: a command that shows the claim holds, run with forge.py gate-plan --time --cmd``, and
+  `LINT_RESULT: FAIL (2 issue(s), mode=unattended)`, with no `WARN` line.
+- `sh-onto-absent`: exit 1, the same two checked-rule lines, one
+  `WARN: spec has no '## Ontology' section — ...` line and
+  `LINT_RESULT: FAIL (2 issue(s), mode=unattended)`.
+- `sh-onto-plan`: exit 0. The script after it prints one line only, for `T1`: its
+  `cells` are `['Backend.memory x listing', 'Backend.memory x reopen', 'Backend.file x listing']`
+  (canonical cells, single spaces, hint order), `False` (its title holds no `[covers:`),
+  and its `verify` text ends with
+  `Covers: Backend.memory x listing, Backend.memory x reopen, Backend.file x listing.`
+  No other task has a `cells` key. Do not check every title for `[covers:`: the titles of
+  T2, T3, T5, T6 and T7 hold that text because those requirements quote the hint.
 
-A task's own proof (its `[proof: ...]` predicate) is what decides its verdict; the
-captures for later requirements are context.
+`--ontology` and `- USE` imports are driven in `grant-check.md` ("Ontology import").
 
-Before the change (dry run on `0ca31a8`): `spec_lint.py` ignores the `## Ontology`
-section as an extra section, so `sh-onto-gap` passes with no O3 line, and no run prints a
-WARN for a missing section.
+### Installed-skill staleness (staged: feedback-fixes R1)
 
-### Ontology cells in the plan (staged: ontology-chain R1)
+`spec_lint.py` compares each installed skill whose frontmatter name matches a top-level
+skill directory of the spec's repository on its default branch (`origin/main`, else
+`main`). It reads installed skills from `SPEC_LINT_SKILL_ROOTS` when that variable is
+set. Build the fixture repository `sf`: one `main` commit with `demo-skill/SKILL.md` at
+2.10.0, a tracked `demo-skill/assets/tool.py` that defines `parse_cell`, a test file that
+pins `"2.10.0"` and the proof-tiers spec as `docs/spec.md`. Then put an installed copy at
+2.9.0 under `$I/installed`. The R3 and R4 steps below reuse this fixture:
 
-Until R1 merges this step shows no `cells` key; after it, it must hold. Compile a copy of
-the onto-plan spec above with `spec_to_tasks.py --json` and read the tasks with
-`jq '.tasks[] | {id, cells}'`. The task whose requirement carries `[covers: ...]` has a
-`cells` list of canonical cells (`<Name>.<variant> x <surface>`, single spaces) in hint
-order with no duplicate, and its first verify step still ends with ` Covers: ...`. A task
-with no hint has no `cells` key. Capture as `sh-cells`.
+```sh
+I="$WT/.verify-run/$INSTANCE"; S="$I/sf"
+mkdir -p "$S/demo-skill/assets" "$S/docs" "$I/installed/demo-skill"
+printf -- '---\nname: demo-skill\ndescription: fixture\nmetadata:\n  version: 2.10.0\n---\n' > "$S/demo-skill/SKILL.md"
+printf 'def parse_cell(text):\n    return text\n' > "$S/demo-skill/assets/tool.py"
+printf 'assert "2.10.0" == "2.10.0"\n' > "$S/demo-skill/assets/test_tool.py"
+printf -- '---\nname: demo-skill\ndescription: fixture\nmetadata:\n  version: 2.9.0\n---\n' > "$I/installed/demo-skill/SKILL.md"
+cp docs/factory/2026-10-22-proof-tiered-verification-spec.md "$S/docs/spec.md"
+git -C "$S" init -q -b main
+git -C "$S" -c user.name=fx -c user.email=fx@example.invalid add -A
+git -C "$S" -c user.name=fx -c user.email=fx@example.invalid -c commit.gpgsign=false commit -qm base
+git -C "$S" checkout -q -b factory/run
+python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name sf-stale-lint -- \
+  env SPEC_LINT_SKILL_ROOTS="$I/installed" \
+  python3 spec-first-planning/assets/spec_lint.py --unattended "$S/docs/spec.md"
+```
+
+`sf-stale-lint` exits 1 with a FAIL that holds `STALE: demo-skill installed 2.9.0 at
+<path under $I/installed> is older than main 2.10.0; reinstall it from the repository`.
+Run the same lint without `--unattended` (`sf-stale-light`): the `STALE:` line prints and
+the exit is 0. With `SPEC_LINT_SKILL_ROOTS=""` (`sf-stale-off`, `--unattended`) the check
+is off. Then the unknown case: build `sf-nomain`, a copy of `sf` with one commit on
+`factory/run` and no `main` branch, and lint it with the 2.9.0 copy still installed:
+
+```sh
+N="$I/sf-nomain"
+mkdir -p "$N/demo-skill" "$N/docs"
+cp "$S/demo-skill/SKILL.md" "$N/demo-skill/SKILL.md"; cp "$S/docs/spec.md" "$N/docs/spec.md"
+git -C "$N" init -q -b factory/run
+git -C "$N" -c user.name=fx -c user.email=fx@example.invalid add -A
+git -C "$N" -c user.name=fx -c user.email=fx@example.invalid -c commit.gpgsign=false commit -qm base
+python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name sf-stale-noref -- \
+  env SPEC_LINT_SKILL_ROOTS="$I/installed" \
+  python3 spec-first-planning/assets/spec_lint.py --unattended "$N/docs/spec.md"
+```
+
+`sf-stale-noref` exits 0 with one `NOTE:` line for the unknown comparison, no `STALE:`
+line and no finding: an unknown comparison never refuses. Last, copy a 2.10.0
+`SKILL.md` into `$I/installed/demo-skill` and lint `sf` again with `--unattended`
+(`sf-stale-current`): no `STALE:` line and `LINT_RESULT: PASS`. Before R1: `sf-stale-lint`
+and `sf-stale-noref` each exit 0 with no `STALE:` and no `NOTE:` line, only the
+`## Ontology` WARN and `LINT_RESULT: PASS (12 requirement(s), 17 acceptance criteria,
+mode=unattended)`.
+
+### A decision that cites code (staged: feedback-fixes R3)
+
+On the `sf` fixture, write two copies of its spec, `checked-none.md` and
+`checked-cmd.md`, each with one extra decision just before `- D2:` that cites the
+tracked function `parse_cell`. The second copy ends the decision with
+`[checked: {python} demo-skill/assets/tool.py]` after its source:
+
+```sh
+python3 - "$S/docs" <<'PY'
+import sys
+d = sys.argv[1]
+base = open(d + "/spec.md", encoding="utf-8").read()
+for name, tail in (("checked-none.md", ""),
+                   ("checked-cmd.md", " [checked: {python} demo-skill/assets/tool.py]")):
+    i = base.index("\n- D2: ")
+    s = base[:i] + "\n- D99: Which parser reads a cell? -> `parse_cell` reads it as written. (source: agent)" + tail + base[i:]
+    open("%s/%s" % (d, name), "w", encoding="utf-8").write(s)
+PY
+for c in none cmd; do
+  python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name "sf-checked-$c" -- \
+    python3 spec-first-planning/assets/spec_lint.py --unattended "$S/docs/checked-$c.md"
+done
+```
+
+`sf-checked-none` exits 1 with a FAIL that names `D99` and `parse_cell`. `sf-checked-cmd`
+exits 0 with `LINT_RESULT: PASS`. Before R3: `sf-checked-none` exits 0
+(`LINT_RESULT: PASS`), and `sf-checked-cmd` exits 1 with `FAIL: Decisions bullet is not
+'- D<n>: <question> -> <answer> (source: <where>)': 'D99: ...'`, because the hint is not
+yet part of the decision grammar.
+
+### A version bump with a pin outside every where list (staged: feedback-fixes R4)
+
+On the `sf` fixture, write `bump.md`: the spec with a requirement R13 that bumps
+`demo-skill` to 2.11.0, and its criterion. `demo-skill/assets/test_tool.py` still pins
+`"2.10.0"` and is in no where list:
+
+```sh
+python3 - "$S/docs/spec.md" "$S/docs/bump.md" <<'PY'
+import re, sys
+s = open(sys.argv[1], encoding="utf-8").read()
+s = s.replace("\n## Acceptance criteria\n", "\n- R13: `demo-skill/SKILL.md` must carry version 2.11.0. [where: demo-skill/SKILL.md] [feature: spec-hints] [proof: an agent reads demo-skill/SKILL.md and sees 2.11.0] [parallel-safe]\n\n## Acceptance criteria\n", 1)
+s = re.sub(r"(?m)^(- R12: .*\[cmd: make ab-validate\])$", lambda m: m.group(1) + "\n- R13: SKILL.md says 2.11.0. [cmd: {python} demo-skill/assets/test_tool.py]", s, count=1)
+open(sys.argv[2], "w", encoding="utf-8").write(s)
+PY
+python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name sf-bump -- \
+  python3 spec-first-planning/assets/spec_lint.py --unattended "$S/docs/bump.md"
+```
+
+`sf-bump` exits 1 with a FAIL that names `R13`, `2.10.0` and
+`demo-skill/assets/test_tool.py`. Add that file to R13's where list and lint again
+(`sf-bump-listed`): exit 0. Set `demo-skill/SKILL.md` to 2.11.0 and lint the first
+`bump.md` again (`sf-bump-done`): no version-pin finding. Before R4: `sf-bump` exits 0
+with `LINT_RESULT: PASS (13 requirement(s), 18 acceptance criteria, mode=unattended)`.
+
+Expected results of sh-lint, sh-lone-tier-c1, sh-onto-none and sh-onto-absent changed for the checked rule (owner ruling 2026-12-03, feedback-fixes run, T3).
 
 ## Proof
 

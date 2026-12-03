@@ -39,6 +39,10 @@ human grant with a `reentry` block through the conductor's own test kit, and ins
 show and remove the timer. Last, install again and let `watch` remove the timer of a run
 that is gone. Every timer file goes to a temp home in the instance directory.
 
+The grant comes from `conductor_testkit.write_grant` because `write_grant.py` lints the
+fixture's one-line spec and exits 1 with `REFUSED: spec is not decision-closed: missing
+required section '## Problem'` (an edited spec makes the run stale instead).
+
 ```sh
 I="$WT/.verify-run/$INSTANCE"
 python3 "$SKILL/scripts/drive.py" fixture gated-run --instance "$INSTANCE" --name rt --feature reentry-timer=a.txt

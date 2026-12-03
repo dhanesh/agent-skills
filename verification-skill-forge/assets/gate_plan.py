@@ -40,6 +40,18 @@ command's exit status is printed but not judged, and only a real timeout FAILs:
 --time refuses a plan from intake or an idea (exit 2): no human has approved its
 commands to run.
 
+With --time --cmd <command> (repeatable, in place of the plan; spec
+docs/factory/2026-12-03-feedback-fixes-spec.md, R5) gate-plan times commands with no plan:
+each one is split with shlex, as spec_lint splits a [cmd: ...] hint, and goes through the
+same command rule, {python} substitution, clone, cap and kill as a plan's commands. There
+is no task, so `-` stands in its place, and no static check runs:
+
+    TIME: - <seconds>s <command> (exit <n>)
+    FAIL: - <command> did not finish inside <cap> s
+
+--cmd with a plan argument, --cmd without --time, or a --cmd that shlex cannot split or
+that is empty is unreadable input (exit 2).
+
 gate-plan only reports: it writes no file in the repository and approves nothing. Exit
 0 on PASS, 1 on FAIL, 2 on unreadable input. stdlib only.
 """
@@ -499,6 +511,62 @@ def timing(payload, root, sha, cap, out):
         if tmp:
             shutil.rmtree(tmp, ignore_errors=True)
     return found
+
+
+CMD_TASK = "-"
+
+
+def cmd_payload(cmds):
+    """A plan payload with one stand-in task (id `-`) whose verify steps are the --cmd
+    strings, each split with shlex. Raises PlanError for one that is empty or cannot be
+    split."""
+    steps = []
+    for raw in cmds:
+        try:
+            argv = shlex.split(raw)
+        except ValueError as e:
+            raise PlanError("--cmd %r cannot be split into words (%s): fix its quoting"
+                            % (raw, e))
+        if not argv:
+            raise PlanError("--cmd %r is empty: pass the command to time" % (raw,))
+        steps.append({"text": raw, "command": argv})
+    return {"tasks": [{"id": CMD_TASK, "verify": steps}]}
+
+
+def run_cmds(cmds, root=".", base="HEAD", out=None, err=None, cap=None):
+    """Time each --cmd command with no plan (R5); return the exit status."""
+    out = out or sys.stdout
+    err = err or sys.stderr
+    cap = DEFAULT_CAP if cap is None else cap
+    if not isinstance(cap, (int, float)) or not math.isfinite(cap) or cap <= 0:
+        err.write("--cap %r is not a positive number of seconds: pass a cap above 0\n"
+                  % (cap,))
+        return 2
+    root = os.path.realpath(root)
+    if not os.path.isdir(root):
+        err.write("--root %s is not a directory: pass the repository root\n" % root)
+        return 2
+    try:
+        payload = cmd_payload(cmds)
+    except PlanError as e:
+        err.write("%s\n" % e)
+        return 2
+    sha = resolve_commit(root, base)
+    if not sha:
+        err.write("--base %s does not resolve to a commit in %s: pass a branch, tag "
+                  "or SHA that exists there\n" % (base, root))
+        return 2
+    try:
+        found = timing(payload, root, sha, cap, out)
+    except PlanError as e:
+        err.write("%s\n" % e)
+        return 2
+    for level, line in found:
+        out.write("%s: %s\n" % (level, line))
+    failed = any(level == "FAIL" for level, _ in found)
+    out.write("GATE_PLAN: %s (%d findings)\n" % ("FAIL" if failed else "PASS",
+                                                 len(found)))
+    return 1 if failed else 0
 
 
 def run(plan, root=".", base="HEAD", out=None, err=None, time_it=False, cap=None):

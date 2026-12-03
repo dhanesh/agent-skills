@@ -98,7 +98,7 @@ python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name ip-refus
 ls -A "$IP/refuse/stubs" > "$WT/.verify-run/$INSTANCE/ip-refuse-stubs.txt"
 python3 incident-watch/assets/incident_testkit.py fixture "$IP/inc" --fail health
 for n in 1 2 3; do
-  python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name ip-inc-$n -- \
+  python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name "ip-inc-$n" -- \
     python3 incident-watch/assets/incident.py --root "$IP/inc" probe
   ls -A "$IP/inc/.skill-contract/incidents/records" \
     > "$WT/.verify-run/$INSTANCE/ip-inc-$n-records.txt" 2>&1

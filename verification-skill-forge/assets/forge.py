@@ -26,6 +26,8 @@ Usage:
                                                        #   CHECK_PROOF_RESULT: PASS|FAIL
     python3 forge.py gate-plan <plan envelope> [--root <repo>] [--base <ref>]
                                 [--time [--cap <s>]]
+    python3 forge.py gate-plan --time --cmd <command> [--cmd <command> ...]
+                                [--root <repo>] [--base <ref>] [--cap <s>]
                                                        # FAIL:/WARN: per finding,
                                                        #   GATE_PLAN: PASS|FAIL (<n> findings)
 
@@ -1111,6 +1113,20 @@ def cmd_gate_plan(a):
     if a.cap is not None and not a.time:
         sys.stderr.write("--cap sets the --time cap: pass --time with it\n")
         return 2
+    if a.cmds:
+        if a.plan is not None:
+            sys.stderr.write("--cmd times commands in place of a plan: pass either a plan "
+                             "or --cmd, not both\n")
+            return 2
+        if not a.time:
+            sys.stderr.write("--cmd runs commands only under --time: pass --time with "
+                             "--cmd\n")
+            return 2
+        return gate_plan.run_cmds(a.cmds, root=a.root, base=a.base, cap=a.cap)
+    if a.plan is None:
+        sys.stderr.write("gate-plan needs a task-plan envelope, or --time --cmd "
+                         "<command>: pass one\n")
+        return 2
     return gate_plan.run(a.plan, root=a.root, base=a.base, time_it=a.time, cap=a.cap)
 
 
@@ -1147,7 +1163,10 @@ def main(argv=None):
     s.add_argument("--base", required=True)
     s.add_argument("--head", required=True)
     s = sub.add_parser("gate-plan")
-    s.add_argument("plan")
+    s.add_argument("plan", nargs="?")
+    s.add_argument("--cmd", action="append", dest="cmds", default=None,
+                   help="with --time, time this command (shlex-split, repeatable) in "
+                        "place of a plan")
     s.add_argument("--root", default=".")
     s.add_argument("--base", default="HEAD")
     s.add_argument("--time", action="store_true",

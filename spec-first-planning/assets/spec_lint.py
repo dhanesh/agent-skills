@@ -28,6 +28,29 @@ references/spec-template.md. This linter enforces the mechanical half of
       skill-contract command rule (C6: {python} rather than an interpreter
       name, a bare program name, no absolute paths, no other placeholders).
       spec_to_tasks.py turns it into the verify step's `command`.
+  5g. An optional trailing `[checked: <argv>]` hint on a decision, after its
+      `(source: ...)`: the command that shows the decision's claim about existing
+      code holds. Every mode accepts it and checks it like 5b (it must end the
+      decision, parse, be non-empty and follow C6); a `[checked:` elsewhere in the
+      decision outside a code span fails. The checked rule (--unattended, CLI only):
+      a decision with no hint that cites, in backticks, a name found with
+      `git grep -w -F` in a tracked file of the spec's repository other than the spec
+      and other than Markdown fails, and the FAIL line names the decision and the
+      cited names. A name is code-shaped: it holds `_` or `.`, a hyphen between two
+      letters or digits, or camelCase; it has no whitespace or `/`, does not start with
+      `-` and has 3 or more characters. It is searched as a whole word (`git grep -w`),
+      by its last dotted part, or whole when that part has fewer than 3 characters. A spec
+      outside a git repository gets no finding. Run the command with forge.py
+      gate-plan --time --cmd and record its exit code.
+  5h. The version-pin rule (--unattended, CLI only): a requirement whose text says
+      `SKILL.md` must carry a version, and whose [where: ...] list names a
+      `<skill>/SKILL.md`, bumps that skill when the version is newer (numerically per
+      dotted part) than the `metadata.version` the SKILL.md holds now. Each file under
+      the skill's directory (tracked, or untracked and not ignored; binary files
+      skipped) that holds the current version as a quoted string ("2.11.0" or
+      '2.11.0') and is in no requirement's where list fails, and the FAIL line names
+      the requirement, the version and each file. A target that is not newer, a
+      SKILL.md with no version and a spec outside a git repository get no finding.
   O1. (ontology, 2.9.0) An optional `## Ontology` section holds the single
       bullet `- none`, or TERM, VARSET, NA, INV<n> and STD bullets parsed by
       ontology_grammar.py. A malformed bullet, an INV id gap or duplicate, a
@@ -94,15 +117,30 @@ SPECIFICATION_READY; 2-4 options, none satisfying an unknown truth; a
 Recommended option that satisfies every truth and is the pragmatic choice
 (a tie needs a decision); iterations I1..In capped at 5; no open questions.
 --unattended adds the decision sweep on top: a non-empty Decisions section
-with every decision answered, and a `[cmd: ...]` hint on every acceptance
-criterion (a grant exists only for runs a machine can prove).
+with every decision answered, a `[cmd: ...]` hint on every acceptance
+criterion (a grant exists only for runs a machine can prove), and the checked
+rule of 5g for a decision that cites existing code, and the version-pin rule of 5h
+for a requirement that bumps a skill's version.
+
+Installed-skill check (installed_check.py), every mode, CLI only: when the spec
+sits in a git repository, each installed skill whose frontmatter name matches a
+top-level skill directory of the default branch (`origin/main`, else `main`) is
+compared by `metadata.version`, numerically per dotted part. Installed skills are
+read from the user and plugin roots of contract_check.skill_roots, or from the
+directories in SPEC_LINT_SKILL_ROOTS when it is set, never from inside the
+repository; an empty SPEC_LINT_SKILL_ROOTS turns the check off. An older copy
+prints "STALE: <name> installed <v> at <path> is older than <ref> <v>; reinstall
+it from the repository" and still exits 0, except under --unattended, where it is
+a FAIL. An unknown comparison (no such ref, a version that does not parse) prints
+one NOTE and is never a finding; a current copy prints nothing.
 
 Usage:
     python3 spec_lint.py [--converged|--unattended] [--ontology <file>] <spec.md>
     python3 spec_lint.py -h | --help      (prints usage, exits 0)
 
-Output: one "FAIL: ..." line per issue, one "NOTE: ..." line per copy-tripwire
-hit (advisory; it never fails the lint), one "WARN: ..." line when the spec has
+Output: one "FAIL: ..." line per issue, one "STALE: ..." line per older installed
+skill outside --unattended, one "NOTE: ..." line per copy-tripwire hit or unknown
+installed-skill comparison (advisory; it never fails the lint), one "WARN: ..." line when the spec has
 no ## Ontology section (advisory, every mode), then a final
 "LINT_RESULT: PASS" or "LINT_RESULT: FAIL (n issue(s))" line.
 Exit 0 iff the spec is clean; 1 on lint failures; 2 on a usage error or an
@@ -112,6 +150,7 @@ unreadable spec or --ontology file. Stdlib-only, offline, deterministic.
 import os
 import re
 import shlex
+import subprocess
 import sys
 import unicodedata
 from collections import OrderedDict
@@ -166,6 +205,29 @@ _ITERATION_RE = re.compile(r"^(?:\*\*)?I([0-9]+)(?:\*\*)?\s*:\s*(.*)$")
 
 # Decisions: the unattended-mode sweep, D1..Dn. "->" and "→" both accepted.
 _DECISION_RE = re.compile(r"^D([0-9]+)\s*:\s*(.*?)\s*(?:->|→)\s*(.*?)\s*\(source:\s*(.*)\)\s*$")
+# A decision's optional trailing "[checked: <argv>]" hint, right after its source's
+# closing ")": the command that shows the decision's claim about existing code holds.
+# The last such hint counts; "[checked:" anywhere else outside a code span is misplaced.
+_CHECKED_TAIL_RE = re.compile(r"\)\s*\[checked:", re.IGNORECASE)
+_CHECKED_BODY_RE = re.compile(r"\s*(.*)\]\s*$", re.DOTALL)
+_CHECKED_ANY_RE = re.compile(r"\[checked:", re.IGNORECASE)
+_CODE_SPAN_RE = re.compile(r"`([^`]+)`")
+# A backticked span a decision cites is a name when it is code-shaped (owner ruling
+# 2026-12-03): it holds "_" or ".", a hyphen between two letters or digits, or
+# camelCase (a lowercase letter then an uppercase one); it holds no whitespace and no
+# "/"; it does not start with "-" (a bare --flag); and it has CITED_PART_MIN or more
+# characters. Plain lowercase words (`main`, `cells`) are not names. The search string
+# is the last dotted part when that part has CITED_PART_MIN or more characters, else
+# the whole name, and it must match as a whole word (git grep -w), so `fail` is not
+# found inside "evidence-failed".
+_CODE_SHAPE_RE = re.compile(r"[_.]|[A-Za-z0-9]-[A-Za-z0-9]|[a-z][A-Z]")
+CITED_PART_MIN = 3
+
+
+def is_cited_name(span):
+    """True when a backticked span is a code-shaped name the checked rule looks up."""
+    return (len(span) >= CITED_PART_MIN and not span.startswith("-") and "/" not in span
+            and not any(ch.isspace() for ch in span) and bool(_CODE_SHAPE_RE.search(span)))
 
 # Sections that must exist but are allowed to have an empty body.
 MAY_BE_EMPTY = frozenset({"Open questions"})
@@ -487,16 +549,214 @@ def _parse_iterations(sections):
             if m]
 
 
+def split_checked(bullet):
+    """(head, raw) for a Decisions bullet: raw is the text of its trailing
+    "[checked: <argv>]" hint (the last one that follows a ")"), head the bullet without
+    it; (bullet, None) when it has no such hint."""
+    for m in reversed(list(_CHECKED_TAIL_RE.finditer(bullet))):
+        body = _CHECKED_BODY_RE.fullmatch(bullet, m.end())
+        if body:
+            return bullet[:m.start() + 1], body.group(1).strip()
+    return bullet, None
+
+
 def _parse_decisions(sections):
     good, bad = [], []
     for b in _section_bullets(sections, "Decisions"):
-        m = _DECISION_RE.match(b)
+        head, checked = split_checked(b)
+        m = _DECISION_RE.match(head)
         if not m:
             bad.append(b)
             continue
         good.append({"id": "D%s" % m.group(1), "question": m.group(2).strip(),
-                     "answer": m.group(3).strip(), "source": m.group(4).strip()})
+                     "answer": m.group(3).strip(), "source": m.group(4).strip(),
+                     "checked": checked})
     return good, bad
+
+
+def cited_names(decision):
+    """The names a decision cites in backticks in its question and answer (not its
+    source), in order, each once, as (cited, search) pairs: search is the string the
+    checked rule looks for in tracked code."""
+    out = OrderedDict()
+    for text in (decision["question"], decision["answer"]):
+        for span in _CODE_SPAN_RE.findall(text):
+            if span in out or not is_cited_name(span):
+                continue
+            last = span.rsplit(".", 1)[-1]
+            out[span] = last if len(last) >= CITED_PART_MIN else span
+    return list(out.items())
+
+
+def _git_out(repo, *args):
+    """stdout of a local git command as text, or None when git fails or is missing
+    (exit 1 of git grep, no match, is None too)."""
+    try:
+        r = subprocess.run(["git", "-C", repo, *args], capture_output=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return r.stdout.decode("utf-8", "replace") if r.returncode == 0 else None
+
+
+def tracked_code_hits(path, searches):
+    """{search: [file, ...]} for each search string found with `git grep -F` in a tracked
+    file of the git repository that holds path, other than path itself and other than
+    Markdown (.md, .markdown). {} when path is not in a git repository."""
+    start = os.path.dirname(os.path.abspath(path)) or "."
+    top = _git_out(start, "rev-parse", "--show-toplevel")
+    if not top or not top.strip():
+        return {}
+    root = top.strip()
+    own = os.path.relpath(os.path.realpath(path), os.path.realpath(root)).replace(os.sep, "/")
+    hits = {}
+    for search in dict.fromkeys(searches):
+        out = _git_out(root, "grep", "-w", "-F", "-I", "-l", "-z", "-e", search)
+        files = [f for f in (out or "").split("\0") if f and f != own
+                 and not f.lower().endswith((".md", ".markdown"))]
+        if files:
+            hits[search] = files
+    return hits
+
+
+def checked_decision_issues(spec, path):
+    """The checked rule (--unattended, CLI): one issue per decision with no
+    [checked: <argv>] hint that cites, in backticks, a name found in tracked code."""
+    todo = [(d, cited_names(d)) for d in spec["decisions"] if d["checked"] is None]
+    todo = [(d, names) for d, names in todo if names]
+    if not todo:
+        return []
+    hits = tracked_code_hits(path, [s for _, names in todo for _, s in names])
+    issues = []
+    for d, names in todo:
+        found = [(cited, s) for cited, s in names if s in hits]
+        if not found:
+            continue
+        issues.append(
+            "%s cites %s, found in tracked code (%s), with no [checked: <argv>] hint; "
+            "add one after its source: a command that shows the claim holds, run with "
+            "forge.py gate-plan --time --cmd" % (
+                d["id"], ", ".join(code(c) for c, _ in found),
+                ", ".join(dict.fromkeys(hits[s][0] for _, s in found))))
+    return issues
+
+
+# The version-pin rule (5h): a requirement whose text says a skill's SKILL.md "must carry"
+# a version, and whose [where: ...] list names that skill's SKILL.md.
+_WHERE_HINT_RE = re.compile(r"\[where:\s*" + NESTED_VALUE + r"\]", re.IGNORECASE)
+_BUMP_RE = re.compile(r"SKILL\.md`?\s+must\s+carry\s+(?:version\s+)?`?v?([0-9]+(?:\.[0-9]+)+)\b")
+_SKILL_VERSION_RE = re.compile(r"^\s+version\s*:\s*[\"']?([^\"'\s#]+)")
+
+
+def where_paths(text):
+    """The repository-relative paths of a requirement's [where: ...] hints, in order."""
+    out = []
+    for m in _WHERE_HINT_RE.finditer(text):
+        for part in m.group(1).split(","):
+            p = part.strip().strip("`").strip()
+            while p.startswith("./"):
+                p = p[2:]
+            if p:
+                out.append(p)
+    return out
+
+
+def _dotted(text):
+    """A tuple of ints for '2.10.0' (an optional leading v), else None."""
+    text = (text or "").strip()
+    if text[:1] in ("v", "V"):
+        text = text[1:]
+    if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)*", text):
+        return None
+    return tuple(int(p) for p in text.split("."))
+
+
+def _newer(a, b):
+    """True when dotted version a is newer than b (missing parts count as 0)."""
+    n = max(len(a), len(b))
+    return a + (0,) * (n - len(a)) > b + (0,) * (n - len(b))
+
+
+def skill_md_version(path):
+    """The `metadata.version` string in a SKILL.md's frontmatter, or None."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except (OSError, UnicodeDecodeError):
+        return None
+    if not lines or lines[0].strip() != "---":
+        return None
+    inside = False
+    for ln in lines[1:]:
+        if ln.strip() == "---":
+            return None
+        if re.match(r"^metadata\s*:\s*$", ln):
+            inside = True
+            continue
+        if inside:
+            if ln.strip() and not ln[:1].isspace():
+                inside = False
+                continue
+            m = _SKILL_VERSION_RE.match(ln)
+            if m:
+                return m.group(1)
+    return None
+
+
+def version_pin_issues(spec, path):
+    """The version-pin rule (--unattended, CLI): for each requirement that says a skill's
+    SKILL.md must carry a version newer than the one it holds now, one issue naming the
+    requirement, the version and each file under the skill's directory that holds the
+    current version as a quoted string and is in no requirement's where list."""
+    bumps = []
+    for num, text in spec["requirements"]:
+        m = _BUMP_RE.search(strip_proof_hints(_WHERE_HINT_RE.sub("", text)))
+        if not m:
+            continue
+        skill_mds = [p for p in where_paths(text)
+                     if p == "SKILL.md" or p.endswith("/SKILL.md")]
+        if skill_mds:
+            bumps.append((num, m.group(1), skill_mds))
+    if not bumps:
+        return []
+    start = os.path.dirname(os.path.abspath(path)) or "."
+    top = _git_out(start, "rev-parse", "--show-toplevel")
+    if not top or not top.strip():
+        return []
+    root = top.strip()
+    listed = {p for _, text in spec["requirements"] for p in where_paths(text)}
+    issues = []
+    for num, target, skill_mds in bumps:
+        new = _dotted(target)
+        for skill_md in skill_mds:
+            current = skill_md_version(os.path.join(root, skill_md))
+            old = _dotted(current)
+            if new is None or old is None or not _newer(new, old):
+                continue
+            skill_dir = os.path.dirname(skill_md) or "."
+            out = _git_out(root, "ls-files", "-c", "-o", "--exclude-standard", "-z",
+                           "--", skill_dir)
+            pin = re.compile(r"([\"'])%s\1" % re.escape(current))
+            files = []
+            for rel in dict.fromkeys(f for f in (out or "").split("\0") if f):
+                if rel in listed:
+                    continue
+                try:
+                    with open(os.path.join(root, rel), "rb") as f:
+                        data = f.read()
+                except OSError:
+                    continue
+                if b"\0" in data:
+                    continue  # binary
+                if pin.search(data.decode("utf-8", "replace")):
+                    files.append(rel)
+            if files:
+                issues.append(
+                    "R%d bumps %s from %s to %s, but %d file(s) under %s/ still pin \"%s\" "
+                    "and are in no requirement's [where: ...] list: %s; add each to R%d's "
+                    "where list so its task moves the pin with the version"
+                    % (num, skill_md, current, target, len(files), skill_dir, current,
+                       ", ".join(sorted(files)), num))
+    return issues
 
 
 def _reaches_outcome(start_id, parent_of):
@@ -1028,11 +1288,16 @@ def _after_cycle(after):
     return any(color[n] == WHITE and visit(n) for n in after)
 
 
-def lint(text, mode="light", durable=None):
+def lint(text, mode="light", durable=None, path=None):
     """Return the (deterministic, ordered) list of issue strings; [] = clean.
 
     durable is None, or a parse_ontology_file() result: the durable ontology that
     the spec's USE bullets import from (rule O6). Its own issues come first.
+
+    path is None, or the spec's file path: with it, "unattended" also runs the
+    checked rule (5g) and the version-pin rule (5h) against the git repository that holds the spec. Without it
+    (the default) no git command runs, so callers that pass only text get the same
+    issues as before the rule existed.
 
     mode is one of:
       "light"      -- (default, backward compatible) Constrain + Anchor rules
@@ -1194,6 +1459,29 @@ def lint(text, mode="light", durable=None):
             issues.append("acceptance criterion [cmd: ...] breaks the command rule (C6): "
                           "%s: '%s'" % (detail, ctext[:60]))
 
+    # 5g. [checked: ...] decision hints: trailing, parseable, non-empty, C6-clean (every
+    # mode). Whether a decision needs one is the checked rule, below (--unattended).
+    for d in spec["decisions"]:
+        prose = _CODE_SPAN_RE.sub("", " ".join((d["question"], d["answer"], d["source"])))
+        if _CHECKED_ANY_RE.search(prose):
+            issues.append("%s [checked: ...] must end the decision, after its "
+                          "(source: ...)" % d["id"])
+        raw = d["checked"]
+        if raw is None:
+            continue
+        hidden = hidden_chars(raw)
+        if hidden:
+            issues.append("%s [checked: ...] contains a hidden or control character %s"
+                          % (d["id"], ", ".join(hidden)))
+            continue
+        argv, why = command_argv(raw)
+        if why:
+            issues.append("%s [checked: ...] %s" % (d["id"], why))
+            continue
+        for detail in command_rule_violations(argv):
+            issues.append("%s [checked: ...] breaks the command rule (C6): %s"
+                          % (d["id"], detail))
+
     # 5d. ## Intake: one well-formed I<10 hex> id per bullet, at least one, no repeat.
     # The copy tripwire is not here: it is advisory (see tripwire_notes).
     for token in spec["malformed_intake"]:
@@ -1242,6 +1530,9 @@ def lint(text, mode="light", durable=None):
         issues += lint_converged(spec)
     if mode == "unattended":
         issues += lint_unattended(spec)
+        if path is not None:
+            issues += checked_decision_issues(spec, path)
+            issues += version_pin_issues(spec, path)
 
     return issues
 
@@ -1624,6 +1915,18 @@ def tripwire_notes(text):
             for (ctext, _refs, _owner), hit in zip(spec["criteria"], spec["tripwires"]) if hit]
 
 
+def installed_skill_findings(path):
+    """installed_check.check() for the spec at path. A copy of this script without
+    installed_check.py beside it (a partial vendoring) gets one NOTE, never a finding."""
+    try:
+        import installed_check  # lazy: only the CLI runs the installed-skill check
+    except ImportError:
+        return {"stale": [], "notes": [
+            "installed-skill check skipped: installed_check.py is not beside spec_lint.py; "
+            "copy the whole spec-first-planning assets directory to turn it on"]}
+    return installed_check.check(path)
+
+
 USAGE = ("usage: spec_lint.py [--converged|--unattended] <spec.md>\n"
          "       spec_lint.py [--converged|--unattended] --ontology <file> <spec.md>")
 
@@ -1665,10 +1968,16 @@ def main(argv):
     except OSError as exc:
         print("ERROR: cannot read %s: %s" % (path, exc), file=sys.stderr)
         return 2
-    issues = lint(text, mode=mode, durable=durable)
+    issues = lint(text, mode=mode, durable=durable, path=path)
+    installed = installed_skill_findings(path)
+    if mode == "unattended":
+        issues += installed["stale"]  # an older installed skill refuses unattended work
     for issue in issues:
         print("FAIL: %s" % issue)
-    for note in tripwire_notes(text):
+    if mode != "unattended":
+        for stale in installed["stale"]:
+            print(stale)
+    for note in tripwire_notes(text) + installed["notes"]:
         print("NOTE: %s" % note)
     for warn in ontology_warnings(text):
         print("WARN: %s" % warn)
