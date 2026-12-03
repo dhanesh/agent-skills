@@ -629,7 +629,8 @@ class TestNoIdeaIsByteIdentical(unittest.TestCase):
             plan = spec_to_tasks.derive_plan(text)
             p = spec_to_tasks.to_task_plan_payload(plan, "docs/spec.md")
             self.assertNotIn("ideas", p)
-            self.assertEqual(test_intake_request._sha(json.dumps(p, indent=2, sort_keys=True).encode()),
+            self.assertEqual(test_intake_request._sha(json.dumps(
+                test_intake_request.without_critical(p), indent=2, sort_keys=True).encode()),
                              self.pin("payload", name))
             self.assertEqual(test_intake_request._sha(spec_to_tasks.render_markdown(plan, "spec.md").encode()),
                              self.pin("markdown", name))

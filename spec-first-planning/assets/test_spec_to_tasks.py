@@ -753,9 +753,10 @@ def _schema_errors(value, schema, path="$"):
 
 _SCHEMA = os.path.join(_HERE, "schemas", "task-plan.v1.json")
 _SCHEMA_REL = "spec-first-planning/assets/schemas/task-plan.v1.json"
-# sha256 of the schema at the run base (b886b31). R5 forbids a schema change, so a
-# changed digest is a failure, not a pin to refresh.
-_SCHEMA_SHA256 = "bffc9d951da1f6896952af02b0258b74a52e6661520ae3dbfe4aabcfe43721ce"  # scan-leaks:ignore (a public file digest, not a secret)
+# sha256 of the schema after the replay-and-pins R5 added the optional top-level
+# `critical` list (2.13.0). A changed digest is a failure, not a pin to refresh: only a
+# deliberate, additive requirement changes the schema.
+_SCHEMA_SHA256 = "786eeb01f01ed240e3fb4b346156b5b031ea7bdd64003fb6b183fc97abe6e3d3"  # scan-leaks:ignore (a public file digest, not a secret)
 
 # R2 covers two cells (one repeated, to prove duplicates are dropped); R1's prose
 # quotes the hint in an inline code span, which is prose and stays in the title.
@@ -864,8 +865,8 @@ class TestCoversHint(unittest.TestCase):
         self.assertEqual(
             digest, _SCHEMA_SHA256,
             "%s changed (sha256 %s, pinned %s): the task-plan/v1 schema changes "
-            "only by a deliberate, additive requirement (the last one added `cells`, "
-            "2.11.0). Name the requirement and update the _SCHEMA_SHA256 pin." % (_SCHEMA_REL, digest, _SCHEMA_SHA256))
+            "only by a deliberate, additive requirement (the last one added `critical`, "
+            "2.13.0). Name the requirement and update the _SCHEMA_SHA256 pin." % (_SCHEMA_REL, digest, _SCHEMA_SHA256))
 
     def test_schema_carries_cells_not_a_covers_field(self):
         with open(_SCHEMA, encoding="utf-8") as f:

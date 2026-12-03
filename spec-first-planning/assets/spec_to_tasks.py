@@ -415,7 +415,31 @@ def to_task_plan_payload(plan, spec_rel):
     if plan.get("decisions"):
         payload["decisions"] = [{"id": d["id"], "question": d["question"], "answer": d["answer"],
                                  "source": d["source"]} for d in plan["decisions"]]
+    critical = critical_fields(payload)
+    if critical:
+        # factory-conductor refuses a plan whose critical field it does not know (R5/R6);
+        # a plan that uses no gate field has no key, so its envelope does not change.
+        payload["critical"] = critical
     return payload
+
+
+# The plan fields that change what may merge (D8): a conductor that does not know one of
+# them must refuse the plan rather than ignore it. Path forms match factory-conductor's
+# KNOWN_PLAN_FIELDS: the top-level name, or tasks[].<name> for a task field.
+CRITICAL_FIELDS = ("verification", "tasks[].cells", "tasks[].min_tier", "tasks[].clauses")
+
+
+def critical_fields(payload):
+    """The sorted CRITICAL_FIELDS paths that the payload uses ([] when it uses none)."""
+    used = set()
+    for path in CRITICAL_FIELDS:
+        if path.startswith("tasks[]."):
+            name = path[len("tasks[]."):]
+            if any(isinstance(t, dict) and name in t for t in payload.get("tasks") or []):
+                used.add(path)
+        elif path in payload:
+            used.add(path)
+    return sorted(used)
 
 
 def payload_errors(payload):
@@ -503,6 +527,12 @@ def payload_errors(payload):
                 and all(spec_lint.is_idea_slug(i) for i in ideas)):
             errs.append("payload.ideas must be a list of one idea slug "
                         "(lowercase kebab-case, at most %d characters)" % spec_lint.IDEA_SLUG_MAX)
+    if "critical" in payload:
+        crit = payload["critical"]
+        if not (isinstance(crit, list) and crit and all(isinstance(c, str) for c in crit)
+                and crit == sorted(set(crit))):
+            errs.append("payload.critical must be a non-empty, sorted list of distinct field "
+                        "paths (strings); recompile the plan with spec_to_tasks.py --envelope")
     if "decisions" in payload:
         decisions = payload["decisions"]
         if not isinstance(decisions, list):
