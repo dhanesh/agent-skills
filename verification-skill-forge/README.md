@@ -32,6 +32,13 @@ What the tooling enforces:
   `bounded` and `property` it also needs a mutant that the tool catches. `forge.py
   check-proof` names every Rust escape hatch (`assume(`, `admit(`, `external_body`) that
   a diff adds.
+- **Ontology cells.** A feature file can have a `- cells:` line. It lists the cells
+  (`<Name>.<variant> x <surface>`) that the feature's recipe can drive. `forge.py lint`
+  fails an entry that is not a cell and a cell that occurs twice. The verifier passes
+  each cell it drove with `verify_evidence.py record --cell <cell>`, and the record
+  then has a `cells` list. For a cell that it cannot drive, it records `fail` and names
+  the cell. A record's cells are the verifier's claim, as `--observed` is: the recorder
+  checks their form, not what the run drove.
 
 What the tooling reports before a run:
 
@@ -40,11 +47,13 @@ What the tooling reports before a run:
   will have to prove a feature it does not declare, and each declared feature with no
   feature file. With `--time [--cap <s>]` it runs each verify command once in a
   temporary clone and names each command that does not finish inside the cap (600 s by
-  default). It approves nothing and blocks nothing. Its limits: `where` is a prediction,
+  default). It also names each task cell that no declared feature lists
+  (`FAIL: <task> covers <cell>, ...`). It approves nothing and blocks nothing. Its limits: `where` is a prediction,
   head anchors are invisible, and timing is a lower bound. Details:
   `references/gate-plan.md`.
 
-factory-conductor's evidence gate reads the records this produces. Under a tiered plan it
+factory-conductor's evidence gate reads the records this produces, and a record's
+`cells`. Under a tiered plan it
 also refuses a clause below the plan's `[tier: ...]`, a changed contract and an added
 escape hatch.
 
@@ -111,7 +120,13 @@ A worked example, driven live by the eval, is in `eval/fixtures/notes-app/`.
 - `assets/test_gate_plan_c6_parity.py`: the C6 command rule against the skill-contract
   checker.
 - `assets/test_gate_plan_eval.py`: the eval's gate-plan fixtures.
-- `assets/test_gate_plan_docs.py`: the gate-plan docs and the 1.2.0 version.
+- `assets/test_gate_plan_docs.py`: the gate-plan docs and the 1.3.0 version.
+- `assets/test_forge_cells.py`: the `- cells:` lint and its parity with
+  spec-first-planning's cell grammar.
+- `assets/test_record_cells.py`: `record --cell` and the three byte-identical recorder
+  copies.
+- `assets/test_gate_plan_cells.py`: the gate-plan cell check.
+- `assets/test_cells_docs.py`: the cells docs and the 1.3.0 version.
 - `assets/verify_evidence.py`: the recorder copied into every generated skill.
 - `eval/run_eval.py`: the outcome eval, including a live two-instance drive of the
   fixture app.
@@ -123,6 +138,8 @@ The generated-skill shape and maintain pass adapt Lauren Tan's pstack
 join, the SHA-bound recorder and the maintain guard are this repo's.
 
 ## Changes
+
+- **1.3.0.** Ontology cells. A feature file can have an optional `- cells:` line, and `forge.py lint` fails a malformed or repeated cell. `verify_evidence.py record --cell <cell>` (repeatable) writes a `cells` list in `evidence.json` and exits 2 for a malformed or repeated cell and for `--cell` with `--tier`. `forge.py gate-plan` prints `FAIL: <task> covers <cell>, but no feature it declares lists that cell; ...` and gives exit 2 for malformed plan cells. SKILL.md has a new "Ontology cells" section: the verifier passes each cell it drove, and records `fail` naming a cell it cannot drive. A record's cells are the verifier's claim, as `--observed` is. No new BCP 14 keyword. `references/gate-plan.md` now also lists a `--root` that is not a directory as an exit-2 cause, and its C6 row names a bare `python3` as the first word.
 
 - **1.2.0.** New `forge.py gate-plan`. It checks a task-plan envelope against the verify skill's feature map before a run, and with `--time` it times each verify command against the cap. It approves nothing and blocks nothing. SKILL.md has a new "Gate a plan before a run" section, with one new MUST NOT: do not pass `--time` for a plan whose commands no human has seen. The detail is in `references/gate-plan.md`.
 - **1.1.1.** SKILL.md now has a Proof tiers section: the feature contract, `forge contract`, `record --tier` with its mutant flags, and `forge check-proof`. Before, only `references/` described them. The deliverable now lists each contract clause with its tier.

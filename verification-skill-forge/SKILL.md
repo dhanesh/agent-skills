@@ -17,7 +17,7 @@ license: MIT
 compatibility: Requires Python 3.10+ (`python3`, `python`, `py -3` or `$SKILL_PYTHON`), stdlib only, and git; offline. The generated skill runs whatever the target app needs (a browser driver, a PTY, curl).
 metadata:
   author: dhanesh
-  version: "1.2.0"
+  version: "1.3.0"
   tags: "verification,runtime-evidence,feature-map,manifold,factory"
 ---
 
@@ -101,7 +101,9 @@ address a single app.
    `references/feature-map.md`: what it is, how to reach it, how to drive it (exact
    commands, expected output, exit codes), what proves it worked, gotchas, source anchors
    and a `proven` marker. Start with the top 3–5 features from routes, commands and
-   menus.
+   menus. When the plan's spec has an ontology, add an optional `- cells:` line that
+   lists the cells (`<Name>.<variant> x <surface>`) the feature's recipe can drive; see
+   **Ontology cells** below.
 5. **Join Manifold** when the target repo has `.manifold/`: `forge coverage <verify dir>`
    and `forge seed <verify dir>`. See **Manifold join** below.
 6. **Lint and repair.** `forge lint <verify dir>` until `LINT_RESULT: PASS`. It fails
@@ -173,6 +175,32 @@ The plan names the weakest tier each task accepts with spec-first-planning's
 evidence gate, a clause below that tier rejects the task (`tier-below-required`), and
 `conductor status` prints one `ASSURANCE:` line per feature with its weakest tier.
 
+## Ontology cells
+
+A spec's ontology splits a feature into cells: `<Name>.<variant> x <surface>`, such as
+`Backend.s3 x reopen`. A task that covers two cells is not proven by a drive of one.
+
+1. **Map them.** A feature file's optional `- cells: <cell>, ...` header line lists the
+   cells its recipe can drive. `forge lint` fails an entry that is not a cell, a cell
+   listed twice after whitespace is normalised, and a `- cells:` line with no cells,
+   naming the feature file and the entry. A feature with no `- cells:` line lints as
+   before. The format is in `references/feature-map.md`.
+2. **Check the plan.** `forge gate-plan` compares each task's `cells` with the
+   `- cells:` lines of the features the task declares, and prints
+   `FAIL: <task> covers <cell>, but no feature it declares lists that cell; add the cell to the feature's cells or declare the feature that drives it`.
+   A malformed `cells` value in the plan is unreadable input (exit 2). A task with no
+   `cells` key gets the same findings as before.
+3. **Record what was driven.** The verifier passes each cell it drove to the recorder
+   with `verify_evidence.py record --cell <cell>` (repeatable); the record then carries a
+   `cells` list. A cell it cannot drive gets a `--result fail` record whose `--observed`
+   names that cell, so the gap shows in the record. The recorder exits 2 for a
+   malformed or repeated cell, and for `--cell` with `--tier`. The generated skill's
+   Evidence section says this; see `references/generated-skill.md`.
+
+factory-conductor's evidence gate reads a record's `cells`. A record's cells are the
+verifier's claim, as `--observed` is: the recorder checks their form, not that the run
+drove them.
+
 ## Maintain
 
 The full pass is in `references/maintain.md`. In short:
@@ -207,10 +235,12 @@ task's `where` paths as its predicted diff, and prints:
 - `FAIL: <task> declares <feature>, which has no feature file`;
 - `FAIL: <task> will have to prove <feature> (its where touches <anchor>); declare it or narrow where`;
 - `WARN: <task> has no where; touched features cannot be predicted`;
+- `FAIL: <task> covers <cell>, but no feature it declares lists that cell; add the cell to the feature's cells or declare the feature that drives it`
+  (see **Ontology cells**);
 - a last line `GATE_PLAN: PASS (<n> findings)` or `GATE_PLAN: FAIL (<n> findings)`.
 
 Exit 0 is PASS, 1 is FAIL, and 2 is unreadable input: a wrong `predicateType`, a stale
-subject digest or no feature map at `--base`. Fix every FAIL in the plan or the map, then
+subject digest, a malformed task `cells` value or no feature map at `--base`. Fix every FAIL in the plan or the map, then
 run it again. With `--time [--cap <s>]` it also runs each distinct verify command once,
 in a temporary clone it removes afterwards, and prints a `TIME:` line per command, a
 `FAIL:` for a command that does not finish inside the cap (default 600 s, the
@@ -249,7 +279,8 @@ whose live run you did not perform is a draft: say so.
 artifact by sha256. That binds a record to a head and makes an after-the-fact edit
 visible. It does not stop an agent with a shell from forging a record by hand, so
 factory-conductor also requires that the recording verifier is not the agent that wrote
-the code, and merging to the default branch stays with a human. The evidence format and
+the code, and merging to the default branch stays with a human. The same holds for
+`--cell`: a record's cells are the verifier's claim, as `--observed` is. The evidence format and
 how the conductor checks it: `references/evidence.md`.
 Proof tiers, tool failure signatures and mutant records: `references/proof-tiers.md`.
 

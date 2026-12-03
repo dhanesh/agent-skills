@@ -108,6 +108,22 @@ Lint fails a feature, and names the file and the entry, when:
 
 A feature with no `- cells:` line lints as before.
 
+Three other parts use the cells:
+
+- `forge.py gate-plan` compares each task's `cells` in the plan with the `- cells:` lines
+  of the features that the task declares. For each cell that no declared feature lists,
+  it prints `FAIL: <task> covers <cell>, but no feature it declares lists that cell; add
+  the cell to the feature's cells or declare the feature that drives it`. See
+  `gate-plan.md`.
+- The verifier passes each cell it drove to the recorder with
+  `verify_evidence.py record --cell <cell>`. The record then has a `cells` list. For a
+  cell that it cannot drive, it records `fail` and names the cell. See
+  `generated-skill.md`.
+- factory-conductor's evidence gate reads a record's `cells`.
+
+A record's cells are the verifier's claim, as `--observed` is. The recorder checks the
+form of each cell. It cannot see which cells the run drove.
+
 ## IDs and anchors
 
 IDs are stable: renaming a feature keeps its id, so evidence recorded under the old id
