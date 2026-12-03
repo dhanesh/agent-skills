@@ -28,6 +28,19 @@ references/spec-template.md. This linter enforces the mechanical half of
       skill-contract command rule (C6: {python} rather than an interpreter
       name, a bare program name, no absolute paths, no other placeholders).
       spec_to_tasks.py turns it into the verify step's `command`.
+  5g. An optional trailing `[checked: <argv>]` hint on a decision, after its
+      `(source: ...)`: the command that shows the decision's claim about existing
+      code holds. Every mode accepts it and checks it like 5b (it must end the
+      decision, parse, be non-empty and follow C6); a `[checked:` elsewhere in the
+      decision outside a code span fails. The checked rule (--unattended, CLI only):
+      a decision with no hint that cites, in backticks, a name found with
+      `git grep -F` in a tracked file of the spec's repository other than the spec
+      and other than Markdown fails, and the FAIL line names the decision and the
+      cited names. A name is one identifier, kebab-case word or flag, optionally
+      dotted; a dotted name is searched by its last part, or whole when that part has
+      fewer than 3 characters; a name of fewer than 3 characters is skipped. A spec
+      outside a git repository gets no finding. Run the command with forge.py
+      gate-plan --time --cmd and record its exit code.
   O1. (ontology, 2.9.0) An optional `## Ontology` section holds the single
       bullet `- none`, or TERM, VARSET, NA, INV<n> and STD bullets parsed by
       ontology_grammar.py. A malformed bullet, an INV id gap or duplicate, a
@@ -94,8 +107,9 @@ SPECIFICATION_READY; 2-4 options, none satisfying an unknown truth; a
 Recommended option that satisfies every truth and is the pragmatic choice
 (a tie needs a decision); iterations I1..In capped at 5; no open questions.
 --unattended adds the decision sweep on top: a non-empty Decisions section
-with every decision answered, and a `[cmd: ...]` hint on every acceptance
-criterion (a grant exists only for runs a machine can prove).
+with every decision answered, a `[cmd: ...]` hint on every acceptance
+criterion (a grant exists only for runs a machine can prove), and the checked
+rule of 5g for a decision that cites existing code.
 
 Installed-skill check (installed_check.py), every mode, CLI only: when the spec
 sits in a git repository, each installed skill whose frontmatter name matches a
@@ -125,6 +139,7 @@ unreadable spec or --ontology file. Stdlib-only, offline, deterministic.
 import os
 import re
 import shlex
+import subprocess
 import sys
 import unicodedata
 from collections import OrderedDict
@@ -179,6 +194,21 @@ _ITERATION_RE = re.compile(r"^(?:\*\*)?I([0-9]+)(?:\*\*)?\s*:\s*(.*)$")
 
 # Decisions: the unattended-mode sweep, D1..Dn. "->" and "→" both accepted.
 _DECISION_RE = re.compile(r"^D([0-9]+)\s*:\s*(.*?)\s*(?:->|→)\s*(.*?)\s*\(source:\s*(.*)\)\s*$")
+# A decision's optional trailing "[checked: <argv>]" hint, right after its source's
+# closing ")": the command that shows the decision's claim about existing code holds.
+# The last such hint counts; "[checked:" anywhere else outside a code span is misplaced.
+_CHECKED_TAIL_RE = re.compile(r"\)\s*\[checked:", re.IGNORECASE)
+_CHECKED_BODY_RE = re.compile(r"\s*(.*)\]\s*$", re.DOTALL)
+_CHECKED_ANY_RE = re.compile(r"\[checked:", re.IGNORECASE)
+_CODE_SPAN_RE = re.compile(r"`([^`]+)`")
+# A backticked span a decision cites is a name when it is one identifier, kebab-case
+# word or CLI flag, optionally dotted (`module.function`). Spans with spaces, slashes,
+# brackets or quotes are code or prose, not names. The search string is the last dotted
+# part, or the whole dotted name when that part is shorter than CITED_PART_MIN (so
+# `spec_lint.py` searches for "spec_lint.py", not "py"); a name shorter than
+# CITED_PART_MIN in all is skipped, because it matches by accident.
+_CITED_NAME_RE = re.compile(r"^-{0,2}[A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+)*$")
+CITED_PART_MIN = 3
 
 # Sections that must exist but are allowed to have an empty body.
 MAY_BE_EMPTY = frozenset({"Open questions"})
@@ -500,16 +530,97 @@ def _parse_iterations(sections):
             if m]
 
 
+def split_checked(bullet):
+    """(head, raw) for a Decisions bullet: raw is the text of its trailing
+    "[checked: <argv>]" hint (the last one that follows a ")"), head the bullet without
+    it; (bullet, None) when it has no such hint."""
+    for m in reversed(list(_CHECKED_TAIL_RE.finditer(bullet))):
+        body = _CHECKED_BODY_RE.fullmatch(bullet, m.end())
+        if body:
+            return bullet[:m.start() + 1], body.group(1).strip()
+    return bullet, None
+
+
 def _parse_decisions(sections):
     good, bad = [], []
     for b in _section_bullets(sections, "Decisions"):
-        m = _DECISION_RE.match(b)
+        head, checked = split_checked(b)
+        m = _DECISION_RE.match(head)
         if not m:
             bad.append(b)
             continue
         good.append({"id": "D%s" % m.group(1), "question": m.group(2).strip(),
-                     "answer": m.group(3).strip(), "source": m.group(4).strip()})
+                     "answer": m.group(3).strip(), "source": m.group(4).strip(),
+                     "checked": checked})
     return good, bad
+
+
+def cited_names(decision):
+    """The names a decision cites in backticks in its question and answer (not its
+    source), in order, each once, as (cited, search) pairs: search is the string the
+    checked rule looks for in tracked code."""
+    out = OrderedDict()
+    for text in (decision["question"], decision["answer"]):
+        for span in _CODE_SPAN_RE.findall(text):
+            if span in out or not _CITED_NAME_RE.match(span):
+                continue
+            last = span.rsplit(".", 1)[-1]
+            search = last if len(last) >= CITED_PART_MIN else span
+            if len(search.lstrip("-")) >= CITED_PART_MIN:
+                out[span] = search
+    return list(out.items())
+
+
+def _git_out(repo, *args):
+    """stdout of a local git command as text, or None when git fails or is missing
+    (exit 1 of git grep, no match, is None too)."""
+    try:
+        r = subprocess.run(["git", "-C", repo, *args], capture_output=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return r.stdout.decode("utf-8", "replace") if r.returncode == 0 else None
+
+
+def tracked_code_hits(path, searches):
+    """{search: [file, ...]} for each search string found with `git grep -F` in a tracked
+    file of the git repository that holds path, other than path itself and other than
+    Markdown (.md, .markdown). {} when path is not in a git repository."""
+    start = os.path.dirname(os.path.abspath(path)) or "."
+    top = _git_out(start, "rev-parse", "--show-toplevel")
+    if not top or not top.strip():
+        return {}
+    root = top.strip()
+    own = os.path.relpath(os.path.realpath(path), os.path.realpath(root)).replace(os.sep, "/")
+    hits = {}
+    for search in dict.fromkeys(searches):
+        out = _git_out(root, "grep", "-F", "-I", "-l", "-z", "-e", search)
+        files = [f for f in (out or "").split("\0") if f and f != own
+                 and not f.lower().endswith((".md", ".markdown"))]
+        if files:
+            hits[search] = files
+    return hits
+
+
+def checked_decision_issues(spec, path):
+    """The checked rule (--unattended, CLI): one issue per decision with no
+    [checked: <argv>] hint that cites, in backticks, a name found in tracked code."""
+    todo = [(d, cited_names(d)) for d in spec["decisions"] if d["checked"] is None]
+    todo = [(d, names) for d, names in todo if names]
+    if not todo:
+        return []
+    hits = tracked_code_hits(path, [s for _, names in todo for _, s in names])
+    issues = []
+    for d, names in todo:
+        found = [(cited, s) for cited, s in names if s in hits]
+        if not found:
+            continue
+        issues.append(
+            "%s cites %s, found in tracked code (%s), with no [checked: <argv>] hint; "
+            "add one after its source: a command that shows the claim holds, run with "
+            "forge.py gate-plan --time --cmd" % (
+                d["id"], ", ".join(code(c) for c, _ in found),
+                ", ".join(dict.fromkeys(hits[s][0] for _, s in found))))
+    return issues
 
 
 def _reaches_outcome(start_id, parent_of):
@@ -1041,11 +1152,16 @@ def _after_cycle(after):
     return any(color[n] == WHITE and visit(n) for n in after)
 
 
-def lint(text, mode="light", durable=None):
+def lint(text, mode="light", durable=None, path=None):
     """Return the (deterministic, ordered) list of issue strings; [] = clean.
 
     durable is None, or a parse_ontology_file() result: the durable ontology that
     the spec's USE bullets import from (rule O6). Its own issues come first.
+
+    path is None, or the spec's file path: with it, "unattended" also runs the
+    checked rule (5g) against the git repository that holds the spec. Without it
+    (the default) no git command runs, so callers that pass only text get the same
+    issues as before the rule existed.
 
     mode is one of:
       "light"      -- (default, backward compatible) Constrain + Anchor rules
@@ -1207,6 +1323,29 @@ def lint(text, mode="light", durable=None):
             issues.append("acceptance criterion [cmd: ...] breaks the command rule (C6): "
                           "%s: '%s'" % (detail, ctext[:60]))
 
+    # 5g. [checked: ...] decision hints: trailing, parseable, non-empty, C6-clean (every
+    # mode). Whether a decision needs one is the checked rule, below (--unattended).
+    for d in spec["decisions"]:
+        prose = _CODE_SPAN_RE.sub("", " ".join((d["question"], d["answer"], d["source"])))
+        if _CHECKED_ANY_RE.search(prose):
+            issues.append("%s [checked: ...] must end the decision, after its "
+                          "(source: ...)" % d["id"])
+        raw = d["checked"]
+        if raw is None:
+            continue
+        hidden = hidden_chars(raw)
+        if hidden:
+            issues.append("%s [checked: ...] contains a hidden or control character %s"
+                          % (d["id"], ", ".join(hidden)))
+            continue
+        argv, why = command_argv(raw)
+        if why:
+            issues.append("%s [checked: ...] %s" % (d["id"], why))
+            continue
+        for detail in command_rule_violations(argv):
+            issues.append("%s [checked: ...] breaks the command rule (C6): %s"
+                          % (d["id"], detail))
+
     # 5d. ## Intake: one well-formed I<10 hex> id per bullet, at least one, no repeat.
     # The copy tripwire is not here: it is advisory (see tripwire_notes).
     for token in spec["malformed_intake"]:
@@ -1255,6 +1394,8 @@ def lint(text, mode="light", durable=None):
         issues += lint_converged(spec)
     if mode == "unattended":
         issues += lint_unattended(spec)
+        if path is not None:
+            issues += checked_decision_issues(spec, path)
 
     return issues
 
@@ -1690,7 +1831,7 @@ def main(argv):
     except OSError as exc:
         print("ERROR: cannot read %s: %s" % (path, exc), file=sys.stderr)
         return 2
-    issues = lint(text, mode=mode, durable=durable)
+    issues = lint(text, mode=mode, durable=durable, path=path)
     installed = installed_skill_findings(path)
     if mode == "unattended":
         issues += installed["stale"]  # an older installed skill refuses unattended work
