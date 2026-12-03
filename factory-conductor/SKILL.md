@@ -17,7 +17,7 @@ license: MIT
 compatibility: Requires a POSIX system (macOS or Linux; it does not start on Windows), Python 3.10+ (`python3`, `python`, `py -3` or `$SKILL_PYTHON`), stdlib only, git >= 2.31 and a harness that can dispatch subagents; the default PR step uses the gh CLI. Offline except the push and PR.
 metadata:
   author: dhanesh
-  version: "1.7.1"
+  version: "1.8.0"
   skill-contract: "1"
   tags: "factory,autonomy,conductor,skill-contract"
 ---
@@ -100,7 +100,14 @@ You MUST have all three before you run `conductor init`:
    `clauses` that is not a non-empty list of distinct `<feature>:C<n>` refs (n from 1, no
    leading zero) whose feature is in the task's `features`; one key without the other (the
    line names the missing key); and either key in a plan with no `verification` block. Null
-   is malformed for both keys. It reads no feature file for this check.
+   is malformed for both keys. It reads no feature file for this check. A task can also
+   carry `cells`: the `<Name>.<variant> x <surface>` ontology cells its requirement covers,
+   which spec-first-planning's `spec_to_tasks.py` writes from the spec's `[covers: …]` hints.
+   In the same pass `init` refuses (exit 2, one `FAIL: task <id> cells: <why>` line each, no
+   run directory and no branch) a `cells` that is not a non-empty list of distinct cells
+   (compared after collapsing whitespace; null is malformed), and `cells` in a plan with no
+   `verification` block, because no evidence gate would then check them. A task with no
+   `cells` key is not affected.
 2. **A grant that covers this plan.**
    `python3 "$SKILL_DIR/assets/contract_check.py" check-grant --root <repo> --action local_reversible --subject <plan path relative to the root>`
    exits 0 (`GRANT: COVERED`). The subject is what makes it this plan's grant.
@@ -180,8 +187,14 @@ Each step is one command. Read its output lines, not just the exit code.
    record at its `min_tier`) takes the same repair route; `tier-field-unreadable <field>`
    (the pinned plan's `min_tier` or `clauses` cannot be read) and `contract-changed <feature>`
    (in a tiered plan, the head changed a feature's `## Contract` against the run base) park
-   the task; any other reason dispatches a new verifier (the conductor has already
-   counted the dispatch). The reasons are listed in "The evidence gate" below.
+   the task; `cells-unreadable` (the pinned plan's `cells` for the task cannot be read)
+   parks it too; `cell-unproven <cell>` (no accepted record of a touched feature lists one
+   of the task's cells) dispatches a new verifier on the same head with no repair, because
+   cell evidence lives outside the repository; a verifier that cannot drive the cell
+   records a `fail` naming it, which takes the `evidence-failed` repair route; any other
+   reason dispatches a new verifier (the conductor has already counted the dispatch).
+   Each verifier redo counts against `max_repairs_per_task` for the task, and the redo
+   past it parks the task as `evidence_redo_exhausted`. The reasons are listed in "The evidence gate" below.
 8. **Merge.** `conductor merge <task>` needs a pass from both verify and review on the same
    pinned commit, and under the gate a passing evidence verdict on it too; it re-reads the
    evidence files and refuses (exit 2) when one was removed or altered since the verdict. It prints `MERGE: <task> <sha>`. A conflict prints
@@ -561,6 +574,31 @@ Report: Verdict: pass | fail, then one line per feature: <id> <evidence path> <o
 and one line per clause: <feature>:C<n> <tier> <proof path>.
 ```
 
+For a task whose pinned plan gives it `cells`, add this paragraph just before the Cleanup
+line, with one `- <cell>` line per cell where `<cells>` stands. A task with no `cells` gets
+the brief above unchanged.
+
+```text
+Cells: this task covers the cells below, each a <Name>.<variant> x <surface> cell of the
+spec's ontology.<cells>
+When you record a feature's evidence (not a --tier record), pass --cell <cell> once for
+each of these cells that you drove on that feature, because the gate rejects the task as
+cell-unproven for a cell that no passing record of its features lists. If you cannot
+drive a cell, record the feature that ought to drive it as a fail, with --observed naming
+the cell.
+```
+
+`conductor brief verifier <task> --plan <envelope> --base <ref> [--head <ref>] [--root <repo>]`
+prints this brief filled from the plan: the task id, the head sha (`--head` is `HEAD`
+unless you name the `<sha>`), `<skill>`, `<evidence_dir>`, `<predicate>`, `<min_tier>`,
+`<clauses>`, and the cell paragraph for a celled task. It fills `<features>` with the task's
+declared features only, not the features whose anchors the diff touches, so add those
+yourself. It leaves the worktree, root and verifier-id slots for you to fill, because only
+the dispatching session knows them. `--base` is accepted for symmetry with
+`brief reviewer`: it has to resolve to a commit, but the brief does not use it. Like
+`brief reviewer`, it needs no run and writes no file; it exits 2 for a plan with no
+`verification` block or a malformed `cells`, as well as for the reviewer brief's cases.
+
 ## The evidence gate
 
 A plan that carries a `verification` block (spec-first-planning writes it; the verify skill
@@ -594,7 +632,7 @@ with a task that names none.
    (`evidence-artifact-missing`, `evidence-artifact-altered`) and a passing result
    (`evidence-failed`);
 5. that instance's `doctor.json` for the same head is ok (`doctor-missing`, `doctor-red`);
-6. for a tiered task, last: its `min_tier` and `clauses`, read only from the pinned plan
+6. for a tiered task: its `min_tier` and `clauses`, read only from the pinned plan
    and not from `state.json` (`tier-field-unreadable <min_tier|clauses>` when a value cannot be
    read; it parks the task, because no executor can repair a pinned plan), and each clause,
    in `clauses` order, has a record at `min_tier` or stronger, in the order proved > bounded >
@@ -607,7 +645,29 @@ with a task that names none.
    and, for bounded and property, a caught mutant; it meets runtime through the feature's
    accepted `evidence.json`. The clause rule: a clause counts at any tier only when the
    feature's `## Contract` at the head defines it, so a clause the contract does not
-   define meets no tier and shows as `tier-below-required`.
+   define meets no tier and shows as `tier-below-required`;
+7. for a celled task, after every check above: its `cells`, read only from the pinned plan
+   and not from `state.json` (`cells-unreadable` when the value cannot be read; it parks the
+   task, because no executor can repair a pinned plan), and each cell, in plan order, is
+   listed in the `cells` of the accepted record of at least one touched feature
+   (`cell-unproven <cell>`, the first one missing; a new verifier on the same head with no
+   repair, as for the other verifier-side reasons). verification-skill-forge's
+   `record --cell` writes a record's `cells`; both sides are compared after collapsing
+   whitespace.
+
+Verifier redos are bounded: each verifier-side reject (`cell-unproven`, `evidence-missing`,
+`doctor-red` and the rest of the verifier-dispatch reasons) adds one to the task's redo
+count, which nothing resets, and the reject that takes it past `max_repairs_per_task` parks
+the task as `evidence_redo_exhausted` instead of dispatching. Each redo below the cap also
+spends one dispatch, so a spent `max_dispatches` parks the task with `budget_dispatches`
+first.
+
+Limits of the cell check. A record's cells are the verifier's claim, as its `observed`
+text is: the gate checks that a cell is listed, not that the verifier drove it. Per touched
+feature only one record counts, the first passing record by this verifier at the head in
+instance-name order; cells listed by a second record of the same feature under another
+instance name are not combined with it, so record every cell a feature drove in one
+record.
 
 `merge` re-checks the grant and re-reads the records. A commit after the verdict (a
 rebase, a backdoor) moves the branch past the proven head, so `merge` clears the review and
@@ -706,7 +766,9 @@ change rather than worked around in silence.
   secrets. `watch` stops it with `reentry_exhausted` once `max_reentries` agents have
   started.
 - **What parks a task.** An evidence verdict of `feature-unmapped`, `tier-field-unreadable`,
-  `contract-changed` or `evidence-diff-unreadable` parks it with that reason;
+  `contract-changed`, `evidence-diff-unreadable` or `cells-unreadable` parks it with that
+  reason; a verifier-side reject past `max_repairs_per_task` verifier redos (`cell-unproven`
+  among them) parks it with `evidence_redo_exhausted`;
   `tier-below-required` and `escape-hatch` do not park it but send it back as a repair,
   like `evidence-failed`. Repairs reaching `max_repairs_per_task` (2 by default) park it with
   `verify_red_after_repairs`; a dispatch it needs past `max_dispatches` parks it with

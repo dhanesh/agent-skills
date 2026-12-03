@@ -49,6 +49,8 @@ flowchart LR
 
 An arrow from A to B means A sends work or data to B. `==>` contract envelope, `-->` required, `--o` handoff (you start the next skill), `-.->` optional (only when installed). The map of all skills is in the [root README](../README.md#how-the-skills-fit-together).
 <!-- skill-graph:end -->
+**1.8.0.** A task can carry ontology `cells`. `init` refuses a malformed `cells` (`FAIL: task <id> cells: <why>`) and `cells` in a plan with no `verification` block. The evidence gate checks cells last. It rejects a task as `cell-unproven <cell>` when no accepted record of a touched feature lists the cell, and sends a new verifier to the same head, up to `max_repairs_per_task` redos (then the task parks as `evidence_redo_exhausted`). It parks a task as `cells-unreadable` when the pinned plan's `cells` cannot be read. A new command, `conductor brief verifier`, prints the verifier brief filled from the plan, with the task's cells and how to record them with `--cell`. A record's cells are the verifier's claim.
+
 **1.7.1.** A proof record does not count when the runtime `evidence.json` beside it lists it as an artifact. An older recorder copied an `--artifact` named `proof-*.json` there, so a copied fixture record could pass as a proof. SKILL.md now says what `uncaught` means: twice, the mutant run passed or failed without its failure signature.
 
 **1.7.0.** A proof tier now means more. A tier record counts only when its argv runs a runner of its tool (the runner table). The recorder runs each proof in a clean checkout of the committed head. In a tiered plan, `evidence` sends back a diff that adds a Rust escape hatch (`assume(`, `admit(`, `external_body`) as a repair (`escape-hatch <path>:<line>`), and parks a diff it cannot read (`evidence-diff-unreadable`). A clause counts only when the feature's `## Contract` defines it. `finish` re-runs each proved, bounded and property proof on the integration head and prints `INTEGRATION: <outcome> <task> proof <feature>:C<n>` for each one that did not pass (`fail`, `flaky`, `unavailable`, `stale-mutant`, `uncaught`). Only `fail` stops the run (`integration_red`). After `finish`, `ASSURANCE:` lines end with ` @<head>`, and the run result's `assurance` items carry `sha` and `proofs`. SKILL.md says what each tier proves and does not prove, and the reviewer brief asks the reviewer to search a Rust diff for the three escape-hatch tokens.
@@ -183,6 +185,18 @@ every command are in `references/ledger.md`. A project without the budget file s
   Identities are the agent ids the conductor session passes, so writer ≠ verifier holds as
   far as that session is honest; the same-user residuals below still apply. A plan without
   the block runs as before, and `status` says `evidence_gate=off`.
+- **Cells are checked, but they are a claim.** A task in a gated plan can carry `cells`:
+  the ontology cells (`<Name>.<variant> x <surface>`) that its requirement covers.
+  spec-first-planning writes them. `init` refuses a malformed list, and a list in a plan
+  with no `verification` block. The verifier brief lists the cells (`conductor brief
+  verifier` prints it), and the verifier passes `--cell` for each cell it drove. `evidence`
+  rejects a task as `cell-unproven <cell>` when no accepted record of a touched feature
+  lists a cell. That sends a new verifier to the same head, with no repair. It parks the
+  task as `cells-unreadable` when it cannot read the pinned `cells`. Verifier redos are
+  limited by `max_repairs_per_task`. Past that limit, the task parks as
+  `evidence_redo_exhausted`. A record's cells are the verifier's claim, as its observed text
+  is: the gate does not check that the verifier drove them. Only one record counts for
+  each feature, so cells in a second record of the same feature are not combined.
 - **Fan-out is partitioned first.** `init` records which tasks may run side by side before
   anything is dispatched: tasks that share files or a feature, or, under the gate, whose
   files are unknown, run one after the other. `conductor trail` prints the per-task
