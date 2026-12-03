@@ -36,8 +36,10 @@ matrix cells a requirement covers, 2.9.0) is stripped from the title like
 "[where: ...]" is, and its cells are appended to the task's FIRST verify step as
 " Covers: <cell>, <cell>." (in hint order, duplicates dropped), so the reviewer
 sees which cells the task must prove. A hint inside an inline code span is prose
-and is left alone. The task-plan/v1 schema is unchanged: the cells live only in
-the verify text. A spec with no hint derives a byte-identical plan.
+and is left alone. Since 2.11.0 the same cells are also the task's optional
+"cells" list (canonical "<Name>.<variant> x <surface>", single spaces) in --json
+and in the task-plan/v1 envelope; a task with no hint has no "cells" key, so a
+spec with no hint derives a byte-identical plan.
 
 An optional trailing "[cmd: <argv>]" hint on an acceptance criterion (see
 spec_lint.py) is split off the step's text and becomes that verify step's
@@ -97,7 +99,7 @@ import ontology_grammar  # noqa: E402  ([covers: ...] hint parser, same dir)
 
 TASK_PLAN_KIND = "https://github.com/dhanesh/agent-skills/skill-contract/task-plan/v1"
 SKILL_NAME = "spec-first-planning"
-SKILL_VERSION = "2.10.0"  # keep in step with SKILL.md metadata.version (a unit test checks)
+SKILL_VERSION = "2.11.0"  # keep in step with SKILL.md metadata.version (a unit test checks)
 USAGE = ("usage: spec_to_tasks.py <spec.md> [--json] [--waves] [--envelope <repo-root>] "
          "| <spec.md> --allowlist <file>")
 ALLOWLIST_FAIL_EXIT = 3
@@ -106,13 +108,19 @@ NO_COMMAND = "(no command)"
 WHERE_RE = re.compile(r"\s*\[where:\s*" + spec_lint.NESTED_VALUE + r"\]", re.IGNORECASE)
 
 
-def _covers_suffix(rtext):
-    """' Covers: <cell>, <cell>.' for a requirement's [covers: ...] cells, or '' with none.
+def _covered_cells(rtext):
+    """A requirement's [covers: ...] cells in canonical form ('<Name>.<variant> x
+    <surface>', single spaces), in hint order with duplicates removed.
 
-    Uses ontology_grammar.parse_covers (which skips inline code spans); an entry that is
-    not a cell is dropped here — spec_lint's rule O2 reports it."""
+    Uses ontology_grammar.parse_covers (which skips inline code spans and folds runs of
+    whitespace); an entry that is not a cell is dropped here — spec_lint's rule O2
+    reports it."""
     cells, _ = ontology_grammar.parse_covers(rtext)
-    names = list(dict.fromkeys("%s.%s x %s" % c for c in cells))
+    return list(dict.fromkeys("%s.%s x %s" % c for c in cells))
+
+
+def _covers_suffix(names):
+    """' Covers: <cell>, <cell>.' for a task's canonical cells, or '' with none."""
     return " Covers: %s." % ", ".join(names) if names else ""
 
 
@@ -226,8 +234,10 @@ def derive_plan(text):
         rid = "R%d" % num
         pairs = crit_by_req.get(num, [])
         steps = [text for text, _, _ in pairs]
+        # One parse feeds both the verify text and the `cells` field, so they agree.
+        cells = _covered_cells(rtext)
         if steps:
-            steps[0] = _with_covers(steps[0], _covers_suffix(rtext))
+            steps[0] = _with_covers(steps[0], _covers_suffix(cells))
         if not steps:
             coverage[rid] = []
             uncovered.append(rid)
@@ -258,6 +268,7 @@ def derive_plan(text):
                 "_parallel_safe": spec["parallel_safe"].get(num, False),
                 "_min_tier": spec["tiers"].get(num),
                 "_clauses": spec["clauses"].get(num, []),
+                "_cells": cells,
             }
         )
         coverage[rid] = ["T%d" % tnum]
@@ -292,8 +303,8 @@ def derive_plan(text):
 def _proof_fields(t):
     """The runtime-proof keys a task carries, only when its requirement had the hints:
     `features`, `predicate`, `independence` ("parallel-safe", or the task ids it
-    depends on), `min_tier` ([tier: ...]) and `clauses` ([contract: ...]). A spec
-    without them derives byte-identical plans."""
+    depends on), `min_tier` ([tier: ...]), `clauses` ([contract: ...]) and `cells`
+    ([covers: ...], 2.11.0). A spec without them derives byte-identical plans."""
     out = {}
     if t["_features"]:
         out["features"] = list(t["_features"])
@@ -307,6 +318,8 @@ def _proof_fields(t):
         out["min_tier"] = t["_min_tier"]
     if t["_clauses"]:
         out["clauses"] = list(t["_clauses"])
+    if t.get("_cells"):
+        out["cells"] = list(t["_cells"])
     return out
 
 
@@ -435,6 +448,15 @@ def payload_errors(payload):
                     isinstance(c, str) and spec_lint._CLAUSE_REF_RE.fullmatch(c) for c in cl)):
                 errs.append("tasks[%d].clauses must be a non-empty list of <feature>:C<n> "
                             "strings, n from 1 with no leading zero" % i)
+        if "cells" in t:
+            ce = t.get("cells")
+            if not (isinstance(ce, list) and ce and all(
+                    isinstance(c, str) and ontology_grammar.parse_cell(c) is not None
+                    and c == "%s.%s x %s" % ontology_grammar.parse_cell(c) for c in ce)
+                    and len(set(ce)) == len(ce)):
+                errs.append("tasks[%d].cells must be a non-empty list of distinct canonical "
+                            "'<Name>.<variant> x <surface>' strings (single spaces); "
+                            "recompile the plan from the spec's [covers: ...] hints" % i)
         verify = t.get("verify")
         if not (isinstance(verify, list) and verify):
             errs.append("tasks[%d].verify must be a non-empty list" % i)

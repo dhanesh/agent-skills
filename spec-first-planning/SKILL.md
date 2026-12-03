@@ -17,7 +17,7 @@ license: MIT
 compatibility: Requires Python 3.10+ (`python3`, `python`, `py -3` or `$SKILL_PYTHON`), stdlib only, and a POSIX-like shell; fully offline, no network.
 metadata:
   author: dhanesh
-  version: "2.10.0"
+  version: "2.11.0"
   skill-contract: "1"
   tags: "planning,spec,requirements,acceptance-criteria,task-decomposition,verification,coverage"
 ---
@@ -79,7 +79,8 @@ kinds? (backends, adapters, proxies, principal kinds, tenants, providers, entry 
 config surfaces). If no, the `## Ontology` section is the single bullet `- none`. If yes,
 write its TERM, VARSET, NA, INV and STD bullets, then the requirements that cover them, each
 with a `[covers: <Name>.<variant> x <surface>, ...]` hint; `spec_lint.py` fails an uncovered
-cell or an invariant with no requirement (rules O1 to O6, every mode). When the repo has
+cell or an invariant with no requirement (rules O1 to O6, every mode). `spec_to_tasks.py`
+writes a covered requirement's cells into its task's `cells` list. When the repo has
 `docs/ontology.md`, import its owner-approved terms with `- USE <Name>` bullets rather than
 redefining them, and pass `--ontology docs/ontology.md` to `spec_lint.py` (rule O6). Grammar
 and rules: `references/spec-format.md`, "Ontology section" and "Importing from a durable
