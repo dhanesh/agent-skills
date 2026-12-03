@@ -46,6 +46,13 @@
             "minItems": 1,
             "items": {"type": "string", "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*:C[1-9][0-9]*$"}
           },
+          "cells": {
+            "type": "array",
+            "description": "Optional: the ## Ontology matrix cells this task's requirement covers (its [covers: ...] hint), in canonical form '<Name>.<variant> x <surface>' with single spaces, in hint order with no duplicates. Absent when the requirement has no hint.",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {"type": "string"}
+          },
           "verify": {
             "type": "array",
             "minItems": 1,

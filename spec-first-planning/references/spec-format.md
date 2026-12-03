@@ -192,8 +192,13 @@ than one cell, and more than one requirement can cover the same cell.
   `[where: ...]`.
 - `spec_to_tasks.py` adds the cells to the end of the task's first verify step
   as ` Covers: <cell>, <cell>.`, in hint order, with duplicates removed. The
-  reviewer then sees which cells the task must prove. The task-plan/v1 schema
-  does not change: the cells are only in the verify text.
+  reviewer then sees which cells the task must prove.
+- `spec_to_tasks.py` also puts the same cells in the task's `cells` list
+  (2.11.0), in `--json` output and in the task-plan/v1 envelope. Each cell is
+  in canonical form: `<Name>.<variant> x <surface>`, with single spaces. The
+  order is the hint order, and duplicates are removed. The task-plan/v1 schema
+  defines `cells` as an optional list of strings. A task with no hint has no
+  `cells` key, so its plan does not change.
 - A `[covers: ...]` inside an inline code span is prose, not a hint. Both tools
   ignore it, and it stays in the title.
 
@@ -423,7 +428,8 @@ TASKS_RESULT: PASS|FAIL (k/n requirements covered by m task(s))
 `features`, `predicate` and `independence` (`"parallel-safe"`, or the task ids of
 its `[after: ...]` hint) appear only when the requirement carried those hints. In the
 same way, `min_tier` (a string) appears only with a `[tier: ...]` hint and `clauses`
-(a list of `<feature>:C<n>` strings) only with a `[contract: ...]` hint. The
+(a list of `<feature>:C<n>` strings) only with a `[contract: ...]` hint, and
+`cells` (a list of canonical cells) only with a `[covers: ...]` hint. The
 plan payload gains `verification: {"skill": <path>}` when the spec has a
 `Verify skill:` line.
 `where` appears only when the requirement carried a `[where: ...]` hint;
