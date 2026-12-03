@@ -134,8 +134,19 @@ it from the repository" and still exits 0, except under --unattended, where it i
 a FAIL. An unknown comparison (no such ref, a version that does not parse) prints
 one NOTE and is never a finding; a current copy prints nothing.
 
+Survey (--survey, a planning tool): `--survey [--converged|--unattended] <root>` lints,
+in the given mode (light when neither flag is given), every tracked Markdown file of the
+git repository at <root> that has each of the headings `## Requirements`,
+`## Acceptance criteria`, `## Required truths` and `## Decisions` exactly once as a whole
+line, in path order. It prints "SURVEY: <path>: <line>" for each FAIL: or STALE: line of
+that spec (<path> relative to the repository top), then
+"SURVEY_RESULT: <s> spec(s), <f> with findings, <n> line(s)". It exits 0 whatever the
+lint results are, and 2 when <root> is not in a git repository. Run it on the base and
+the head of a change to a lint rule, and review each new line.
+
 Usage:
     python3 spec_lint.py [--converged|--unattended] [--ontology <file>] <spec.md>
+    python3 spec_lint.py --survey [--converged|--unattended] [--ontology <file>] <root>
     python3 spec_lint.py -h | --help      (prints usage, exits 0)
 
 Output: one "FAIL: ..." line per issue, one "STALE: ..." line per older installed
@@ -1928,7 +1939,80 @@ def installed_skill_findings(path):
 
 
 USAGE = ("usage: spec_lint.py [--converged|--unattended] <spec.md>\n"
-         "       spec_lint.py [--converged|--unattended] --ontology <file> <spec.md>")
+         "       spec_lint.py [--converged|--unattended] --ontology <file> <spec.md>\n"
+         "       spec_lint.py --survey [--converged|--unattended] [--ontology <file>] <root>")
+
+# The survey counts a tracked Markdown file as a spec only when it has each of these
+# headings exactly once, as a whole line.
+SURVEY_HEADINGS = ("## Requirements", "## Acceptance criteria", "## Required truths",
+                   "## Decisions")
+
+
+def lint_text(text, mode, durable, path):
+    """The single-spec CLI's report for text: (output lines, issue count). Output lines
+    are the FAIL, STALE, NOTE and WARN lines, then the LINT_RESULT line."""
+    issues = lint(text, mode=mode, durable=durable, path=path)
+    installed = installed_skill_findings(path)
+    if mode == "unattended":
+        issues += installed["stale"]  # an older installed skill refuses unattended work
+    out = ["FAIL: %s" % issue for issue in issues]
+    if mode != "unattended":
+        out += list(installed["stale"])
+    out += ["NOTE: %s" % note for note in tripwire_notes(text) + installed["notes"]]
+    out += ["WARN: %s" % warn for warn in ontology_warnings(text)]
+    if issues:
+        out.append("LINT_RESULT: FAIL (%d issue(s), mode=%s)" % (len(issues), mode))
+    else:
+        spec = parse_spec(text)
+        out.append("LINT_RESULT: PASS (%d requirement(s), %d acceptance criteria, mode=%s)"
+                   % (len(spec["requirements"]), len(spec["criteria"]), mode))
+    return out, len(issues)
+
+
+def is_survey_spec(text):
+    """True when text has each SURVEY_HEADINGS line exactly once."""
+    lines = [ln.rstrip() for ln in text.splitlines()]
+    return all(lines.count(h) == 1 for h in SURVEY_HEADINGS)
+
+
+def survey(root, mode, durable):
+    """--survey: lint every tracked spec of the git repository at root, in path order.
+    Prints one SURVEY line per FAIL or STALE line and a SURVEY_RESULT line. Exit 0
+    whatever the lint results are; 2 when root is not in a git repository."""
+    top = _git_out(root, "rev-parse", "--show-toplevel") if os.path.isdir(root) else None
+    if not top or not top.strip():
+        print("ERROR: %s is not in a git repository; pass the path of a directory inside "
+              "the repository whose specs you want to survey" % root, file=sys.stderr)
+        return 2
+    top = top.strip()
+    listed = _git_out(top, "ls-files", "-z")
+    if listed is None:
+        print("ERROR: git ls-files failed in %s; check that the repository is readable "
+              "and run the survey again" % top, file=sys.stderr)
+        return 2
+    paths = sorted(f for f in listed.split("\0")
+                   if f and f.lower().endswith((".md", ".markdown")))
+    specs = with_findings = lines = 0
+    for rel in paths:
+        full = os.path.join(top, rel)
+        try:
+            with open(full, encoding="utf-8") as f:
+                text = f.read()
+        except (OSError, UnicodeDecodeError):
+            continue  # a tracked file deleted or not UTF-8 in the work tree is no spec
+        if not is_survey_spec(text):
+            continue
+        specs += 1
+        out, _count = lint_text(text, mode, durable, full)
+        found = [ln for ln in out if ln.startswith(("FAIL: ", "STALE: "))]
+        for ln in found:
+            print("SURVEY: %s: %s" % (rel, ln))
+        if found:
+            with_findings += 1
+            lines += len(found)
+    print("SURVEY_RESULT: %d spec(s), %d with findings, %d line(s)"
+          % (specs, with_findings, lines))
+    return 0
 
 
 def main(argv):
@@ -1936,10 +2020,15 @@ def main(argv):
     if args and args[0] in ("-h", "--help"):
         print(USAGE)
         return 0
-    mode, onto_path = "light", None
-    while args and args[0] in ("--converged", "--unattended", "--ontology"):
+    mode, onto_path, surveying = "light", None, False
+    while args and args[0] in ("--converged", "--unattended", "--ontology", "--survey"):
         flag = args.pop(0)
-        if flag == "--ontology":
+        if flag == "--survey":
+            if surveying:
+                print(USAGE, file=sys.stderr)
+                return 2
+            surveying = True
+        elif flag == "--ontology":
             if onto_path is not None or not args:
                 print(USAGE, file=sys.stderr)
                 return 2
@@ -1962,34 +2051,18 @@ def main(argv):
                   "UTF-8 ontology file (the repo's docs/ontology.md)" % (onto_path, exc),
                   file=sys.stderr)
             return 2
+    if surveying:
+        return survey(path, mode, durable)
     try:
         with open(path, encoding="utf-8") as f:
             text = f.read()
     except OSError as exc:
         print("ERROR: cannot read %s: %s" % (path, exc), file=sys.stderr)
         return 2
-    issues = lint(text, mode=mode, durable=durable, path=path)
-    installed = installed_skill_findings(path)
-    if mode == "unattended":
-        issues += installed["stale"]  # an older installed skill refuses unattended work
-    for issue in issues:
-        print("FAIL: %s" % issue)
-    if mode != "unattended":
-        for stale in installed["stale"]:
-            print(stale)
-    for note in tripwire_notes(text) + installed["notes"]:
-        print("NOTE: %s" % note)
-    for warn in ontology_warnings(text):
-        print("WARN: %s" % warn)
-    if issues:
-        print("LINT_RESULT: FAIL (%d issue(s), mode=%s)" % (len(issues), mode))
-        return 1
-    spec = parse_spec(text)
-    print(
-        "LINT_RESULT: PASS (%d requirement(s), %d acceptance criteria, mode=%s)"
-        % (len(spec["requirements"]), len(spec["criteria"]), mode)
-    )
-    return 0
+    out, count = lint_text(text, mode, durable, path)
+    for ln in out:
+        print(ln)
+    return 1 if count else 0
 
 
 if __name__ == "__main__":
