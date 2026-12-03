@@ -4,7 +4,7 @@ tells the planner to run verification-skill-forge's `forge.py gate-plan` on the 
 envelope before the grant summary, to fix every FAIL first, to pass `--time` for a plain
 plan and report the slowest command, to write "not timed" for an intake or idea plan, and
 to write the not-installed line when forge is missing. SKILL.md and SKILL_VERSION carry
-the current version (2.12.0). Stdlib-only, offline, deterministic.
+the current version (2.13.0). Stdlib-only, offline, deterministic.
 
 Run standalone:  python3 spec-first-planning/assets/test_gate_plan_call.py
 """
@@ -19,7 +19,7 @@ SKILL = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import spec_to_tasks  # noqa: E402
 
-VERSION = "2.12.0"
+VERSION = "2.13.0"
 NOT_INSTALLED = "gate-plan not run: verification-skill-forge is not installed"
 
 

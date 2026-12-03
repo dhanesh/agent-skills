@@ -2,7 +2,7 @@
 """Doc tests for the feedback fixes (2.12.0, R6): SKILL.md, README.md and
 references/spec-format.md each describe the staleness check, the [checked: <argv>]
 decision hint and the version-pin check, and say to run each decision's checked command
-with forge.py gate-plan --time --cmd; SKILL.md and SKILL_VERSION carry 2.12.0, and the
+with forge.py gate-plan --time --cmd; SKILL.md and SKILL_VERSION carry the current version, and the
 lint rules the docs describe behave as described. Stdlib-only, offline, deterministic:
 nothing here reads installed skills, and nothing runs the CLI.
 
@@ -20,7 +20,7 @@ sys.path.insert(0, HERE)
 import spec_lint  # noqa: E402
 import spec_to_tasks  # noqa: E402
 
-VERSION = "2.12.0"
+VERSION = "2.13.0"
 DOCS = (("SKILL.md",), ("README.md",), ("references", "spec-format.md"))
 
 

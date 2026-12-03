@@ -99,7 +99,7 @@ import ontology_grammar  # noqa: E402  ([covers: ...] hint parser, same dir)
 
 TASK_PLAN_KIND = "https://github.com/dhanesh/agent-skills/skill-contract/task-plan/v1"
 SKILL_NAME = "spec-first-planning"
-SKILL_VERSION = "2.12.0"  # keep in step with SKILL.md metadata.version (a unit test checks)
+SKILL_VERSION = "2.13.0"  # keep in step with SKILL.md metadata.version (a unit test checks)
 USAGE = ("usage: spec_to_tasks.py <spec.md> [--json] [--waves] [--envelope <repo-root>] "
          "| <spec.md> --allowlist <file>")
 ALLOWLIST_FAIL_EXIT = 3
