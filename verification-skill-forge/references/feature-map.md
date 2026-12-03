@@ -17,6 +17,7 @@ duplicate or dead entry.
 - anchors: <path>[:<symbol>], … # source paths relative to the app root
 - constraints: <manifold>:<id>, …   # optional: anchored Manifold constraints it proves
 - trusted: <entry>, …           # optional: what the contract takes as given
+- cells: <Name>.<variant> x <surface>, …   # optional: the ontology cells the recipe can drive
 
 ## What it is
 ## How to reach it
@@ -81,6 +82,31 @@ are out of order (`C1` then `C3`), when a clause has no statement or a kind outs
 four above, or when a clause id does not occur as a whole word in the same feature's
 `## Proof` section (`C10` does not name `C1`). Each failure line names the feature file
 and the clause id. A feature file without a `## Contract` section lints as before.
+
+## Cells (optional)
+
+A cell is one case of a spec's ontology: a name, one of its variants and one surface,
+written `<Name>.<variant> x <surface>`. An example is `Note.untitled x api`. The optional
+`- cells:` header line lists, comma-separated, the cells that the feature's recipe can
+drive. Like the other header lines, it comes before the first `##`.
+
+- The name starts with a letter. It holds only letters, digits, `_` and `-`.
+- The variant runs from the first `.` to the first ` x `. It can hold a dot or a space.
+- The surface is the rest of the entry. It can hold ` x `, but not a comma, because a
+  comma separates the entries.
+- Do not put a cell in backticks.
+
+Forge compares cells in their canonical form. To get it, forge changes each run of
+whitespace, tabs included, to one space and removes the spaces after the `.` and at the
+ends. So `Note.untitled	x  api` and `Note.untitled x api` are the same cell.
+
+Lint fails a feature, and names the file and the entry, when:
+
+- an entry is not a cell (no ` x `, no `.`, a bad name, or an empty entry between commas);
+- an entry repeats a cell that the line already lists, after whitespace is normalised;
+- the `- cells:` line lists no cells. Remove the line when the feature drives no cell.
+
+A feature with no `- cells:` line lints as before.
 
 ## IDs and anchors
 
