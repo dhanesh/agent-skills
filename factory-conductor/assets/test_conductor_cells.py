@@ -186,6 +186,16 @@ class CellVerdict(CellGate):
         self.assertEqual(rc, 0, out + err)
         self.assertTrue(self.proven())
 
+    def test_cell_unproven_redos_are_bounded(self):
+        self.init([celled([A, B])])
+        _, sha = self.build()
+        self.record("notes-create", sha, cells=[A])
+        for _ in range(4):
+            self.evidence()
+        t = self.state().tasks["T1"]
+        self.assertEqual((t["status"], t["park_reason"], t["repairs"]),
+                         ("parked", "evidence_redo_exhausted", 0))
+
     def test_a_record_listing_every_cell_passes(self):
         self.init([celled([A, B])])
         _, sha = self.build()
