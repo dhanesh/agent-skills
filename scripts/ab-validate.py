@@ -365,6 +365,7 @@ SINCE_FEEDBACK_FIXES = "522f2af"  # the ontology-chain run's feedback fixes: spe
 # --reverse <run base>..HEAD`, where the run base is factory/feedback-fixes-work (the spec
 # and the recipe prep): the merge of task T5. The run merges with merge commits, so the
 # hash stays the same on the way into main.
+SINCE_REPLAY_PINS = "cfdad76"  # replay-and-pins run: the T1 merge, its first commit off main.
 
 
 def _git_out(*args):
@@ -12916,6 +12917,306 @@ def check_feedback_fixes(old, new):
             since=SINCE_FEEDBACK_FIXES)
 
 
+# ── the replay-and-pins run (SINCE_REPLAY_PINS) ─────────────────────────────
+# Six changes of docs/factory/2026-12-04-replay-and-pins-spec.md, each probed in a scratch
+# repository or directory built at run time in a temp dir: spec_lint --survey (R1), an
+# escaped version pin (R2), a recipe pin (R3), the installed check in a repository whose
+# only branch is master (R4), the envelope's `critical` list (R5) and conductor init on an
+# unknown critical plan field (R6). The spec texts come from the candidate tree's tests
+# (read once, so both arms see the same text); only the tree under test differs. Every
+# probe points HOME and SPEC_LINT_SKILL_ROOTS at temp dirs, so no arm reads this
+# machine's installed skills, and none uses the network.
+_RP_FIXTURE = r"""
+from test_spec_lint import FULL
+from test_spec_pins import BASE_REQ
+from test_spec_critical import COVERS_VERIFIED
+CMD = " [cmd: {python} -m pytest -k rows]"
+assert CMD in FULL
+print(json.dumps({"full": FULL, "failing": FULL.replace(CMD, "", 1), "base_req": BASE_REQ,
+                  "covers_verified": COVERS_VERIFIED}))
+"""
+
+# One spec_lint run in a scratch repository. CFG: the branch, the files to commit, the
+# spec text (or null for none), the installed skills ({rel: text}) and the argv after
+# spec_lint.py; "<spec>" and "<repo>" in the argv name the spec file and the repository.
+_RP_LINT_PROBE = r"""
+import subprocess, shutil
+CFG = json.loads(%r)
+tmp = tempfile.mkdtemp(prefix="ab-rp-lint-")
+repo, home, inst = (os.path.join(tmp, d) for d in ("repo", "home", "installed"))
+for d in (repo, home, inst):
+    os.makedirs(d)
+env = dict(os.environ, HOME=home, GIT_CONFIG_NOSYSTEM="1", SPEC_LINT_SKILL_ROOTS=inst,
+           GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
+           GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid")
+def write(root, rel, text):
+    path = os.path.join(root, rel)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+def git(*a):
+    subprocess.run(["git", "-C", repo, *a], check=True, env=env, capture_output=True,
+                   timeout=30)
+git("init", "-q")
+git("checkout", "-q", "-b", CFG["branch"])
+for rel, text in CFG["files"].items():
+    write(repo, rel, text)
+spec = os.path.join(repo, "docs", "spec.md")
+if CFG["spec"] is not None:
+    write(repo, "docs/spec.md", CFG["spec"])
+git("add", "-A")
+git("commit", "-q", "-m", "scratch")
+for rel, text in CFG["installed"].items():
+    write(inst, rel, text)
+argv = [spec if a == "<spec>" else repo if a == "<repo>" else a for a in CFG["argv"]]
+r = subprocess.run([sys.executable, "-I", os.path.join(sys.path[0], "spec_lint.py"), *argv],
+                   capture_output=True, text=True, env=env, cwd=home, timeout=120)
+out = r.stdout.replace(os.path.realpath(tmp), "<tmp>").replace(tmp, "<tmp>")
+shutil.rmtree(tmp, ignore_errors=True)
+lines = out.splitlines()
+def starting(p):
+    return [ln for ln in lines if ln.startswith(p)]
+result = "none"
+for ln in starting("LINT_RESULT: "):
+    result = ln.split()[1]
+survey = starting("SURVEY_RESULT: ")
+print(json.dumps({"rc": r.returncode, "result": result, "fails": starting("FAIL: "),
+                  "recipes": starting("PIN-RECIPE: "), "notes": starting("NOTE: "),
+                  "stale": starting("STALE: "), "survey": starting("SURVEY: "),
+                  "survey_result": survey[-1] if survey else None,
+                  "usage": int(r.returncode == 2 and "usage:" in r.stderr.lower())}))
+"""
+
+_RP_RE_PIN = "RE = r'version:\\s*\"1\\.2\\.0\"'\n"   # the file text: RE = r'version:\s*"1\.2\.0"'
+_RP_RECIPE = ".claude/skills/x/features/scratch-tool.md"
+_RP_RECIPE_LINE = ('PIN-RECIPE: %s pins "1.2.0" for scratch; recipes are owner edits: ask '
+                   "the owner to update it" % _RP_RECIPE)
+_RP_DEMO_MD = ("---\nname: demo-skill\ndescription: test skill\nmetadata:\n  author: t\n"
+               "  version: %s\n---\n\n# demo-skill\n")
+_RP_MASTER_STALE = ("STALE: demo-skill installed 1.0.0 at <tmp>/installed/demo-skill is "
+                    "older than master 2.0.0; reinstall it from the repository")
+
+
+def replay_pins_fixture(tree):
+    """FULL, a copy failing one --unattended rule, BASE_REQ and COVERS_VERIFIED from
+    `tree`'s tests."""
+    return probe(tree, "spec-first-planning/assets", _RP_FIXTURE)
+
+
+def _rp_lint(tree, cfg):
+    full = dict({"branch": "main", "files": {}, "spec": None, "installed": {}}, **cfg)
+    return probe(tree, "spec-first-planning/assets", _RP_LINT_PROBE % json.dumps(full))
+
+
+def replay_pins_survey(tree, fx):
+    """--survey --unattended over a repository with one passing and one failing spec."""
+    return _rp_lint(tree, {"files": {"docs/a-pass.md": fx["full"],
+                                     "docs/b-fail.md": fx["failing"]},
+                           "argv": ["--survey", "--unattended", "<repo>"]})
+
+
+def _rp_bump_spec(fx):
+    req = fx["base_req"].replace(
+        "The export must include every row.",
+        "The export must include every row; scratch `SKILL.md` must carry 1.3.0 and every "
+        "pin of the old version must move with it. [where: scratch/SKILL.md]")
+    return fx["full"].replace(fx["base_req"], req)
+
+
+def _rp_bump(tree, fx, extra):
+    files = {"scratch/SKILL.md": _FF_PIN_SKILL_MD % "1.2.0",
+             "scratch/assets/tool.py": "print('hello')\n"}
+    files.update(extra)
+    return _rp_lint(tree, {"files": files, "spec": _rp_bump_spec(fx),
+                           "argv": ["--unattended", "<spec>"]})
+
+
+def replay_pins_escaped(tree, fx):
+    """R1 bumps scratch 1.2.0 to 1.3.0; a test file pins it as a regex, "1\\.2\\.0"."""
+    return _rp_bump(tree, fx, {"scratch/assets/test_pin.py": _RP_RE_PIN})
+
+
+def replay_pins_recipe(tree, fx):
+    """The same bump, with a tracked recipe that pins "1.2.0" and names scratch."""
+    return _rp_bump(tree, fx, {_RP_RECIPE: 'The scratch skill carries `version: "1.2.0"`.\n'})
+
+
+def replay_pins_master(tree, fx):
+    """A repository whose only branch is master holds demo-skill 2.0.0; 1.0.0 is installed."""
+    return _rp_lint(tree, {"branch": "master",
+                           "files": {"demo-skill/SKILL.md": _RP_DEMO_MD % "2.0.0"},
+                           "spec": fx["full"],
+                           "installed": {"demo-skill/SKILL.md": _RP_DEMO_MD % "1.0.0"},
+                           "argv": ["<spec>"]})
+
+
+# spec_to_tasks.py --envelope on a spec with a ## Verification section and a covers hint.
+_RP_CRITICAL_PROBE = r"""
+import subprocess, shutil
+SPEC = json.loads(%r)
+tmp = tempfile.mkdtemp(prefix="ab-rp-crit-")
+root, home = os.path.join(tmp, "root"), os.path.join(tmp, "home")
+os.makedirs(os.path.join(root, "docs"))
+os.makedirs(home)
+path = os.path.join(root, "docs", "spec.md")
+with open(path, "w", encoding="utf-8") as f:
+    f.write(SPEC)
+env = dict(os.environ, HOME=home, SPEC_LINT_SKILL_ROOTS=home)
+r = subprocess.run([sys.executable, "-I", os.path.join(sys.path[0], "spec_to_tasks.py"),
+                    path, "--envelope", root], capture_output=True, text=True, env=env,
+                   timeout=120)
+payload = None
+edir = os.path.join(root, ".skill-contract", "envelopes")
+names = sorted(os.listdir(edir)) if os.path.isdir(edir) else []
+if r.returncode == 0 and len(names) == 1:
+    with open(os.path.join(edir, names[0]), encoding="utf-8") as f:
+        payload = json.load(f)["predicate"]["payload"]
+shutil.rmtree(tmp, ignore_errors=True)
+print(json.dumps({"rc": r.returncode, "envelopes": len(names),
+                  "has_key": int(payload is not None and "critical" in payload),
+                  "critical": (payload or {}).get("critical")}))
+"""
+
+
+def replay_pins_critical(tree, fx):
+    return probe(tree, "spec-first-planning/assets",
+                 _RP_CRITICAL_PROBE % json.dumps(fx["covers_verified"]))
+
+
+# conductor init on a plan whose task carries future_hint and whose critical list names it.
+_RP_CONDUCTOR_PROBE = r"""
+import atexit, contextlib, io, shutil, subprocess
+_home = tempfile.mkdtemp(prefix="ab-rp-home-")
+atexit.register(shutil.rmtree, _home, True)
+os.environ["HOME"] = _home
+os.environ["SPEC_LINT_SKILL_ROOTS"] = _home
+import conductor as C
+from conductor_testkit import payload, repo, write_grant, write_plan_envelope
+root = repo()
+p = payload({"T1": ([], [{"text": "ok", "command": ["true"]}])})
+p["critical"] = ["tasks[].future_hint"]
+for t in p["tasks"]:
+    t["future_hint"] = "x"
+env = write_plan_envelope(root, plan=p)
+write_grant(root, env)
+before = subprocess.run(["git", "-C", root, "branch", "--format=%(refname:short)"],
+                        capture_output=True, text=True).stdout.split()
+out, err = io.StringIO(), io.StringIO()
+with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+    try:
+        rc = C.main(["init", "--plan", env, "--root", root])
+    except SystemExit as e:
+        rc = e.code if isinstance(e.code, int) else 1
+after = subprocess.run(["git", "-C", root, "branch", "--format=%(refname:short)"],
+                       capture_output=True, text=True).stdout.split()
+runs = os.path.join(root, ".skill-contract", "runs")
+print(json.dumps({"rc": rc, "version": getattr(C, "CONDUCTOR_VERSION", None),
+                  "fails": [ln for ln in err.getvalue().splitlines()
+                            if ln.startswith("FAIL: plan field")],
+                  "run": int("RUN:" in out.getvalue()),
+                  "run_dirs": len(os.listdir(runs)) if os.path.isdir(runs) else 0,
+                  "new_branches": sorted(set(after) - set(before))}))
+"""
+
+
+def replay_pins_conductor(tree):
+    return probe(tree, "factory-conductor/assets", _RP_CONDUCTOR_PROBE)
+
+
+_RP_FIELD_URL = ("https://github.com/dhanesh/agent-skills/blob/main/docs/skill-contract/"
+                 "task-plan-fields.md")
+
+
+def check_replay_pins(old, new):
+    s = "spec-first-planning"
+    fx = replay_pins_fixture(new)
+    if not _errored(fx):
+        a, b = replay_pins_survey(old, fx), replay_pins_survey(new, fx)
+        if not _errored(a, b):
+            row(s, "spec_lint --survey lists each spec's FAIL lines with totals",
+                "exit 2, usage error" if a["usage"] else "exit %d, %s" % (a["rc"],
+                                                                          a["survey_result"]),
+                "exit %d, %d SURVEY" % (b["rc"], len(b["survey"])),
+                a["usage"] == 1 and b["rc"] == 0 and len(b["survey"]) == 1
+                and b["survey"][0].startswith("SURVEY: docs/b-fail.md: FAIL: ")
+                and b["survey_result"] == "SURVEY_RESULT: 2 spec(s), 1 with findings, "
+                "1 line(s)",
+                "a scratch repository with one spec clean under --unattended and one that "
+                "drops a [cmd: ...] hint. The head lints both and prints one SURVEY line for "
+                "the failing spec and the totals; the baseline has no --survey and exits 2",
+                since=SINCE_REPLAY_PINS)
+        a, b = replay_pins_escaped(old, fx), replay_pins_escaped(new, fx)
+        if not _errored(a, b):
+            f = b["fails"]
+            row(s, "spec_lint --unattended FAILs an escaped version pin (\"1\\.2\\.0\")",
+                _ff_lint_shown(a), _ff_lint_shown(b),
+                a["rc"] == 0 and a["result"] == "PASS" and not a["fails"] and b["rc"] == 1
+                and b["result"] == "FAIL" and len(f) == 1
+                and "R1 bumps scratch/SKILL.md from 1.2.0 to 1.3.0" in f[0]
+                and "scratch/assets/test_pin.py" in f[0],
+                "R1 bumps scratch from 1.2.0 to 1.3.0 and a test file pins the old version "
+                "as the regex \"1\\.2\\.0\". The head counts the escaped form as a pin and "
+                "names the file; the baseline matches only the plain form and passes",
+                since=SINCE_REPLAY_PINS)
+        a, b = replay_pins_recipe(old, fx), replay_pins_recipe(new, fx)
+        if not _errored(a, b):
+            row(s, "spec_lint --unattended prints PIN-RECIPE for a recipe that pins a "
+                "bumped skill",
+                "%s, %d PIN-RECIPE" % (_ff_lint_shown(a), len(a["recipes"])),
+                "%s, %d PIN-RECIPE" % (_ff_lint_shown(b), len(b["recipes"])),
+                a["rc"] == 0 and a["result"] == "PASS" and a["recipes"] == []
+                and b["rc"] == 0 and b["result"] == "PASS" and not b["fails"]
+                and b["recipes"] == [_RP_RECIPE_LINE],
+                "the same bump, with a tracked recipe under .claude/skills/x/features/ that "
+                "pins \"1.2.0\" and names scratch. The head names the recipe and asks for an "
+                "owner edit, and still passes; the baseline says nothing, and the recipe "
+                "goes stale",
+                since=SINCE_REPLAY_PINS)
+        a, b = replay_pins_master(old, fx), replay_pins_master(new, fx)
+        if not _errored(a, b):
+            row(s, "installed check finds the default branch in a master-only repository",
+                "%d NOTE, %d STALE" % (len(a["notes"]), len(a["stale"])),
+                "%d NOTE, %d STALE" % (len(b["notes"]), len(b["stale"])),
+                len(a["notes"]) >= 1 and a["stale"] == [] and b["rc"] == 0
+                and b["notes"] == [] and b["stale"] == [_RP_MASTER_STALE],
+                "a repository whose only branch is master holds demo-skill 2.0.0, and "
+                "SPEC_LINT_SKILL_ROOTS holds 1.0.0. The head reads master and prints a STALE "
+                "line that names it; the baseline reads only origin/main and main and prints "
+                "a NOTE that it cannot check",
+                since=SINCE_REPLAY_PINS)
+        a, b = replay_pins_critical(old, fx), replay_pins_critical(new, fx)
+        if not _errored(a, b):
+            row(s, "spec_to_tasks --envelope writes the plan's critical list",
+                "absent" if not a["has_key"] else str(a["critical"]),
+                "absent" if not b["has_key"] else ",".join(b["critical"]),
+                a["rc"] == 0 and a["envelopes"] == 1 and a["has_key"] == 0
+                and b["rc"] == 0 and b["envelopes"] == 1
+                and b["critical"] == ["tasks[].cells", "verification"],
+                "a spec with a ## Verification section and a [covers: ...] hint. The head "
+                "writes critical = [tasks[].cells, verification] into the payload, so a "
+                "conductor that does not know a gate field refuses; the baseline writes no "
+                "critical key",
+                since=SINCE_REPLAY_PINS)
+    a, b = replay_pins_conductor(old), replay_pins_conductor(new)
+    if not _errored(a, b):
+        f = b["fails"]
+        row("factory-conductor", "init refuses a plan whose critical list names an unknown "
+            "field",
+            "exit %d, %d FAIL, %d run dir" % (a["rc"], len(a["fails"]), a["run_dirs"]),
+            "exit %d, %d FAIL, %d run dir" % (b["rc"], len(f), b["run_dirs"]),
+            a["rc"] == 0 and a["run"] == 1 and a["fails"] == [] and b["rc"] == 2
+            and b["run"] == 0 and b["run_dirs"] == 0 and b["new_branches"] == []
+            and len(f) == 1
+            and f[0].startswith("FAIL: plan field tasks[].future_hint is critical and "
+                                "unknown to factory-conductor %s; " % b["version"])
+            and _RP_FIELD_URL in f[0],
+            "a task carries future_hint and the plan's critical list names "
+            "tasks[].future_hint. The head refuses with exit 2, the registry link and a "
+            "reinstall hint, and leaves no run directory or branch; the baseline ignores "
+            "the field and starts the run",
+            since=SINCE_REPLAY_PINS)
+
+
 def main():
     if "--self-test" in sys.argv[1:]:
         return self_test()
@@ -13058,6 +13359,7 @@ def main():
         check_gate_plan(old, REPO)
         check_ontology_chain(old, REPO)
         check_feedback_fixes(old, REPO)
+        check_replay_pins(old, REPO)
         if report_dir:
             # The evals need the baseline tree, so they run before it is removed.
             import ab_report
