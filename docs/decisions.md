@@ -145,3 +145,4 @@ sections; this file is the cross-spec log.
 - Agent's proposal: fix 2 goes in an attended prep commit, as D3 did last run. Its hints change the expected results of 4 `spec-hints` recipe steps, and recipes are owner edits.
 - Owner, after a coupling question: "add both fixes to this run". (1) The staleness check reads the default branch from `origin/HEAD` before `main`. (2) The conductor reports plan fields it does not know.
 - Owner, "Registry + critical list": a task-plan field registry doc that links to GitHub. The conductor WARNs on an unknown task field with the registry link and an update command. The planner writes a `critical` list of gate fields, and the conductor refuses an unknown critical field.
+- 2026-12-04: the owner applied the recipe patch (5265274) and answered "yes, ping me when the PR is open" to the grant summary. Grant autonomy-grant-v1-20261203T190313Z-626f0c expires 2026-12-08 05:30 UTC.
