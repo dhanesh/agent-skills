@@ -37,9 +37,10 @@ python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name sh-plan 
   python3 spec-first-planning/assets/spec_to_tasks.py --json docs/factory/2026-10-22-proof-tiered-verification-spec.md
 ```
 
-Expect exit 0 from both: one `WARN: spec has no '## Ontology' section — ...` line (the
-proof-tiers spec has no such section) and `LINT_RESULT: PASS (... mode=unattended)`,
-then a JSON object
+Expect exit 1 from `sh-lint`: the two checked-rule lines ``FAIL: D9 cites `tier-below-required`, found in tracked code (factory-conductor/assets/conductor.py), with no [checked: <argv>] hint; add one after its source: a command that shows the claim holds, run with forge.py gate-plan --time --cmd`` and ``FAIL: D11 cites `external_body`, found in tracked code (factory-conductor/assets/conductor.py), with no [checked: <argv>] hint; add one after its source: a command that shows the claim holds, run with forge.py gate-plan --time --cmd``, one
+`WARN: spec has no '## Ontology' section — ...` line (the
+proof-tiers spec has no such section) and `LINT_RESULT: FAIL (2 issue(s), mode=unattended)`.
+Expect exit 0 from `sh-plan`: a JSON object
 with `tasks`, `coverage` and `uncovered`. Every task carries `features`, `predicate` and
 `independence`, `coverage` maps every requirement to a task, and `uncovered` is `[]`. No
 title keeps a hint (`[where:`, `[feature:`, `[proof:`, `[after:`, `[parallel-safe]`).
@@ -69,7 +70,8 @@ python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name sh-lone-
 Expect exit 1, the line `FAIL: R2 has a [tier: ...] hint but no [contract: ...] hint`
 and `LINT_RESULT: FAIL`. Add ` [contract: notes-create:C0]` after the tier and lint
 again: expect exit 1 and `FAIL: R2 [contract: ...] has a malformed entry
-'notes-create:C0'`. Change `C0` to `C1`: expect exit 0 and `LINT_RESULT: PASS`. If R2
+'notes-create:C0'`. Change `C0` to `C1` (`sh-lone-tier-c1`): expect exit 1, only the same two checked-rule
+lines as `sh-lint` and `LINT_RESULT: FAIL (2 issue(s), mode=unattended)`. If R2
 already has a tier or contract hint, pick a requirement that has neither.
 
 ### The ontology section and its cells
@@ -131,9 +133,11 @@ check for the heading with `^## Ontology$`, never with a substring match. Then:
 - `sh-onto-na`: exit 0 and `LINT_RESULT: PASS (16 requirement(s), 20 acceptance criteria, mode=light)`.
 - `sh-onto-bad`: exit 1, `FAIL: O1: Ontology bullet 'TERM Backend a storage engine': is
   malformed ...` and `LINT_RESULT: FAIL (1 issue(s), mode=light)`.
-- `sh-onto-none`: exit 0 and `LINT_RESULT: PASS (... mode=unattended)`, with no `WARN` line.
-- `sh-onto-absent`: exit 0, one `WARN: spec has no '## Ontology' section — ...` line and
-  `LINT_RESULT: PASS (... mode=unattended)`.
+- `sh-onto-none`: exit 1, the two checked-rule lines ``FAIL: D18 cites `ontology_proposals.py`, found in tracked code (bug-autopsy/assets/ontology_proposals.py), with no [checked: <argv>] hint; add one after its source: a command that shows the claim holds, run with forge.py gate-plan --time --cmd`` and ``FAIL: D22 cites `missing-call`, `phantom-call`, `diagram-drift`, `readme-drift`, found in tracked code (scripts/test_skill_audit.py), with no [checked: <argv>] hint; add one after its source: a command that shows the claim holds, run with forge.py gate-plan --time --cmd``, and
+  `LINT_RESULT: FAIL (2 issue(s), mode=unattended)`, with no `WARN` line.
+- `sh-onto-absent`: exit 1, the same two checked-rule lines, one
+  `WARN: spec has no '## Ontology' section — ...` line and
+  `LINT_RESULT: FAIL (2 issue(s), mode=unattended)`.
 - `sh-onto-plan`: exit 0. The script after it prints one line only, for `T1`: its
   `cells` are `['Backend.memory x listing', 'Backend.memory x reopen', 'Backend.file x listing']`
   (canonical cells, single spaces, hint order), `False` (its title holds no `[covers:`),
@@ -251,6 +255,8 @@ python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name sf-bump 
 (`sf-bump-listed`): exit 0. Set `demo-skill/SKILL.md` to 2.11.0 and lint the first
 `bump.md` again (`sf-bump-done`): no version-pin finding. Before R4: `sf-bump` exits 0
 with `LINT_RESULT: PASS (13 requirement(s), 18 acceptance criteria, mode=unattended)`.
+
+Expected results of sh-lint, sh-lone-tier-c1, sh-onto-none and sh-onto-absent changed for the checked rule (owner ruling 2026-12-03, feedback-fixes run, T3).
 
 ## Proof
 
