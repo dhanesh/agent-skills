@@ -21,6 +21,7 @@ visible before the run.
 
 ```sh
 python3 "$SKILL_DIR/assets/forge.py" gate-plan <plan envelope> [--root <repo>] [--base <ref>] [--time [--cap <s>]]
+python3 "$SKILL_DIR/assets/forge.py" gate-plan --time --cmd <command> [--cmd <command> ...] [--root <repo>] [--base <ref>] [--cap <s>]
 ```
 
 | Flag | Default | Meaning |
@@ -29,6 +30,7 @@ python3 "$SKILL_DIR/assets/forge.py" gate-plan <plan envelope> [--root <repo>] [
 | `--base` | `HEAD` | The commit to read the feature map from. gate-plan does not read the map from the working tree. |
 | `--time` | off | Also run and time each distinct verify command. |
 | `--cap` | 600 s | The seconds before `--time` stops a command. Use it only with `--time`. |
+| `--cmd` | none | A command to time with no plan. Repeat it for more commands. Use it in place of the plan argument, and only with `--time`. See "Timing commands with `--cmd`". |
 
 The default cap, 600 s, is the same value as factory-conductor's `VERIFY_TIMEOUT`.
 `test_gate_plan_time.py` keeps the two values equal when `conductor.py` is in the same
@@ -99,6 +101,37 @@ FAIL.
 approved the commands of such a plan to run. Run gate-plan without `--time` on that plan
 to get the static findings.
 
+## Timing commands with `--cmd`
+
+`--time --cmd <command>` times commands that are not in a plan. The intended use is the
+`[checked: <argv>]` command of a spec decision: spec-first-planning's unattended mode runs
+each one this way and records its exit code in the grant summary.
+
+```sh
+python3 "$SKILL_DIR/assets/forge.py" gate-plan --time --cmd 'git grep -n parse_cell' --cmd '{python} -m unittest -q'
+```
+
+- gate-plan splits each `--cmd` string into words with shlex, as spec-first-planning's
+  `spec_lint` splits a `[cmd: ...]` hint.
+- Each command goes through the same steps as a plan's commands: the C6 command rule, the
+  `{python}` substitution, the temporary clone of `--base`, the cap and the kill of the
+  process group.
+- There is no task, so the task column prints `-`:
+  `TIME: - <seconds>s <command> (exit <n>)`. A command that reaches the cap gives
+  `FAIL: - <command> did not finish inside <cap> s`.
+- The exit status of the command is shown, so you can read it and record it. A non-zero
+  exit does not make the run FAIL.
+- Only two things give a FAIL: a command that reaches the cap, and a command that breaks
+  the skill-contract command rule (C6). For example, `--cmd /bin/true` gives
+  `FAIL: - /bin/true breaks the skill-contract command rule (C6): ...; not run`, because
+  the first word is an absolute path. Write `true` or `{python}` instead.
+- A command with a `{skill_dir}` placeholder gets the WARN "not timed".
+- No static check runs, because there is no plan and no feature map to compare.
+
+These are unreadable input (exit 2): `--cmd` together with a plan argument, `--cmd`
+without `--time`, a `--cmd` that is empty, and a `--cmd` that shlex cannot split (for
+example, an unclosed quote).
+
 ## Result and exit codes
 
 The last line is `GATE_PLAN: PASS (<n> findings)` or `GATE_PLAN: FAIL (<n> findings)`.
@@ -113,7 +146,9 @@ The count includes WARN lines, so a PASS can have findings.
   `verification.skill` that is not a path in the repository, a `--base` that
   is not a commit, no feature map at `--base`, `--cap` without `--time`, a cap that is not
   above 0, a clone that git cannot make, a `TMPDIR` inside the repository, and `--time` on
-  an intake or idea plan.
+  an intake or idea plan. With `--cmd`, the causes also include `--cmd` with a plan
+argument, `--cmd` without `--time`, and a `--cmd` that is empty or that shlex cannot
+split.
 
 ## Limits
 
@@ -129,5 +164,6 @@ The count includes WARN lines, so a PASS can have findings.
 ## Who runs it
 
 spec-first-planning's unattended mode is the intended caller: it runs gate-plan on the
-plan envelope before it shows the grant summary. factory-conductor does not run gate-plan
+plan envelope before it shows the grant summary. It also runs each decision's `[checked: ...]` command with `--time --cmd`.
+factory-conductor does not run gate-plan
 and does not read its result.
