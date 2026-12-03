@@ -48,9 +48,11 @@ references/spec-template.md. This linter enforces the mechanical half of
       dotted part) than the `metadata.version` the SKILL.md holds now. Each file under
       the skill's directory (tracked, or untracked and not ignored; binary files
       skipped) that holds the current version as a quoted string ("2.11.0" or
-      '2.11.0') and is in no requirement's where list fails, and the FAIL line names
-      the requirement, the version and each file. A target that is not newer, a
-      SKILL.md with no version and a spec outside a git repository get no finding.
+      '2.11.0'), or as a quoted string with each dot written as `\\.` or `\\\\.`
+      ("2\\.11\\.0" or '2\\\\.11\\\\.0', as a regex pin in a test writes it), and is
+      in no requirement's where list fails, and the FAIL line names the requirement,
+      the version and each file. A target that is not newer, a SKILL.md with no
+      version and a spec outside a git repository get no finding.
   O1. (ontology, 2.9.0) An optional `## Ontology` section holds the single
       bullet `- none`, or TERM, VARSET, NA, INV<n> and STD bullets parsed by
       ontology_grammar.py. A malformed bullet, an INV id gap or duplicate, a
@@ -124,9 +126,9 @@ for a requirement that bumps a skill's version.
 
 Installed-skill check (installed_check.py), every mode, CLI only: when the spec
 sits in a git repository, each installed skill whose frontmatter name matches a
-top-level skill directory of the default branch (`origin/main`, else `main`) is
-compared by `metadata.version`, numerically per dotted part. Installed skills are
-read from the user and plugin roots of contract_check.skill_roots, or from the
+top-level skill directory of the default branch (the target of `origin/HEAD`,
+then `origin/main`, `main`, `origin/master`, `master`) is compared by
+`metadata.version`, numerically per dotted part. Installed skills are read from the user and plugin roots of contract_check.skill_roots, or from the
 directories in SPEC_LINT_SKILL_ROOTS when it is set, never from inside the
 repository; an empty SPEC_LINT_SKILL_ROOTS turns the check off. An older copy
 prints "STALE: <name> installed <v> at <path> is older than <ref> <v>; reinstall
@@ -713,11 +715,22 @@ def skill_md_version(path):
     return None
 
 
+def pin_regex(version):
+    """A regex that finds version as a pin: a quoted string ("2.12.0" or '2.12.0') that
+    holds it, plain or with each dot written as `\\.` or `\\\\.` ("2\\.12\\.0",
+    '2\\\\.12\\\\.0'), as a regex pin in a test writes it. Digits on either side
+    inside the quotes do not match, so "11.2.0" is not a pin of 1.2.0."""
+    dot = r"(?:\\{0,2}\.)"
+    body = dot.join(re.escape(part) for part in version.split("."))
+    return re.compile(r"([\"'])%s\1" % body)
+
+
 def version_pin_issues(spec, path):
     """The version-pin rule (--unattended, CLI): for each requirement that says a skill's
     SKILL.md must carry a version newer than the one it holds now, one issue naming the
     requirement, the version and each file under the skill's directory that holds the
-    current version as a quoted string and is in no requirement's where list."""
+    current version as a quoted string (plain or with escaped dots, see pin_regex) and
+    is in no requirement's where list."""
     bumps = []
     for num, text in spec["requirements"]:
         m = _BUMP_RE.search(strip_proof_hints(_WHERE_HINT_RE.sub("", text)))
@@ -746,7 +759,7 @@ def version_pin_issues(spec, path):
             skill_dir = os.path.dirname(skill_md) or "."
             out = _git_out(root, "ls-files", "-c", "-o", "--exclude-standard", "-z",
                            "--", skill_dir)
-            pin = re.compile(r"([\"'])%s\1" % re.escape(current))
+            pin = pin_regex(current)
             files = []
             for rel in dict.fromkeys(f for f in (out or "").split("\0") if f):
                 if rel in listed:
