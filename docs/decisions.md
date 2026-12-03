@@ -119,3 +119,10 @@ sections; this file is the cross-spec log.
 
 - The owner answered "yes and do a feedback log to keep improving" to the prep commit, the grant and the budget (2 parallel, 2 repairs, 1440 min), as Dhanesh Purohit.
 - The run keeps a feedback log in `docs/factory/feedback/2026-12-03-feedback-fixes-run-log.md`, in the same format as the chain run's log, and ends with a ranked report.
+
+## 2026-12-03: feedback-fixes run (run-20261203T143646Z-df6163), PR #142
+
+- Owner ruling, T3 (asked mid-run after the evidence gate rejected T3): "Narrow the rule". The checked rule matches whole words (`git grep -w -F`), only for code-shaped names (with `_`, `.`, an inner hyphen or camelCase). It skips plain words and bare `--flags`.
+- Owner ruling, T3: "Allow, those 4 steps only". This is a one-time S1/D3 exception. T3's repair could change only the expected results of sh-lint, sh-lone-tier-c1, sh-onto-none and sh-onto-absent in `features/spec-hints.md`.
+- The run finished with 9 of 9 tasks merged and integration passing at c039dd8. PR #142 targets `factory/feedback-fixes-work`. Merging stays with the owner.
+- For the owner after the run: `features/conductor-evidence-gate.md` still pins factory-conductor 1.8.0. Staged recipe steps still say "Before R<n>". See the feedback report, fix 8.
