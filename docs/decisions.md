@@ -126,3 +126,4 @@ sections; this file is the cross-spec log.
 - Owner ruling, T3: "Allow, those 4 steps only". This is a one-time S1/D3 exception. T3's repair could change only the expected results of sh-lint, sh-lone-tier-c1, sh-onto-none and sh-onto-absent in `features/spec-hints.md`.
 - The run finished with 9 of 9 tasks merged and integration passing at c039dd8. PR #142 targets `factory/feedback-fixes-work`. Merging stays with the owner.
 - For the owner after the run: `features/conductor-evidence-gate.md` still pins factory-conductor 1.8.0. Staged recipe steps still say "Before R<n>". See the feedback report, fix 8.
+- 2026-12-03: the owner reported "#142 merged" (f14fe03). Next steps: `make ab-report`, then the PR from `factory/feedback-fixes-work` to `main`, which the owner merges.
