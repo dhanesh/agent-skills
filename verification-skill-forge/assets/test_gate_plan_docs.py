@@ -2,7 +2,7 @@
 """Doc tests for gate-plan (1.2.0, spec docs/factory/2026-12-03-forge-gate-plan-spec.md,
 R5): SKILL.md, README.md and references/gate-plan.md name gate-plan, each finding line,
 `--time`, `--cap`, the three limits (where is a prediction; head anchors are invisible;
-timing is a lower bound) and that it approves nothing; SKILL.md carries version 1.2.0;
+timing is a lower bound) and that it approves nothing; SKILL.md carries version 1.3.0 (bumped by the ontology-cells docs, R7);
 and the BCP 14 register check passes for this skill when the repo's gate is present.
 Stdlib-only, offline, deterministic.
 
@@ -21,7 +21,7 @@ REPO = os.path.dirname(SKILL)
 sys.path.insert(0, HERE)
 import gate_plan  # noqa: E402
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 FINDINGS = (
     "FAIL: <task> declares <feature>, which has no feature file",
     "FAIL: <task> will have to prove <feature> (its where touches <anchor>); "
