@@ -4,7 +4,7 @@ R7): SKILL.md, README.md, references/feature-map.md, references/generated-skill.
 references/gate-plan.md name the `- cells:` feature-map field, `record --cell`, the
 gate-plan cell FAIL line, that a verifier passes each cell it drove (and records `fail`
 naming a cell it cannot drive), and that a record's cells are the verifier's claim, as
-`--observed` is; SKILL.md carries version 1.3.0; and the BCP 14 register check passes for
+`--observed` is; SKILL.md carries version 1.4.0 (bumped by the --cmd docs, feedback-fixes R7); and the BCP 14 register check passes for
 this skill when the repo's gate is present. Stdlib-only, offline, deterministic.
 
 Run standalone:  python3 verification-skill-forge/assets/test_cells_docs.py
@@ -20,7 +20,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SKILL = os.path.dirname(HERE)
 REPO = os.path.dirname(SKILL)
 
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 CELL_FAIL = ("FAIL: <task> covers <cell>, but no feature it declares lists that cell; "
              "add the cell to the feature's cells or declare the feature that drives it")
 CLAIM = "verifier's claim, as --observed is"

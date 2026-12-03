@@ -359,6 +359,12 @@ SINCE_ONTOLOGY_CHAIN = "5b50b74"  # the ontology chain: task cells from the spec
 # where the run base is factory/ontology-chain-work (the spec, docs/ontology.md and the
 # feature-file prep): the merge of task T1, the compiler's `cells` list. The run merges with
 # merge commits, so the hash stays the same on the way into main.
+SINCE_FEEDBACK_FIXES = "522f2af"  # the ontology-chain run's feedback fixes: spec_lint's
+# STALE installed-skill check, its [checked: <argv>] rule for decisions and its version-pin
+# rule, and gate-plan --time --cmd. The first commit of `git rev-list --first-parent
+# --reverse <run base>..HEAD`, where the run base is factory/feedback-fixes-work (the spec
+# and the recipe prep): the merge of task T5. The run merges with merge commits, so the
+# hash stays the same on the way into main.
 
 
 def _git_out(*args):
@@ -12699,6 +12705,217 @@ def check_ontology_chain(old, new):
                 since=SINCE_ONTOLOGY_CHAIN)
 
 
+# ── the feedback fixes (SINCE_FEEDBACK_FIXES) ───────────────────────────────
+# Four fixes from the ontology-chain run's feedback, each probed in a scratch git repo
+# built at run time in a temp dir: spec_lint --unattended fails a stale installed skill
+# (R1), a decision that cites a name found in tracked code with no [checked: <argv>] hint
+# (R3, as narrowed by the owner's mid-run ruling: code-shaped names, whole words), and a
+# version bump whose old-version pin sits in no where list (R4); gate-plan --time --cmd
+# times a command with no plan (R5). The spec texts come from the candidate tree's tests
+# (read once, so both arms lint the same text); only the tree under test differs. Every
+# probe points HOME and SPEC_LINT_SKILL_ROOTS at temp dirs, so no arm reads this
+# machine's installed skills.
+_FF_FIXTURE = r"""
+from test_spec_lint import FULL
+from test_spec_checked import BASE_DECISION, D14, D15
+from test_spec_pins import BASE_REQ
+print(json.dumps({"full": FULL, "base_decision": BASE_DECISION, "d14": D14, "d15": D15,
+                  "base_req": BASE_REQ}))
+"""
+
+# One spec_lint run. CFG: the files to commit in the scratch repo, the spec text, the
+# installed skills ({dir: SKILL.md text}) and the lint flags.
+_FF_LINT_PROBE = r"""
+import subprocess, shutil
+CFG = json.loads(%r)
+tmp = tempfile.mkdtemp(prefix="ab-ff-lint-")
+repo, home, inst = (os.path.join(tmp, d) for d in ("repo", "home", "installed"))
+for d in (repo, home, inst):
+    os.makedirs(d)
+env = dict(os.environ, HOME=home, GIT_CONFIG_NOSYSTEM="1", SPEC_LINT_SKILL_ROOTS=inst,
+           GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
+           GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid")
+def write(root, rel, text):
+    path = os.path.join(root, rel)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+def git(*a):
+    subprocess.run(["git", "-C", repo, *a], check=True, env=env, capture_output=True,
+                   timeout=30)
+git("init", "-q")
+git("checkout", "-q", "-b", "main")
+for rel, text in CFG["files"].items():
+    write(repo, rel, text)
+write(repo, "docs/spec.md", CFG["spec"])
+git("add", "-A")
+git("commit", "-q", "-m", "scratch")
+for rel, text in CFG["installed"].items():
+    write(inst, rel, text)
+r = subprocess.run([sys.executable, "-I", os.path.join(sys.path[0], "spec_lint.py"),
+                    *CFG["flags"], os.path.join(repo, "docs", "spec.md")],
+                   capture_output=True, text=True, env=env, cwd=repo, timeout=120)
+out = r.stdout.replace(os.path.realpath(tmp), "<tmp>").replace(tmp, "<tmp>")
+shutil.rmtree(tmp, ignore_errors=True)
+result = "none"
+for ln in out.splitlines():
+    if ln.startswith("LINT_RESULT: "):
+        result = ln.split()[1]
+print(json.dumps({"rc": r.returncode, "result": result,
+                  "fails": [ln for ln in out.splitlines() if ln.startswith("FAIL: ")]}))
+"""
+
+_FF_SKILL_MD = ("---\nname: demo-skill\ndescription: test skill\nmetadata:\n  author: t\n"
+                "  version: %s\n---\n\n# demo-skill\n")
+_FF_PIN_SKILL_MD = ("---\nname: scratch\ndescription: A scratch skill.\nmetadata:\n"
+                    "  author: t\n  version: \"%s\"\n---\n\n# Scratch\n")
+_FF_STALE = ("FAIL: STALE: demo-skill installed 2.9.0 at <tmp>/installed/demo-skill is "
+             "older than main 2.10.0; reinstall it from the repository")
+
+
+def feedback_fixes_fixture(tree):
+    """FULL, D14, D15 and the base decision and requirement from `tree`'s tests."""
+    return probe(tree, "spec-first-planning/assets", _FF_FIXTURE)
+
+
+def _ff_lint(tree, files, spec, installed=None):
+    cfg = {"files": files, "spec": spec, "installed": installed or {},
+           "flags": ["--unattended"]}
+    return probe(tree, "spec-first-planning/assets", _FF_LINT_PROBE % json.dumps(cfg))
+
+
+def feedback_fixes_stale(tree, fx):
+    """main holds demo-skill 2.10.0; the installed root holds 2.9.0."""
+    return _ff_lint(tree, {"demo-skill/SKILL.md": _FF_SKILL_MD % "2.10.0"}, fx["full"],
+                    {"demo-skill/SKILL.md": _FF_SKILL_MD % "2.9.0"})
+
+
+def feedback_fixes_checked(tree, fx):
+    """The ontology-chain spec's D14 and D15 over tracked code that holds both names."""
+    spec = fx["full"].replace(fx["base_decision"], fx["d14"] + "\n" + fx["d15"] + "\n")
+    return _ff_lint(tree, {"conductor.py": 'ROUTES = {"evidence-failed": "repair"}\n',
+                           "ontology_grammar.py": "def parse_cell(text):\n    return text\n"},
+                    spec)
+
+
+def feedback_fixes_pins(tree, fx):
+    """R1 bumps scratch 1.2.0 to 1.3.0; its test file pins "1.2.0" outside the where list."""
+    req = fx["base_req"].replace(
+        "The export must include every row.",
+        "The export must include every row; scratch `SKILL.md` must carry 1.3.0 and every "
+        "pin of the old version must move with it. [where: scratch/SKILL.md]")
+    return _ff_lint(tree, {"scratch/SKILL.md": _FF_PIN_SKILL_MD % "1.2.0",
+                           "scratch/assets/tool.py": "print('hello')\n",
+                           "scratch/assets/test_tool.py": 'VERSION = "1.2.0"\n'},
+                    fx["full"].replace(fx["base_req"], req))
+
+
+# forge.py gate-plan --time --cap 1 --cmd, with no plan: one fast command and one that
+# sleeps past the cap. The baseline's gate-plan requires a plan argument: argparse exits 2.
+_FF_GP_PROBE = r"""
+import subprocess, shutil
+FORGE = os.path.join(sys.path[0], "forge.py")
+GENV = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t",
+            GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t", GIT_CONFIG_NOSYSTEM="1")
+GENV.pop("VERIFY_EVIDENCE_DIR", None)
+tmp = tempfile.mkdtemp(prefix="ab-ff-gp-")
+root = os.path.join(tmp, "repo")
+os.makedirs(root)
+GENV["HOME"] = tmp
+def git(*a):
+    subprocess.run(["git", "-C", root, *a], check=True, env=GENV, capture_output=True,
+                   timeout=30)
+git("init", "-q", "-b", "main")
+with open(os.path.join(root, "README.txt"), "w") as f:
+    f.write("x\n")
+git("add", "-A")
+git("commit", "-q", "-m", "x")
+r = subprocess.run([sys.executable, "-I", FORGE, "gate-plan", "--root", root, "--time",
+                    "--cap", "1", "--cmd", "{python} -c pass",
+                    "--cmd", "{python} -c 'import time; time.sleep(3)'"],
+                   capture_output=True, text=True, env=GENV, timeout=120)
+shutil.rmtree(tmp, ignore_errors=True)
+lines = r.stdout.splitlines()
+result = "none"
+for ln in lines:
+    if ln.startswith("GATE_PLAN: "):
+        result = ln.split()[1]
+print(json.dumps({"rc": r.returncode, "result": result,
+                  "times": [ln for ln in lines if ln.startswith("TIME: ")],
+                  "fails": [ln for ln in lines if ln.startswith("FAIL: ")],
+                  "usage": int(r.returncode == 2 and result == "none")}))
+"""
+
+
+def feedback_fixes_gate_plan_cmd(tree):
+    """gate-plan --time --cap 1 --cmd on a fast command and a 3 s sleeper, no plan."""
+    return probe(tree, "verification-skill-forge/assets", _FF_GP_PROBE)
+
+
+def _ff_lint_shown(m):
+    return "exit %d, %s, %d FAIL" % (m["rc"], m["result"], len(m["fails"]))
+
+
+def check_feedback_fixes(old, new):
+    s = "spec-first-planning"
+    fx = feedback_fixes_fixture(new)
+    if not _errored(fx):
+        a, b = feedback_fixes_stale(old, fx), feedback_fixes_stale(new, fx)
+        if not _errored(a, b):
+            row(s, "spec_lint --unattended FAILs an installed skill older than main",
+                _ff_lint_shown(a), _ff_lint_shown(b),
+                a["rc"] == 0 and a["result"] == "PASS" and b["rc"] == 1
+                and b["result"] == "FAIL" and b["fails"] == [_FF_STALE],
+                "main holds demo-skill 2.10.0 and SPEC_LINT_SKILL_ROOTS names a directory "
+                "holding 2.9.0. The head names the installed path and says to reinstall; "
+                "the baseline never reads installed skills and passes the spec",
+                since=SINCE_FEEDBACK_FIXES)
+        a, b = feedback_fixes_checked(old, fx), feedback_fixes_checked(new, fx)
+        if not _errored(a, b):
+            f = b["fails"]
+            row(s, "spec_lint --unattended FAILs a decision citing tracked code with no "
+                "[checked: <argv>]",
+                _ff_lint_shown(a), _ff_lint_shown(b),
+                a["rc"] == 0 and a["result"] == "PASS" and b["rc"] == 1 and len(f) == 2
+                and f[0].startswith("FAIL: D14 cites `evidence-failed`, found in tracked "
+                                    "code (conductor.py)")
+                and f[1].startswith("FAIL: D15 cites `ontology_grammar.parse_cell`, found "
+                                    "in tracked code (ontology_grammar.py)"),
+                "the ontology-chain spec's D14 and D15, over tracked conductor.py and "
+                "ontology_grammar.py. The head matches code-shaped names as whole words "
+                "(the owner's narrowed rule) and fails each decision once, naming the "
+                "name and file; the baseline passes both unchecked claims",
+                since=SINCE_FEEDBACK_FIXES)
+        a, b = feedback_fixes_pins(old, fx), feedback_fixes_pins(new, fx)
+        if not _errored(a, b):
+            f = b["fails"]
+            row(s, "spec_lint --unattended FAILs a version bump whose old pin is in no "
+                "where list",
+                _ff_lint_shown(a), _ff_lint_shown(b),
+                a["rc"] == 0 and a["result"] == "PASS" and b["rc"] == 1 and len(f) == 1
+                and "R1 bumps scratch/SKILL.md from 1.2.0 to 1.3.0" in f[0]
+                and "scratch/assets/test_tool.py" in f[0]
+                and "add each to R1's where list" in f[0],
+                "R1 bumps scratch from 1.2.0 to 1.3.0 with only SKILL.md in its where "
+                "list, and scratch/assets/test_tool.py pins \"1.2.0\". The head names the "
+                "file before the run; the baseline passes, and the pin breaks mid-run",
+                since=SINCE_FEEDBACK_FIXES)
+    a, b = feedback_fixes_gate_plan_cmd(old), feedback_fixes_gate_plan_cmd(new)
+    if not _errored(a, b):
+        t, f = b["times"], b["fails"]
+        row("verification-skill-forge", "gate-plan --time --cmd times commands with no plan",
+            "exit 2, usage error" if a["usage"] else "exit %d, %s" % (a["rc"], a["result"]),
+            "exit %d, %s, %d TIME" % (b["rc"], b["result"], len(t)),
+            a["usage"] == 1 and b["rc"] == 1 and b["result"] == "FAIL" and len(t) == 2
+            and t[0].startswith("TIME: - ") and t[0].endswith(" {python} -c pass (exit 0)")
+            and t[1].endswith("(stopped at the cap)") and len(f) == 1
+            and "did not finish inside 1 s" in f[0],
+            "a fast command and one that sleeps 3 s, under --cap 1. The head times each in "
+            "a clone of the head, prints a TIME line each and fails the sleeper; the "
+            "baseline's gate-plan needs a plan argument and exits 2",
+            since=SINCE_FEEDBACK_FIXES)
+
+
 def main():
     if "--self-test" in sys.argv[1:]:
         return self_test()
@@ -12840,6 +13057,7 @@ def main():
         check_ontology_step_pipeline(old, REPO)
         check_gate_plan(old, REPO)
         check_ontology_chain(old, REPO)
+        check_feedback_fixes(old, REPO)
         if report_dir:
             # The evals need the baseline tree, so they run before it is removed.
             import ab_report

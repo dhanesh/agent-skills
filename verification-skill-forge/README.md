@@ -101,6 +101,7 @@ python3 assets/forge.py lint .claude/skills/verify-notes
 python3 assets/forge.py coverage .claude/skills/verify-notes
 python3 assets/forge.py check-maintain .claude/skills/verify-notes --base origin/main
 python3 assets/forge.py gate-plan plan.json --root . --time
+python3 assets/forge.py gate-plan --time --cmd 'git grep -n parse_cell'
 ```
 
 A worked example, driven live by the eval, is in `eval/fixtures/notes-app/`.
@@ -120,13 +121,16 @@ A worked example, driven live by the eval, is in `eval/fixtures/notes-app/`.
 - `assets/test_gate_plan_c6_parity.py`: the C6 command rule against the skill-contract
   checker.
 - `assets/test_gate_plan_eval.py`: the eval's gate-plan fixtures.
-- `assets/test_gate_plan_docs.py`: the gate-plan docs and the 1.3.0 version.
+- `assets/test_gate_plan_docs.py`: the gate-plan docs and the 1.4.0 version.
 - `assets/test_forge_cells.py`: the `- cells:` lint and its parity with
   spec-first-planning's cell grammar.
 - `assets/test_record_cells.py`: `record --cell` and the three byte-identical recorder
   copies.
 - `assets/test_gate_plan_cells.py`: the gate-plan cell check.
-- `assets/test_cells_docs.py`: the cells docs and the 1.3.0 version.
+- `assets/test_cells_docs.py`: the cells docs and the 1.4.0 version.
+- `assets/test_gate_plan_cmd.py`: `gate-plan --time --cmd`, its cap, its command rule and
+  its exit-2 refusals.
+- `assets/test_cmd_docs.py`: the `--cmd` docs and the 1.4.0 version.
 - `assets/verify_evidence.py`: the recorder copied into every generated skill.
 - `eval/run_eval.py`: the outcome eval, including a live two-instance drive of the
   fixture app.
@@ -138,6 +142,8 @@ The generated-skill shape and maintain pass adapt Lauren Tan's pstack
 join, the SHA-bound recorder and the maintain guard are this repo's.
 
 ## Changes
+
+- **1.4.0.** New `forge.py gate-plan --time --cmd <command>` (repeatable). It times commands with no plan, such as a spec decision's `[checked: ...]` command, under the same C6 command rule, `{python}` substitution, clone, cap and kill as a plan's commands. Each line has `-` in place of a task: `TIME: - <seconds>s <command> (exit <n>)`. The exit code is printed, not judged; only a C6 break (for example `--cmd /bin/true`) or the cap gives a FAIL. `--cmd` with a plan argument, `--cmd` without `--time`, and an empty or unsplittable `--cmd` give exit 2. SKILL.md's "Gate a plan before a run" and `references/gate-plan.md` describe it. No new BCP 14 keyword.
 
 - **1.3.0.** Ontology cells. A feature file can have an optional `- cells:` line, and `forge.py lint` fails a malformed or repeated cell. `verify_evidence.py record --cell <cell>` (repeatable) writes a `cells` list in `evidence.json` and exits 2 for a malformed or repeated cell and for `--cell` with `--tier`. `forge.py gate-plan` prints `FAIL: <task> covers <cell>, but no feature it declares lists that cell; ...` and gives exit 2 for malformed plan cells. SKILL.md has a new "Ontology cells" section: the verifier passes each cell it drove, and records `fail` naming a cell it cannot drive. A record's cells are the verifier's claim, as `--observed` is. No new BCP 14 keyword. `references/gate-plan.md` now also lists a `--root` that is not a directory as an exit-2 cause, and its C6 row names a bare `python3` as the first word.
 
