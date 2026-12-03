@@ -3,7 +3,7 @@
 - id: spec-hints
 - proven: a6fe65645bf97894f1bd8e7d8dbab9f5042722f2
 - anchors: spec-first-planning/assets/spec_lint.py, spec-first-planning/assets/spec_to_tasks.py, spec-first-planning/references/spec-format.md, spec-first-planning/assets/schemas/task-plan.v1.json
-- cells: InstalledCopy.older x lint, InstalledCopy.current x lint, InstalledCopy.unknown x lint, InstalledCopy.older x unattended, InstalledCopy.current x unattended, InstalledCopy.unknown x unattended
+- cells: InstalledCopy.older x lint, InstalledCopy.current x lint, InstalledCopy.unknown x lint, InstalledCopy.older x unattended, InstalledCopy.current x unattended, InstalledCopy.unknown x unattended, PinForm.quoted x skillfile, PinForm.escaped x skillfile, PinForm.quoted x recipe, PinForm.escaped x recipe
 
 ## What it is
 
@@ -37,9 +37,10 @@ python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name sh-plan 
   python3 spec-first-planning/assets/spec_to_tasks.py --json docs/factory/2026-10-22-proof-tiered-verification-spec.md
 ```
 
-Expect exit 1 from `sh-lint`: the two checked-rule lines ``FAIL: D9 cites `tier-below-required`, found in tracked code (factory-conductor/assets/conductor.py), with no [checked: <argv>] hint; add one after its source: a command that shows the claim holds, run with forge.py gate-plan --time --cmd`` and ``FAIL: D11 cites `external_body`, found in tracked code (factory-conductor/assets/conductor.py), with no [checked: <argv>] hint; add one after its source: a command that shows the claim holds, run with forge.py gate-plan --time --cmd``, one
-`WARN: spec has no '## Ontology' section — ...` line (the
-proof-tiers spec has no such section) and `LINT_RESULT: FAIL (2 issue(s), mode=unattended)`.
+Expect exit 0 from `sh-lint`: one
+`WARN: spec has no '## Ontology' section — ...` line (the proof-tiers spec has no such
+section) and `LINT_RESULT: PASS (12 requirement(s), 17 acceptance criteria, mode=unattended)`.
+Its decisions D9 and D11 carry `[checked: ...]` hints, so the checked rule passes.
 Expect exit 0 from `sh-plan`: a JSON object
 with `tasks`, `coverage` and `uncovered`. Every task carries `features`, `predicate` and
 `independence`, `coverage` maps every requirement to a task, and `uncovered` is `[]`. No
@@ -70,8 +71,8 @@ python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name sh-lone-
 Expect exit 1, the line `FAIL: R2 has a [tier: ...] hint but no [contract: ...] hint`
 and `LINT_RESULT: FAIL`. Add ` [contract: notes-create:C0]` after the tier and lint
 again: expect exit 1 and `FAIL: R2 [contract: ...] has a malformed entry
-'notes-create:C0'`. Change `C0` to `C1` (`sh-lone-tier-c1`): expect exit 1, only the same two checked-rule
-lines as `sh-lint` and `LINT_RESULT: FAIL (2 issue(s), mode=unattended)`. If R2
+'notes-create:C0'`. Change `C0` to `C1` (`sh-lone-tier-c1`): expect exit 0, the same `WARN` line as
+`sh-lint` and `LINT_RESULT: PASS (12 requirement(s), 17 acceptance criteria, mode=unattended)`. If R2
 already has a tier or contract hint, pick a requirement that has neither.
 
 ### The ontology section and its cells
@@ -133,11 +134,11 @@ check for the heading with `^## Ontology$`, never with a substring match. Then:
 - `sh-onto-na`: exit 0 and `LINT_RESULT: PASS (16 requirement(s), 20 acceptance criteria, mode=light)`.
 - `sh-onto-bad`: exit 1, `FAIL: O1: Ontology bullet 'TERM Backend a storage engine': is
   malformed ...` and `LINT_RESULT: FAIL (1 issue(s), mode=light)`.
-- `sh-onto-none`: exit 1, the two checked-rule lines ``FAIL: D18 cites `ontology_proposals.py`, found in tracked code (bug-autopsy/assets/ontology_proposals.py), with no [checked: <argv>] hint; add one after its source: a command that shows the claim holds, run with forge.py gate-plan --time --cmd`` and ``FAIL: D22 cites `missing-call`, `phantom-call`, `diagram-drift`, `readme-drift`, found in tracked code (scripts/test_skill_audit.py), with no [checked: <argv>] hint; add one after its source: a command that shows the claim holds, run with forge.py gate-plan --time --cmd``, and
-  `LINT_RESULT: FAIL (2 issue(s), mode=unattended)`, with no `WARN` line.
-- `sh-onto-absent`: exit 1, the same two checked-rule lines, one
+- `sh-onto-none`: exit 0 and `LINT_RESULT: PASS (16 requirement(s), 20 acceptance criteria,
+  mode=unattended)`, with no `WARN` line. D18 and D22 carry `[checked: ...]` hints.
+- `sh-onto-absent`: exit 0, one
   `WARN: spec has no '## Ontology' section — ...` line and
-  `LINT_RESULT: FAIL (2 issue(s), mode=unattended)`.
+  `LINT_RESULT: PASS (16 requirement(s), 20 acceptance criteria, mode=unattended)`.
 - `sh-onto-plan`: exit 0. The script after it prints one line only, for `T1`: its
   `cells` are `['Backend.memory x listing', 'Backend.memory x reopen', 'Backend.file x listing']`
   (canonical cells, single spaces, hint order), `False` (its title holds no `[covers:`),

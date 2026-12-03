@@ -3,6 +3,7 @@
 - id: conductor-evidence-gate
 - proven: 9ebad708af9a37fdb0b81d0d0334f7de37dcc8f3
 - anchors: factory-conductor/assets/conductor.py, factory-conductor/assets/schemas/run-result.v1.json
+- cells: PlanField.known x init, PlanField.unknown x init, PlanField.critical x init
 
 ## Contract
 
