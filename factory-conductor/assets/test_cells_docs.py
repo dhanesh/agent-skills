@@ -8,8 +8,8 @@ redo cap: the task parks as `evidence_redo_exhausted`) and `cells-unreadable` re
 (park), the verifier brief's cell list and `conductor brief verifier`, and the limit
 that a record's cells are the verifier's claim. The verifier brief block in SKILL.md is
 byte-for-byte conductor.py's VERIFIER_BRIEF, and the cell paragraph block is
-VERIFIER_CELLS, so the two cannot drift. SKILL.md's `metadata.version` is 1.8.0 and
-README.md has a 1.8.0 entry.
+VERIFIER_CELLS, so the two cannot drift. SKILL.md's `metadata.version` is 1.8.1, and
+README.md's 1.8.0 entry, the release that added cells, describes them.
 """
 import os
 import re
@@ -21,7 +21,8 @@ import conductor as C  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SKILL_ROOT = os.path.dirname(HERE)
-VERSION = "1.8.0"
+VERSION = "1.8.1"
+CELLS_RELEASE = "1.8.0"  # the README entry that added cells; history, not a pin
 
 
 def read(*parts):
@@ -50,12 +51,13 @@ def text_blocks(body):
 
 
 class Version(unittest.TestCase):
-    def test_skill_md_carries_1_8_0(self):
+    def test_skill_md_carries_1_8_1(self):
         self.assertIn('  version: "%s"\n' % VERSION, read("SKILL.md"))
 
     def test_the_readme_has_a_1_8_0_entry_about_cells(self):
-        m = re.search(r"(?m)^\*\*%s\.\*\* (.*)$" % re.escape(VERSION), read("README.md"))
-        self.assertIsNotNone(m, "no **%s.** entry in README.md" % VERSION)
+        m = re.search(r"(?m)^\*\*%s\.\*\* (.*)$" % re.escape(CELLS_RELEASE),
+                      read("README.md"))
+        self.assertIsNotNone(m, "no **%s.** entry in README.md" % CELLS_RELEASE)
         for word in ("cells", "cell-unproven", "cells-unreadable", "brief verifier"):
             self.assertIn(word, m.group(1))
 

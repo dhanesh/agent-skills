@@ -17,7 +17,7 @@ license: MIT
 compatibility: Requires a POSIX system (macOS or Linux; it does not start on Windows), Python 3.10+ (`python3`, `python`, `py -3` or `$SKILL_PYTHON`), stdlib only, git >= 2.31 and a harness that can dispatch subagents; the default PR step uses the gh CLI. Offline except the push and PR.
 metadata:
   author: dhanesh
-  version: "1.8.0"
+  version: "1.8.1"
   skill-contract: "1"
   tags: "factory,autonomy,conductor,skill-contract"
 ---
@@ -94,8 +94,8 @@ You MUST have all three before you run `conductor init`:
    with a null or empty command (`FAIL: task <id> verify step <n> has no command`), a plan
    that breaks C6, a plan whose `depends_on` has a cycle or names an unknown task, and a stale
    plan. A task can also carry the proof-tier pair `min_tier` and `clauses`. Before it checks
-   the verify commands or the grant, `init` refuses (exit 2, one
-   `FAIL: task <id> <field>: <why>` line each, no run directory and no branch) exactly four
+   the verify commands or the grant, `init` refuses (exit 2, a
+   `FAIL: task <id> <field>: <why>` line, no run directory and no branch) exactly four
    cases: a `min_tier` that is not one of `proved`, `bounded`, `property` or `runtime`; a
    `clauses` that is not a non-empty list of distinct `<feature>:C<n>` refs (n from 1, no
    leading zero) whose feature is in the task's `features`; one key without the other (the
@@ -103,11 +103,16 @@ You MUST have all three before you run `conductor init`:
    is malformed for both keys. It reads no feature file for this check. A task can also
    carry `cells`: the `<Name>.<variant> x <surface>` ontology cells its requirement covers,
    which spec-first-planning's `spec_to_tasks.py` writes from the spec's `[covers: …]` hints.
-   In the same pass `init` refuses (exit 2, one `FAIL: task <id> cells: <why>` line each, no
+   After the tier check `init` refuses (exit 2, a `FAIL: task <id> cells: <why>` line, no
    run directory and no branch) a `cells` that is not a non-empty list of distinct cells
    (compared after collapsing whitespace; null is malformed), and `cells` in a plan with no
    `verification` block, because no evidence gate would then check them. A task with no
-   `cells` key is not affected.
+   `cells` key is not affected. `init` reports the first problem of each bad field: one
+   `cells` line for each bad task, however many of its cells are bad, and one line for each
+   bad tier field (`min_tier`, `clauses`), so a task can get two tier lines. A tier problem
+   stops `init` before it checks cells: a plan with both prints only the tier lines. Fix
+   every line, then run `init` again, because the next run can show problems the first one
+   hid.
 2. **A grant that covers this plan.**
    `python3 "$SKILL_DIR/assets/contract_check.py" check-grant --root <repo> --action local_reversible --subject <plan path relative to the root>`
    exits 0 (`GRANT: COVERED`). The subject is what makes it this plan's grant.
