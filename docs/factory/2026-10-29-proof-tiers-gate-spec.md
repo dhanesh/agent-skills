@@ -108,14 +108,14 @@ Verify skill: .claude/skills/verify-agent-skills
 Recommended: OPT-A — it satisfies every required truth at low complexity. OPT-B sends a plan defect to the executor as a repair, but no executor can fix a pinned plan, so the task burns its repair budget. OPT-C changes a shared schema that every consumer reads.
 
 ## Decisions
-- D1: Where are malformed tier fields refused? -> At `conductor init`, because the plan is pinned and no executor can repair it. `evidence` also fails closed, with `tier-field-unreadable`, which parks for the same reason. (source: reviews of the parked gate task in run-20261028T204242Z-4c4a06, owner choice 2026-10-29)
+- D1: Where are malformed tier fields refused? -> At `conductor init`, because the plan is pinned and no executor can repair it. `evidence` also fails closed, with `tier-field-unreadable`, which parks for the same reason. (source: reviews of the parked gate task in run-20261028T204242Z-4c4a06, owner choice 2026-10-29) [checked: git grep -n -w -F -e tier-field-unreadable -- factory-conductor/assets/conductor.py]
 - D2: What form does a clause reference take? -> `<feature id>:C<n>`, with n from 1 and no leading zero, the form the recorder accepts. Its feature must be one of the task's features. (source: first slice R6; EGM review B8)
 - D3: What does a `tier:` hint without a `contract:` hint mean? -> Nothing yet: lint and `init` both refuse it, so no task carries a tier that no check reads. (source: run follow-up 4, owner choice 2026-10-29)
-- D4: What happens on `tier-below-required`? -> A repair on the `evidence-failed` route, as in the first slice's D9. (source: first slice D9; EGM review B6)
+- D4: What happens on `tier-below-required`? -> A repair on the `evidence-failed` route, as in the first slice's D9. (source: first slice D9; EGM review B6) [checked: git grep -n -w -F -e tier-below-required -e evidence-failed -- factory-conductor/assets/conductor.py]
 - D5: Which tasks does the contract check cover, and against what? -> Every task in a tiered plan, against the run base, so an ungated task cannot merge a contract edit that parks later tiered tasks. No base commit is recorded, so older runs still load. (source: first slice D2; EGM review B5)
 - D6: May the work add a dependency or change public schemas? -> No dependency. Schemas change only additively: the optional `assurance` field in `run-result/v1` and the tighter clause pattern in `task-plan/v1`. (source: first slice D12, D13)
-- D7: Does a clause that the feature's contract does not define get its own reject? -> No, it is out of scope: it shows as `tier-below-required`, because no record can name it. (source: EGM review B8)
-- D8: What does a top-level `min_tier`, outside a task, do? -> Nothing: the conductor reads tier fields only per task. (source: EGM review)
+- D7: Does a clause that the feature's contract does not define get its own reject? -> No, it is out of scope: it shows as `tier-below-required`, because no record can name it. (source: EGM review B8) [checked: git grep -n -w -F -e tier-below-required -- factory-conductor/assets/conductor.py]
+- D8: What does a top-level `min_tier`, outside a task, do? -> Nothing: the conductor reads tier fields only per task. (source: EGM review) [checked: git grep -n -w -F -e min_tier -- factory-conductor/assets/conductor.py]
 
 ## Iterations
 - I1: Split from the first slice after run-20261028T204242Z-4c4a06 parked its gate task. Folded the three review findings of that task into R1 and R3, and run follow-up 4 into R2.
