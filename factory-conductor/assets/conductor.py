@@ -40,6 +40,7 @@ Usage:
     python3 conductor.py brief verifier <task> --plan <task-plan envelope> --base <ref>
                                [--head <ref>] [--root <repo>]          # the verifier brief, plan slots
                                                                        #   filled; a celled task's cells
+                                                                       #   listed; needs no run, writes nothing
 
 Gates. `init` validates the task-plan/v1 envelope with the vendored checker (C3-C7,
 fresh subjects, a schedulable plan, and a runnable command on every verify step: a task
@@ -273,7 +274,7 @@ DEFAULT_REPAIRS = 2  # max_repairs_per_task when neither the grant nor --budget 
 TASK_PLAN_KIND = "https://github.com/dhanesh/agent-skills/skill-contract/task-plan/v1"
 RUN_RESULT_KIND = "https://github.com/dhanesh/agent-skills/skill-contract/run-result/v1"
 CONDUCTOR_SKILL = "factory-conductor"
-CONDUCTOR_VERSION = "1.7.1"
+CONDUCTOR_VERSION = "1.8.0"
 
 ACTIVE = ("running", "verifying", "reviewing")
 FINAL = ("proven", "parked", "blocked")
