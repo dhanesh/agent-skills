@@ -261,6 +261,20 @@ After `TASKS_RESULT: PASS` and the plan envelope, show the user one screen:
 Then wait for an explicit yes. Only then write the answers file and run `write_grant.py`
 (the exact command is in SKILL.md).
 
+When the spec imports terms with `- USE <Name>` bullets, add `--ontology <file>` to that
+command. The file is the durable ontology (the repo's `docs/ontology.md`). A relative path
+is resolved against `--root`. `write_grant.py` passes the file to `spec_lint.py
+--unattended`, so the import resolves and the spec can get a grant:
+
+```sh
+python3 "$SKILL_DIR/assets/write_grant.py" --root <repo> --spec <spec> --plan <envelope> \
+  --answers <answers.json> --accepted-by "<user's name>" --ontology docs/ontology.md
+```
+
+Without the flag, a spec with a USE bullet is refused with the O6 message, which names
+`--ontology`. An unreadable ontology file is also refused. A spec with no USE bullet does
+not need the flag.
+
 ## answers.json
 
 `write_grant.py` accepts exactly these 9 keys and refuses any other:
@@ -446,8 +460,11 @@ already accepted the pipeline grant:
 
 ```sh
 python3 "$SKILL_DIR/assets/write_grant.py" --under-pipeline <pipeline grant id or path> \
-  --root <repo> --plan <task-plan envelope>
+  --root <repo> --plan <task-plan envelope> [--ontology docs/ontology.md]
 ```
+
+Add `--ontology <file>` when the plan's spec imports terms with `- USE <Name>` bullets. The
+tool passes the file to the spec lint, as for a grant that a human accepts.
 
 The derived grant copies the pipeline grant's branch pattern, gate policy, budget, stop
 rules, expiry and re-entry block. Its `derived_from` field names the pipeline grant by id
@@ -458,7 +475,7 @@ The tool prints `REFUSED: <reason>`, exits 1 and writes nothing when one of thes
 - `check-pipeline-grant` does not answer VALID for the pipeline grant.
 - The allowlist file changed since the pipeline grant pinned it.
 - The plan is not a fresh task-plan envelope, or its spec fails
-  `spec_lint.py --unattended`. A derived grant runs unattended, so the light lint is not
+  `spec_lint.py --unattended` (with `--ontology` when given). A derived grant runs unattended, so the light lint is not
   enough. The tool prints each lint issue on a `FAIL:` line.
 - The plan did not come from an autopicked item or a `go` idea. An autopicked item has, as
   its latest `pick` in `.skill-contract/intake/intake-log.jsonl`, `by: policy:<sha256>`

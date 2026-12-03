@@ -12,11 +12,17 @@ has to notice later.
 Usage:
     python3 write_grant.py --root <repo-root> --spec <spec path, relative to --root>
                            --plan <task-plan envelope path> --answers <answers.json>
-                           --accepted-by <human name>
+                           --accepted-by <human name> [--ontology <durable ontology file>]
 
 --spec and --plan may be given relative to --root or as absolute paths; either way, the
 path (after following symlinks) must resolve inside --root, or the run is refused — a
 symlink pointing out of the root does not count as "inside".
+
+--ontology names the durable ontology file (the repo's docs/ontology.md) that the spec's
+`- USE <Name>` bullets import from (spec_lint rule O6). It is passed to every spec_lint
+call, so a spec with a USE bullet is refused without it (the O6 message names the flag)
+and gets a grant with it. A relative path is resolved against --root. An unreadable file
+is a refusal. Without the flag, the lint runs exactly as before.
 
 answers.json keys (only these 9 are recognised; any other key is refused):
     branch_pattern (str, required)   -- a glob, e.g. "factory/*"
@@ -69,7 +75,7 @@ Exit 2: usage error (an unreadable or malformed --answers file, or one missing a
 --under-pipeline mode (a per-plan grant derived from a pipeline grant, skill-contract SPEC
 "A grant derived from a pipeline grant"):
     python3 write_grant.py --under-pipeline <pipeline grant id or path> --root <repo-root>
-                           --plan <task-plan envelope path>
+                           --plan <task-plan envelope path> [--ontology <file>]
     No human is asked: the owner accepted the pipeline grant. It writes an autonomy-grant/v1
     whose payload.derived_from names the pipeline grant (id and sha256), and whose scope,
     gate_policy, budget, stop_on, expires_at and reentry are the pipeline grant's. It
@@ -77,7 +83,8 @@ Exit 2: usage error (an unreadable or malformed --answers file, or one missing a
       - check-pipeline-grant answers VALID for the pipeline grant, and the allowlist file's
         current sha256 equals the digest the pipeline grant pins;
       - --plan is a fresh task-plan/v1 envelope, and its spec passes
-        `spec_lint.py --unattended` (each issue is printed as a FAIL: line);
+        `spec_lint.py --unattended` (with --ontology when given; each issue is printed as
+        a FAIL: line);
       - the plan came from an autopicked item (every payload.intake_items id has, as its
         latest `pick` in .skill-contract/intake/intake-log.jsonl, `by: policy:<sha256>`
         equal to the pipeline grant's pick-policy digest) or from a go idea (its
@@ -119,7 +126,7 @@ import spec_lint  # noqa: E402  (shared parser lives beside this script)
 import spec_to_tasks  # noqa: E402
 
 USAGE = ("usage: write_grant.py --root DIR --spec REL_SPEC --plan PLAN_ENVELOPE_PATH "
-        "--answers ANSWERS.json --accepted-by NAME")
+        "--answers ANSWERS.json --accepted-by NAME [--ontology FILE]")
 PIPELINE_USAGE = ("usage: write_grant.py --pipeline --root DIR --answers ANSWERS.json "
                   "--accepted-by NAME")
 
@@ -704,7 +711,24 @@ def _validate_plan(contract_check, root, spec_rel, spec_path, plan_rel):
                            % (plan_rel, ", ".join(stale)))
 
 
-def build_grant(root, spec_rel, plan_rel, answers, accepted_by, now=None):
+def load_ontology(root, given):
+    """(durable, shown) for --ontology: durable is spec_lint.load_ontology_file()'s result
+    for the file `given` names (a relative path is resolved against root), and shown is the
+    path to record in the grant (root-relative when the file is inside root). Raises
+    GrantRefused when the file cannot be read, so a bad path never falls back to a lint
+    without the durable ontology."""
+    path = given if os.path.isabs(given) else os.path.join(root, given)
+    try:
+        durable = spec_lint.load_ontology_file(path)
+    except (OSError, UnicodeDecodeError) as exc:
+        raise GrantRefused("cannot read --ontology file %s: %s — pass the path of a readable "
+                           "UTF-8 ontology file (the repo's docs/ontology.md), relative to "
+                           "--root or absolute" % (given, exc))
+    shown = _contained_rel(root, os.path.realpath(root), given) or path
+    return durable, shown
+
+
+def build_grant(root, spec_rel, plan_rel, answers, accepted_by, now=None, ontology=None):
     """Build (but do not write) the autonomy-grant/v1 statement.
 
     Raises GrantRefused when: an answers key is unrecognised or malformed,
@@ -716,6 +740,10 @@ def build_grant(root, spec_rel, plan_rel, answers, accepted_by, now=None):
     spec, or the resulting statement fails contract_check's structural (C3-C6) or
     grant-specific (C10) checks — including the 7-day lifetime cap, which
     grant_violations enforces.
+
+    ontology is None, or the --ontology path (absolute, or relative to root): the durable
+    ontology the spec's USE bullets import from. It is passed to spec_lint.lint, and the
+    grant-accepted assertion's command records it.
     """
     import contract_check  # lazy: needs Python >= 3.10 (see the module docstring)
 
@@ -731,6 +759,7 @@ def build_grant(root, spec_rel, plan_rel, answers, accepted_by, now=None):
         raise GrantRefused("expires_at must be RFC 3339 UTC (YYYY-MM-DDThh:mm:ssZ)")
     if expires <= now:
         raise GrantRefused("expires_at must be in the future")
+    durable, onto_shown = load_ontology(root, ontology) if ontology else (None, None)
 
     spec_path = os.path.join(root, *spec_rel.split("/"))
     try:
@@ -738,7 +767,7 @@ def build_grant(root, spec_rel, plan_rel, answers, accepted_by, now=None):
             text = f.read()
     except (OSError, UnicodeDecodeError, ValueError) as exc:
         raise GrantRefused("cannot read --spec %s: %s" % (spec_rel, exc))
-    issues = spec_lint.lint(text, mode="unattended")
+    issues = spec_lint.lint(text, mode="unattended", durable=durable)
     if issues:
         raise GrantRefused("spec is not decision-closed: " + issues[0])
 
@@ -764,7 +793,8 @@ def build_grant(root, spec_rel, plan_rel, answers, accepted_by, now=None):
     accepted = {"test": "grant-accepted", "assertedBy": {"human": accepted_by.strip()},
                 "result": {"outcome": "passed"},
                 "command": ["{python}", "{skill_dir:spec-first-planning}/assets/spec_lint.py",
-                            "--unattended", spec_rel],
+                            "--unattended"]
+                           + (["--ontology", onto_shown] if onto_shown else []) + [spec_rel],
                 "subject": [contract_check.pin(root, spec_rel)]}
     st = contract_check.build_statement(contract_check.GRANT_KIND, "spec-first-planning",
                                         spec_to_tasks.SKILL_VERSION, root, [spec_rel, plan_rel],
@@ -1108,12 +1138,14 @@ def _check_caps(contract_check, root, pipeline_id, caps, now):
                            % (open_runs, caps["max_open_runs"]))
 
 
-def build_derived_grant(root, pipeline_ref, plan_rel, now=None):
+def build_derived_grant(root, pipeline_ref, plan_rel, now=None, ontology=None):
     """Build (but do not write) an autonomy-grant/v1 derived from a pipeline grant (R4).
-    Raises GrantRefused on any rule the module docstring lists for --under-pipeline."""
+    Raises GrantRefused on any rule the module docstring lists for --under-pipeline.
+    ontology is None or the --ontology path, passed to the spec lint as in build_grant."""
     import contract_check  # lazy: needs Python >= 3.10 (see the module docstring)
 
     now = now or contract_check.utc_now()
+    durable = load_ontology(root, ontology)[0] if ontology else None
     pid = _pipeline_id(contract_check, root, pipeline_ref)
     rep = contract_check.check_pipeline_grant(root, grant_id=pid, now=now)
     if rep["status"] != "VALID":
@@ -1153,7 +1185,7 @@ def build_derived_grant(root, pipeline_ref, plan_rel, now=None):
         raise GrantRefused("cannot read the spec %s: %s" % (spec_rel, exc))
     # A derived grant runs unattended, so the spec must pass the same decision-closed lint
     # as any autonomy grant (build_grant): spec_lint.py --unattended, not the light pass.
-    issues = spec_lint.lint(text, mode="unattended")
+    issues = spec_lint.lint(text, mode="unattended", durable=durable)
     if issues:
         raise GrantRefused("the spec fails spec_lint.py --unattended (%d issue(s))\n%s"
                            % (len(issues), "\n".join("FAIL: " + i for i in issues)))
@@ -1204,6 +1236,9 @@ def main_under_pipeline(argv):
                     help="the pipeline grant id, or its envelope path")
     ap.add_argument("--root", required=True, help="repo root")
     ap.add_argument("--plan", required=True, help="the task-plan envelope path")
+    ap.add_argument("--ontology", default=None,
+                    help="the durable ontology file the spec's USE bullets import from "
+                         "(the repo's docs/ontology.md), relative to --root or absolute")
     try:
         a = ap.parse_args(argv)
     except SystemExit as exc:
@@ -1214,7 +1249,7 @@ def main_under_pipeline(argv):
         print("REFUSED: --plan %s is outside --root %s" % (a.plan, root))
         return 1
     try:
-        st = build_derived_grant(root, a.pipeline, plan_rel)
+        st = build_derived_grant(root, a.pipeline, plan_rel, ontology=a.ontology)
     except GrantRefused as exc:
         print("REFUSED: %s" % exc)
         return 1
@@ -1302,6 +1337,9 @@ def build_parser():
     ap.add_argument("--answers", required=True, help="path to a JSON file of answers")
     ap.add_argument("--accepted-by", required=True, dest="accepted_by",
                     help="the human who said yes")
+    ap.add_argument("--ontology", default=None,
+                    help="the durable ontology file the spec's USE bullets import from "
+                         "(the repo's docs/ontology.md), relative to --root or absolute")
     return ap
 
 
@@ -1348,7 +1386,7 @@ def main(argv=None):
         return 2
 
     try:
-        st = build_grant(root, spec_rel, plan_rel, answers, a.accepted_by)
+        st = build_grant(root, spec_rel, plan_rel, answers, a.accepted_by, ontology=a.ontology)
     except GrantRefused as exc:
         print("REFUSED: %s" % exc)
         return 1
