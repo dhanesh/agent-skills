@@ -37,6 +37,7 @@ An exit 3 does not always mean the run stopped. Read the lines: `STOP:` means it
 | `park <task> --reason R` | `PARK: <task> <reason>` | 0; 2 refused |
 | `decision <task> --question Q` | `PARK: <task> new_human_decision` | 0; 2 refused |
 | `trail [--out FILE]` | one `TRAIL: <json>` per task (dispatch time, owner, worktree, verified head, reviewer, verdict agent, evidence, merge outcome), `TRAIL_FILE: <path>` with `--out` | 0 |
+| `brief verifier <task> --plan <envelope> --base <ref> [--head <ref>] [--root <repo>]` | the verifier brief of SKILL.md for one task of a gated plan. It fills the task id, the head sha (`--head` is `HEAD` by default), the verify skill, the evidence dir, the declared features, the predicate, the tier slots, and the cell paragraph for a task with `cells`. It leaves the worktree, root and verifier-id slots to the conductor. It does not add the features whose anchors the diff touches. `--base` must resolve to a commit, but the brief does not use it: it is there for symmetry with `brief reviewer`. It needs no run and writes no file | 0; 2 a plan that is unreadable, invalid or stale, an unknown task, a ref that git cannot resolve, a plan with no `verification` block, or a malformed `cells` |
 | `status` | one `STATUS: <task> <status> [verified_head=<sha>] [review=pass\|fail] [evidence=pass\|reject:<reason>] [owner="…"] [reason=…] [question=…]` per task (`verified_head` only while `reviewing`: the commit awaiting review; `review=` whenever a review is recorded), the budget line (` evidence_gate=on skill=<dir>` or ` evidence_gate=off`, then ` derived=max_dispatches` when `init` derived the cap), the budget note; when a task carries `clauses`, then one `ASSURANCE: <feature> <tier> <clause ids>` line per feature, ending ` @<integration head, 12 characters>` once `finish` re-ran the proofs (see "Evidence gate") | 0 |
 | `resume` | `STATUS: run=<id> last_event=<e> at=<t>`, then any `PARK: <task> worktree-missing\|budget_dispatches`, `READY: <ids>`, one `NEXT: <task> <action>` per in-flight task and `NEXT: run next`; or `STOP: <reason>` and `NEXT: run finish`; or `GATE: ASK`, `STOP: grant_ask` and `NEXT: run ask`; on a finished run, `FINISH: <envelope>` and `NEXT: run finish\|done` (or `run ask`) | 0, including a finished run; 3 stopped (now or before) or gate asks |
 | `watch` | exactly one line: `REENTRY: disabled`, `no-run`, `done`, `superseded`, `ask`, `waiting-human`, `live`, `not-stalled`, `exhausted`, `started <n> pid=<pid>` or `failed` | 0; 2 `failed` |
@@ -73,6 +74,19 @@ the plan in exactly four cases:
 Each case prints `FAIL: task <id> <field>: <why>` to stderr and exits 2. `init` then
 writes no run directory and creates no branch. This check reads the plan only, not a
 feature file. A plan with neither key on any task is not affected.
+
+**Ontology cells.** A task can carry `cells`: the `<Name>.<variant> x <surface>` cells of
+the spec's ontology that its requirement covers. spec-first-planning's `spec_to_tasks.py`
+writes the list from the spec's `[covers: …]` hints. `init` checks it in the same pass as
+the tier fields. It refuses the plan in two cases:
+
+| Case | `FAIL:` line |
+|---|---|
+| `cells` is not a non-empty list of distinct cells (null too). A cell is a name (a letter, then letters, digits, `_` or `-`), a dot, a variant, ` x ` and a surface. Two cells are the same when they are equal after runs of whitespace become one space | `FAIL: task <id> cells: <why>` |
+| the task has `cells` and the plan has no `verification` block, so no evidence gate checks the cells | `FAIL: task <id> cells: <why>` |
+
+Each case prints its line to stderr and exits 2. `init` then writes no run directory and
+creates no branch. A task with no `cells` key is not affected.
 
 **Budgets.** The run's budget is `{"max_parallel": 2, "max_repairs_per_task": 2}`, overlaid with the grant's `budget`,
 overlaid with `--budget`; then, if `max_dispatches` is still unset, `init` derives it. `--budget` can only tighten: a value above the grant's for the same
@@ -558,6 +572,8 @@ verified head. Checks, in order; the first that fails is the reject reason:
 | 12 | `<instance>/doctor/<head>/doctor.json` exists, kind `doctor`, same `sha`, `ok: true` | `doctor-missing`, `doctor-red` | verifier dispatch |
 | 13 | for a tiered task: `min_tier` and `clauses` in the pinned plan can be read (`state.json` is not read for them) | `tier-field-unreadable <min_tier\|clauses>` | parked `tier-field-unreadable`: no executor can repair a pinned plan |
 | 14 | for a tiered task: each clause, in `clauses` order, is met at `min_tier` or a stronger tier (proved > bounded > property > runtime) | `tier-below-required <feature>:C<n>` (the first clause not met) | back to `verifying`: a repair, as for `evidence-failed`; `resume` prints `dispatch-repair evidence`, and `verify` refuses the same commit |
+| 15 | for a celled task: `cells` in the pinned plan can be read (`state.json` is not read for it) | `cells-unreadable` | parked `cells-unreadable`: no executor can repair a pinned plan |
+| 16 | for a celled task: each cell, in plan order, is listed in the `cells` of the accepted record of at least one touched feature (the record that rows 6 to 12 accepted) | `cell-unproven <cell>` (the first cell not listed) | a new verifier dispatch on the same head, with no repair: cell evidence lives outside the repository, so a repair would force an empty commit. A verifier that cannot drive the cell records a `fail` that names it, and row 11 sends that back as a repair |
 
 Checks 13 and 14 run only when every check before them passes. A clause `<f>:C<n>` is met
 at a tier X when one of these is true:
@@ -589,6 +605,27 @@ run-result envelope carries the same data as `assurance: [{feature, tier, clause
 sha?}]`: `sha` is the integration head (only after the re-run), and `proofs` holds one
 `{clause, tier, tool, argv, mutant_rechecked}` per clause of the feature that a task names. A plan where no task carries `clauses` prints no `ASSURANCE:` line, and its
 envelope has no `assurance` key.
+
+Checks 15 and 16 run only when every check before them passes, so a task that is both
+tiered and celled is judged for its cells last. A record's `cells` come from
+verification-skill-forge's `record --cell`. Both sides are compared after runs of
+whitespace become one space. Two limits apply:
+
+- A record's cells are the verifier's claim, as its `observed` text is. The gate checks
+  that a cell is listed. It does not check that the verifier drove the cell.
+- Only one record counts for each touched feature: the first passing record by this
+  verifier at the head, in instance-name order. The cells of a second record for the same
+  feature, under another instance name, are not combined with it. A verifier records all
+  the cells that a feature drove in one record.
+
+**Verifier redos.** A reject with the "verifier dispatch" route (rows 2, 3, 6 to 10, 12
+and 16) adds one to the task's `verifier_redos` count. Nothing resets that count. When a
+reject takes the count past `max_repairs_per_task` (2 by default), the task parks as
+`evidence_redo_exhausted`, and no verifier is dispatched. Below the cap, each redo spends
+one dispatch. When `max_dispatches` is spent, the task parks with `budget_dispatches`
+first. When the budget sets `enforce` and a spend stop fires, a redo parks the task with
+the stop's reason (`budget_unmetered`, `budget_tokens` or `budget_usd`) instead (see
+"Spend metering").
 
 Every instance's record for a feature at the head is judged: a well-formed failing record blocks the head whoever recorded it (`evidence-failed`), and otherwise the first passing record by this verifier proves the feature. Records from other verifiers at the same head (a placeholder id, say) do not block a pass and are not cited.
 
@@ -681,8 +718,8 @@ run branch fails a proven task's own checks), and `reentry_exhausted` (from `wat
 Park reasons: `verify_red_after_repairs`, `budget_dispatches`, `unrunnable-verify`,
 `no-commits`, `merge-conflict`, `merge-inconsistent`, `new_human_decision`,
 `in_flight_at_stop`, `worktree-missing` (from `resume`), `feature-unmapped`,
-`tier-field-unreadable` and `contract-changed` (from `evidence`), and any `park --reason`
-text. A parked task gets no `NEXT:` line from `resume`. `tier-below-required` is not a park
+`tier-field-unreadable`, `contract-changed`, `evidence-diff-unreadable`, `cells-unreadable`
+and `evidence_redo_exhausted` (from `evidence`), and any `park --reason` text. A parked task gets no `NEXT:` line from `resume`. `tier-below-required` is not a park
 reason: it is a repair.
 
 ## The run directory
@@ -741,7 +778,7 @@ expired asks (`NEXT: run ask`) and stays stopped until a new grant covers it.
 | `PARK: <task> worktree-missing` | `running` or `verifying`, its worktree is gone | nothing: the task is done for this run |
 | `PARK: <task> budget_dispatches` | the dispatch this line would spend is past `max_dispatches` | nothing: the task is done for this run |
 | `PARK: <task> budget_unmetered`, `budget_tokens` or `budget_usd` | a spend stop fires, and this is a `dispatch-executor` or `dispatch-repair` line (see "Spend metering") | nothing: the task is done for this run |
-| no line for the task | `evidence` parked it with `feature-unmapped`, `tier-field-unreadable` or `contract-changed` | nothing: the task is done for this run; report its reason (`tasks.<task>.evidence`) to the human |
+| no line for the task | `evidence` parked it with `feature-unmapped`, `tier-field-unreadable`, `contract-changed`, `cells-unreadable` or `evidence_redo_exhausted` | nothing: the task is done for this run; report its reason (`tasks.<task>.evidence`) to the human |
 
 Every line starts `NEXT: `, then a task id or `run`, then the action; that grammar is stable
 for tools that read it. Each `dispatch-executor`, `dispatch-repair` and `dispatch-reviewer`
