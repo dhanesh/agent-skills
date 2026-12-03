@@ -77,8 +77,8 @@ feature file. A plan with neither key on any task is not affected.
 
 **Ontology cells.** A task can carry `cells`: the `<Name>.<variant> x <surface>` cells of
 the spec's ontology that its requirement covers. spec-first-planning's `spec_to_tasks.py`
-writes the list from the spec's `[covers: …]` hints. `init` checks it in the same pass as
-the tier fields. It refuses the plan in two cases:
+writes the list from the spec's `[covers: …]` hints. `init` checks it after the tier fields,
+and only when they pass. It refuses the plan in two cases:
 
 | Case | `FAIL:` line |
 |---|---|
@@ -87,6 +87,28 @@ the tier fields. It refuses the plan in two cases:
 
 Each case prints its line to stderr and exits 2. `init` then writes no run directory and
 creates no branch. A task with no `cells` key is not affected.
+
+**One line for each bad field.** `init` reports the first problem of each bad field: one
+`cells` line for each bad task, however many of its cells are bad, and one line for each bad
+tier field (`min_tier`, `clauses`), so a task can get two tier lines. A tier problem stops
+`init` before it checks cells: a plan with both prints only the tier lines. After the
+`FAIL:` lines, stderr has one `invalid plan: ...` summary line. Fix every line, then run
+`init` again, because the next run can show problems the first one hid.
+
+For example, in a plan with a `verification` block, task T1 has
+`"cells": ["Note x api", "1Note.titled x api"]` (two bad cells), and task T2 has
+`"min_tier": "best"` with a valid `clauses`. `init` prints only the tier line:
+
+```text
+FAIL: task T2 min_tier: "best" is not one of proved, bounded, property, runtime
+```
+
+When T2's `min_tier` is `runtime`, `init` checks the cells and prints one line for T1, which
+names its first bad cell:
+
+```text
+FAIL: task T1 cells: "Note x api" is not a <Name>.<variant> x <surface> cell (the name a letter, then letters, digits, '_' or '-'); fix it or remove it
+```
 
 **Budgets.** The run's budget is `{"max_parallel": 2, "max_repairs_per_task": 2}`, overlaid with the grant's `budget`,
 overlaid with `--budget`; then, if `max_dispatches` is still unset, `init` derives it. `--budget` can only tighten: a value above the grant's for the same
