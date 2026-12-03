@@ -493,6 +493,18 @@ def without_ontology_warn(stdout):
                    if not ln.startswith("WARN: spec has no '## Ontology' section"))
 
 
+def without_critical(payload):
+    """The payload without its `critical` list (2.13.0, replay-and-pins R5), which a plan
+    gains when it uses a gate field such as `verification`. The pinned digests predate
+    that key; everything else stays byte-identical. GOOD uses no gate field and FULL uses
+    only `verification`, so the lists are checked exactly here."""
+    expected = {"GOOD": None, "FULL": ["verification"]}
+    for name, text in (("GOOD", GOOD), ("FULL", FULL)):
+        if spec_to_tasks.derive_plan(text)["title"] == payload["title"]:
+            assert payload.get("critical") == expected[name], (name, payload.get("critical"))
+    return {k: v for k, v in payload.items() if k != "critical"}
+
+
 class TestNoIntakeIsByteIdentical(unittest.TestCase):
     """Pinned before the intake path existed (2.5.0): a spec without ## Intake derives the
     same payload, markdown and CLI output, byte for byte."""
@@ -522,7 +534,8 @@ class TestNoIntakeIsByteIdentical(unittest.TestCase):
             plan = spec_to_tasks.derive_plan(text)
             p = spec_to_tasks.to_task_plan_payload(plan, "docs/spec.md")
             self.assertNotIn("intake_items", p)
-            self.assertEqual(_sha(json.dumps(p, indent=2, sort_keys=True).encode()), self.pin("payload", name))
+            self.assertEqual(_sha(json.dumps(without_critical(p), indent=2, sort_keys=True).encode()),
+                             self.pin("payload", name))
             self.assertEqual(_sha(spec_to_tasks.render_markdown(plan, "spec.md").encode()),
                              self.pin("markdown", name))
 
