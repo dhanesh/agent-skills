@@ -194,7 +194,8 @@ every command are in `references/ledger.md`. A project without the budget file s
   lists a cell. That sends a new verifier to the same head, with no repair. It parks the
   task as `cells-unreadable` when it cannot read the pinned `cells`. Verifier redos are
   limited by `max_repairs_per_task`. Past that limit, the task parks as
-  `evidence_redo_exhausted`. A record's cells are the verifier's claim, as its observed text
+  `evidence_redo_exhausted`. Each redo also spends a dispatch, and a spent dispatch cap or a
+  spend stop (`budget_unmetered`, `budget_tokens`, `budget_usd`) parks the task too. A record's cells are the verifier's claim, as its observed text
   is: the gate does not check that the verifier drove them. Only one record counts for
   each feature, so cells in a second record of the same feature are not combined.
 - **Fan-out is partitioned first.** `init` records which tasks may run side by side before

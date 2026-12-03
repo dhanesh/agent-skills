@@ -572,7 +572,6 @@ verified head. Checks, in order; the first that fails is the reject reason:
 | 12 | `<instance>/doctor/<head>/doctor.json` exists, kind `doctor`, same `sha`, `ok: true` | `doctor-missing`, `doctor-red` | verifier dispatch |
 | 13 | for a tiered task: `min_tier` and `clauses` in the pinned plan can be read (`state.json` is not read for them) | `tier-field-unreadable <min_tier\|clauses>` | parked `tier-field-unreadable`: no executor can repair a pinned plan |
 | 14 | for a tiered task: each clause, in `clauses` order, is met at `min_tier` or a stronger tier (proved > bounded > property > runtime) | `tier-below-required <feature>:C<n>` (the first clause not met) | back to `verifying`: a repair, as for `evidence-failed`; `resume` prints `dispatch-repair evidence`, and `verify` refuses the same commit |
-
 | 15 | for a celled task: `cells` in the pinned plan can be read (`state.json` is not read for it) | `cells-unreadable` | parked `cells-unreadable`: no executor can repair a pinned plan |
 | 16 | for a celled task: each cell, in plan order, is listed in the `cells` of the accepted record of at least one touched feature (the record that rows 6 to 12 accepted) | `cell-unproven <cell>` (the first cell not listed) | a new verifier dispatch on the same head, with no repair: cell evidence lives outside the repository, so a repair would force an empty commit. A verifier that cannot drive the cell records a `fail` that names it, and row 11 sends that back as a repair |
 
@@ -624,7 +623,9 @@ and 16) adds one to the task's `verifier_redos` count. Nothing resets that count
 reject takes the count past `max_repairs_per_task` (2 by default), the task parks as
 `evidence_redo_exhausted`, and no verifier is dispatched. Below the cap, each redo spends
 one dispatch. When `max_dispatches` is spent, the task parks with `budget_dispatches`
-first.
+first. When the budget sets `enforce` and a spend stop fires, a redo parks the task with
+the stop's reason (`budget_unmetered`, `budget_tokens` or `budget_usd`) instead (see
+"Spend metering").
 
 Every instance's record for a feature at the head is judged: a well-formed failing record blocks the head whoever recorded it (`evidence-failed`), and otherwise the first passing record by this verifier proves the feature. Records from other verifiers at the same head (a placeholder id, say) do not block a pass and are not cited.
 

@@ -660,7 +660,8 @@ Verifier redos are bounded: each verifier-side reject (`cell-unproven`, `evidenc
 count, which nothing resets, and the reject that takes it past `max_repairs_per_task` parks
 the task as `evidence_redo_exhausted` instead of dispatching. Each redo below the cap also
 spends one dispatch, so a spent `max_dispatches` parks the task with `budget_dispatches`
-first.
+first. Under a spend stop (`budget_unmetered`, `budget_tokens` or `budget_usd`) a redo parks
+the task with the stop's reason instead, as "Spend metering" says.
 
 Limits of the cell check. A record's cells are the verifier's claim, as its `observed`
 text is: the gate checks that a cell is listed, not that the verifier drove it. Per touched

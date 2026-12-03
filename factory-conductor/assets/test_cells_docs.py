@@ -142,6 +142,26 @@ class RunProtocol(unittest.TestCase):
         self.assertIn("verifier's claim", body)
         self.assertIn("not combined", body)
 
+    def test_the_evidence_gate_table_is_one_block(self):
+        """The header row through the cells rows is one run of table lines: a blank line
+        would end the table and leave the cells rows as loose pipe text."""
+        lines = section(self.protocol, "Evidence gate").splitlines()
+        start = next(i for i, ln in enumerate(lines) if ln.startswith("| # | Check |"))
+        end = start
+        while end < len(lines) and lines[end].startswith("|"):
+            end += 1
+        table = "\n".join(lines[start:end])
+        self.assertIn("`cells-unreadable`", table)
+        self.assertIn("`cell-unproven <cell>`", table)
+        rows = [ln.split("|")[1].strip() for ln in lines[start + 2:end]]
+        self.assertEqual(rows[-2:], ["15", "16"])
+
+    def test_the_redo_bound_names_the_spend_stop(self):
+        body = flat(section(self.protocol, "Evidence gate"))
+        for reason in ("`budget_dispatches`", "`budget_unmetered`", "`budget_tokens`",
+                       "`budget_usd`"):
+            self.assertIn(reason, body)
+
     def test_park_reasons_include_the_new_parks(self):
         body = flat(section(self.protocol, "Task statuses and stop reasons"))
         self.assertIn("`cells-unreadable`", body)
