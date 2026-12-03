@@ -19,8 +19,10 @@ default-branch lookup and the plan-field registry with a `critical` list.
 
 After each merge, a monitor ran `make ab-validate` and the spec survey in a detached worktree.
 It compared the results with the run-start baseline. It paused on a new WORSE or UNPROVEN row
-or a new survey line. It never paused. Seven monitor runs were clean: after T1, T6 and T4, T5,
-T2 and T7, T3, T8, T9 and T10.
+or a new survey line. It never paused. Eight monitor runs were clean: after T1, T6 and T4, T5,
+T2 and T7, T3, T8, T9 and T10. The run after T6 broke, because the conductor edited the
+monitor script while it ran. T4 merged before the re-run, which then covered T6 and T4
+together and was clean.
 
 One monitor defect: its grep counted "HELD" inside ab-validate's summary text, so it reported
 112 held guards where ab-validate's own line says 111. A reviewer caught the false "lost
@@ -51,8 +53,11 @@ summary line.
 2. **Recipe edits (owner only).** These are listed as fix 5.
    `.claude/skills/verify-agent-skills/features/conductor-evidence-gate.md` line 403 still says
    "carries version 1.8.1".
-3. **Reinstall after merge.** spec-first-planning 2.13.0 and factory-conductor 1.9.0, with
-   every agent's `-a`.
+3. **Merge with a merge commit, not a squash,** on both hops to `main`. `SINCE_REPLAY_PINS`
+   is a merge commit on the run branch. A squash drops it, and the six rows would then turn
+   UNPROVEN on main.
+4. **Reinstall after the merge to `main`.** spec-first-planning 2.13.0 and factory-conductor
+   1.9.0, with every agent's `-a`.
 
 ## Ranked fixes
 
