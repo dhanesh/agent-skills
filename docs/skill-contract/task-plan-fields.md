@@ -23,8 +23,8 @@ To fix either line, do these steps:
    copy.
 3. Run `init` again.
 
-If the field is not in the table, the plan came from a newer planner than this page, or the
-somebody edited the plan by hand. Rewrite the plan with `spec_to_tasks.py --envelope`.
+If the field is not in the table, the plan can come from a newer planner than this page.
+Or somebody edited the plan by hand. Rewrite the plan with `spec_to_tasks.py --envelope`.
 
 ## Path form
 
