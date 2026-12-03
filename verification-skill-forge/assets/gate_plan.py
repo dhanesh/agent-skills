@@ -8,7 +8,17 @@ with each task's `where` paths standing in for the diff, and reports:
     FAIL: <task> declares <feature>, which has no feature file
     FAIL: <task> will have to prove <feature> (its where touches <anchor>); declare it or narrow where
     WARN: <task> has no where; touched features cannot be predicted
+    FAIL: <task> covers <cell>, but no feature it declares lists that cell; add the cell to the feature's cells or declare the feature that drives it
     GATE_PLAN: PASS|FAIL (<n> findings)
+
+The cell check (spec docs/factory/2026-12-03-ontology-chain-spec.md, R5) runs after the
+feature checks, in task order and then cell order. A task's `cells` compare with the
+`- cells:` lines of the feature files the task declares, as committed at --base, after
+forge.py's canonical_cell, so spacing does not matter. A task with no `cells` key gets
+the same findings as before. A malformed `cells` value (not a list, an empty list, an
+entry that is not a cell, or a cell listed twice) is unreadable input, as a task with no
+id is: exit 2 with a message that names the task and the entry, because the fix is to
+re-emit the plan, and factory-conductor's init refuses the same plan with exit 2.
 
 The anchor rule (feature_map_at, derived_features) copies factory-conductor's
 `feature_map_at` and `touched_features` exactly; a parity test keeps them together. The
@@ -199,7 +209,82 @@ def load_plan(path, root):
         if not isinstance(t, dict) or not isinstance(t.get("id"), str) or not t["id"]:
             raise PlanError("%s has a task without an id: re-emit the plan with "
                             "spec_to_tasks.py" % path)
+        if "cells" in t:
+            why = cells_problem(t["cells"])
+            if why:
+                raise PlanError("%s: task %s cells %s: re-emit the plan with "
+                                "spec_to_tasks.py" % (path, t["id"], why))
     return payload
+
+
+def _forge():
+    """forge.py, which sits beside this file. Imported late, so that gate_plan loads on
+    its own (the parity tests load it by path)."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    import forge
+    return forge
+
+
+def cells_problem(cells):
+    """None when a task's `cells` value is a non-empty list of distinct cells, else why
+    it is not."""
+    F = _forge()
+    if not isinstance(cells, list):
+        return "is not a list (got %s)" % type(cells).__name__
+    if not cells:
+        return "is an empty list"
+    seen = set()
+    for entry in cells:
+        if not isinstance(entry, str):
+            return "entry %r is not a string" % (entry,)
+        why = F.cell_problem(entry)
+        if why:
+            return "entry %r %s" % (entry, why)
+        cell = F.canonical_cell(entry)
+        if cell in seen:
+            return "entry %r is listed twice (as %s)" % (entry, cell)
+        seen.add(cell)
+    return None
+
+
+def feature_cells_at(root, ref, skill, fid):
+    """The canonical cells on the `- cells:` line of <skill>/features/<fid>.md as
+    committed at ref; empty when it has none. Entries that are not cells are skipped:
+    `forge.py lint` reports them."""
+    F = _forge()
+    text = _blob(root, ref, "%s/features/%s.md" % (skill, fid)) or ""
+    value = F.feature_meta(text).get("cells")
+    out = set()
+    for entry in F.split_cells(value) if value else []:
+        cell = F.canonical_cell(entry)
+        if cell:
+            out.add(cell)
+    return out
+
+
+def cell_findings(payload, fmap, root, ref, skill):
+    """[(level, line)] for every task cell that no declared feature lists, in task order
+    and then cell order. load_plan has already checked each `cells` value."""
+    F = _forge()
+    out, cache = [], {}
+    for t in payload["tasks"]:
+        if "cells" not in t:
+            continue
+        listed = set()
+        for f in (t.get("features") or []):
+            if isinstance(f, str) and f in fmap:
+                if f not in cache:
+                    cache[f] = feature_cells_at(root, ref, skill, f)
+                listed |= cache[f]
+        for entry in t["cells"]:
+            cell = F.canonical_cell(entry)
+            if cell not in listed:
+                out.append(("FAIL", "%s covers %s, but no feature it declares lists that "
+                            "cell; add the cell to the feature's cells or declare the "
+                            "feature that drives it" % (t["id"], cell)))
+    return out
 
 
 def resolve_commit(root, ref):
@@ -466,7 +551,7 @@ def run(plan, root=".", base="HEAD", out=None, err=None, time_it=False, cap=None
                       "feature map or pass the --base that carries it\n"
                       % (skill, base, sha[:12]))
             return 2
-        found = findings(payload, fmap)
+        found = findings(payload, fmap) + cell_findings(payload, fmap, root, sha, skill)
         for level, line in found:
             out.write("%s: %s\n" % (level, line))
     if time_it:

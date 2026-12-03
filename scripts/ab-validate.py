@@ -354,6 +354,11 @@ SINCE_ONTOLOGY_STEP = "3c7f4c1"  # the domain-ontology step: the commit that add
 SINCE_GATE_PLAN = "e8a228b"  # verification-skill-forge: `forge.py gate-plan`, the pre-run
 # check of a task plan against the verify skill's feature map. The commit adds its spec,
 # the gate-plan feature file and a stub gate_plan.py; the command itself comes after it.
+SINCE_ONTOLOGY_CHAIN = "5b50b74"  # the ontology chain: task cells from the spec to the
+# evidence gate. The first commit of `git rev-list --first-parent --reverse <run base>..HEAD`,
+# where the run base is factory/ontology-chain-work (the spec, docs/ontology.md and the
+# feature-file prep): the merge of task T1, the compiler's `cells` list. The run merges with
+# merge commits, so the hash stays the same on the way into main.
 
 
 def _git_out(*args):
@@ -12398,6 +12403,302 @@ def check_gate_plan(old, new):
             "gate-plan command", since=SINCE_GATE_PLAN)
 
 
+# ── the ontology chain (SINCE_ONTOLOGY_CHAIN) ───────────────────────────────
+# Four links of one chain, each built at run time in a temp dir: the compiler carries a
+# requirement's [covers: ...] cells as a task `cells` list, gate-plan fails a task cell
+# that no declared feature lists, the evidence gate rejects a task whose passing record
+# lacks a covered cell, and write_grant passes --ontology to the lint so a spec that
+# imports a term with USE gets a grant. Each fixture is the same in both arms; only the
+# tree under test differs.
+_OC_CELLS = ["Backend.file x reopen", "Backend.file x query"]
+
+# (a) spec_to_tasks.py --json. R1 covers two cells (one written with a double space and
+# a tab, one repeated); R2 covers none. The baseline has no `cells` key at all.
+_OC_SPF_PROBE = r"""
+import subprocess
+SPEC = '''# Spec: Notes
+
+## Problem
+Users lose notes they type because nothing saves them.
+
+## Users
+- People who take notes
+
+## Goals
+- Notes persist across reloads
+
+## Non-goals
+- Sharing notes
+
+## Constraints
+- B1 [invariant]: A saved note is never lost.
+
+## Required truths
+- RT1 [SPECIFICATION_READY]: Save and list both work. (parent: OUTCOME; maps_to: B1; reqs: R1, R2; confidence: 0.8; check: {python} tests/check_save.py)
+
+## Ontology
+- TERM Backend: a storage engine for notes (identity: backend id; values: memory | file; standard: none)
+- VARSET Backend: memory, file over reopen, query
+- NA Backend.memory x reopen: a memory backend has no state to reopen
+- NA Backend.memory x query: out of scope here
+- INV1: Notes keep their order on every backend (terms: Backend; kind: order; reqs: R1)
+
+## Requirements
+- R1: The app must save a note when the user presses Save. [covers: Backend.file  x\treopen, Backend.file x query, Backend.file x reopen]
+- R2: The note list must show every saved note, newest first.
+
+## Acceptance criteria
+- R1: `{python} tests/check_save.py` exits 0. [cmd: {python} tests/check_save.py]
+- R2: `{python} tests/check_list.py` exits 0. [cmd: {python} tests/check_list.py]
+
+## Open questions
+- (none)
+'''
+tmp = tempfile.mkdtemp(prefix="ab-oc-spf-")
+os.makedirs(os.path.join(tmp, "docs"))
+with open(os.path.join(tmp, "docs", "spec.md"), "w", encoding="utf-8") as f:
+    f.write(SPEC)
+r = subprocess.run([sys.executable, "-I", os.path.join(sys.path[0], "spec_to_tasks.py"),
+                    "docs/spec.md", "--json"], cwd=tmp, capture_output=True, text=True,
+                   timeout=60)
+import shutil
+shutil.rmtree(tmp, ignore_errors=True)
+tasks = {t["id"]: t for t in json.loads(r.stdout)["tasks"]}
+print(json.dumps({"rc": r.returncode, "t1": tasks["T1"].get("cells"),
+                  "t2_key": int("cells" in tasks["T2"])}))
+"""
+
+
+def ontology_chain_spec_cells(tree):
+    """spec_to_tasks --json on a spec whose R1 covers two cells: T1's `cells`."""
+    return probe(tree, "spec-first-planning/assets", _OC_SPF_PROBE)
+
+
+# (b) forge.py gate-plan. T1 covers two cells and declares notes-api, whose map lists only
+# the first. The baseline ignores `cells` and passes the plan.
+_OC_GP_PROBE = r"""
+import hashlib, subprocess, shutil
+FORGE = os.path.join(sys.path[0], "forge.py")
+GENV = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t",
+            GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+GENV.pop("VERIFY_EVIDENCE_DIR", None)
+SKILL = ".claude/skills/verify-app"
+A, B = "Backend.file x reopen", "Backend.s3 x reopen"
+def git(root, *a):
+    return subprocess.run(["git", *a], cwd=root, capture_output=True, text=True,
+                          env=GENV, timeout=30).stdout.strip()
+def write(root, rel, text):
+    path = os.path.join(root, rel)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+tmp = tempfile.mkdtemp(prefix="ab-oc-gp-")
+root = os.path.join(tmp, "repo")
+os.makedirs(root)
+git(root, "init", "-q", "-b", "main")
+write(root, SKILL + "/SKILL.md", "# verify-app\n")
+write(root, SKILL + "/features/README.md", "- id: readme\n- anchors: src/\n")
+write(root, SKILL + "/features/notes-api.md",
+      "# x\n\n- id: notes-api\n- anchors: src/api.py\n- cells: %s\n" % A)
+write(root, "docs/spec.md", "# spec\n")
+git(root, "add", "-A")
+git(root, "commit", "-q", "-m", "x")
+with open(os.path.join(root, "docs/spec.md"), "rb") as f:
+    sha = hashlib.sha256(f.read()).hexdigest()
+t = {"id": "T1", "features": ["notes-api"], "depends_on": [], "where": "src/other.py",
+     "cells": [A, B], "verify": [{"text": "x", "command": ["{python}", "t.py"]}]}
+env = {"_type": "https://in-toto.io/Statement/v1",
+       "predicateType": "https://github.com/dhanesh/agent-skills/skill-contract/"
+                        "task-plan/v1",
+       "subject": [{"name": "docs/spec.md", "digest": {"sha256": sha}}],
+       "predicate": {"payload": {"title": "t", "tasks": [t],
+                                 "verification": {"skill": SKILL}}}}
+plan = os.path.join(tmp, "plan.json")
+with open(plan, "w", encoding="utf-8") as f:
+    json.dump(env, f)
+r = subprocess.run([sys.executable, "-I", FORGE, "gate-plan", plan, "--root", root],
+                   capture_output=True, text=True, env=GENV, timeout=60)
+shutil.rmtree(tmp, ignore_errors=True)
+result = "none"
+for ln in r.stdout.splitlines():
+    if ln.startswith("GATE_PLAN: "):
+        result = ln.split()[1]
+print(json.dumps({"rc": r.returncode, "result": result,
+                  "fails": [ln for ln in r.stdout.splitlines() if ln.startswith("FAIL: ")]}))
+"""
+
+
+def ontology_chain_gate_plan(tree):
+    """gate-plan on a task covering two cells, one of them in no declared feature."""
+    return probe(tree, "verification-skill-forge/assets", _OC_GP_PROBE)
+
+
+# (c) conductor.py evidence. A gated scratch run: T1 covers two cells and touches
+# notes-create; the verifier's passing record lists only the first. The record is the
+# verify-evidence/v1 shape that `verify_evidence.py record --cell` writes, built by the
+# tree's own test helpers so both arms read the same record.
+_OC_CONDUCTOR_PROBE = r"""
+import contextlib, io
+from test_conductor_evidence import Gate, task
+A, B = "Note.titled x api", "Note.untitled x api"
+g = Gate()
+g.setUp()
+t = task("T1", ["notes-create"])
+t["cells"] = [A, B]
+out = {}
+with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+    g.init([t])
+    _, sha = g.build()
+    d = g.record("notes-create", sha)
+path = os.path.join(d, "evidence.json")
+with open(path) as f:
+    doc = json.load(f)
+doc["cells"] = [A]
+with open(path, "w") as f:
+    json.dump(doc, f)
+rc, so, se = g.evidence()
+lines = [ln for ln in so.splitlines() if ln.startswith("EVIDENCE: ")]
+verdict = lines[-1].replace(sha, "<sha>") if lines else "none"
+print(json.dumps({"rc": rc, "verdict": verdict}))
+"""
+
+
+def ontology_chain_evidence(tree):
+    """conductor evidence on a task covering two cells, a passing record listing one."""
+    return probe(tree, "factory-conductor/assets", _OC_CONDUCTOR_PROBE)
+
+
+# (d) write_grant.py with --ontology. The spec is spec-first-planning's FULL fixture (read
+# once from the candidate tree, so both arms get the same text) with a `## Ontology`
+# section that imports PlanKind with USE, and R1 covering one imported cell. The baseline
+# has no --ontology flag: argparse refuses it (exit 2), and without the flag the lint
+# refuses the spec under O6 either way.
+_OC_GRANT_FIXTURE = r"""
+from test_spec_lint import FULL
+from test_write_grant import GOOD_ANSWERS
+print(json.dumps({"full": FULL, "answers": GOOD_ANSWERS}))
+"""
+
+_OC_GRANT_PROBE = r"""
+import subprocess, shutil
+from datetime import datetime, timedelta, timezone
+FIX = json.loads(%r)
+DURABLE = '''# Ontology
+
+The durable ontology of a scratch repo.
+
+## Ontology
+- TERM PlanKind: the kind of plan a run executes (identity: plan kind; values: plain | staged)
+- VARSET PlanKind: plain, staged over static, live
+'''
+text = FIX["full"]
+assert text.count("\n## Requirements\n") == 1 and text.count("[parallel-safe]") == 1
+text = text.replace("\n## Requirements\n",
+                    "\n## Ontology\n- USE PlanKind: plain over static\n\n## Requirements\n", 1)
+text = text.replace("[parallel-safe]", "[parallel-safe] [covers: PlanKind.plain x static]", 1)
+HERE = sys.path[0]
+root = tempfile.mkdtemp(prefix="ab-oc-grant-")
+os.makedirs(os.path.join(root, "docs"))
+with open(os.path.join(root, "docs", "spec.md"), "w", encoding="utf-8") as f:
+    f.write(text)
+with open(os.path.join(root, "docs", "ontology.md"), "w", encoding="utf-8") as f:
+    f.write(DURABLE)
+import spec_to_tasks
+plan = spec_to_tasks.write_task_plan_envelope(spec_to_tasks.derive_plan(text),
+                                              os.path.join(root, "docs", "spec.md"), root)
+answers = dict(FIX["answers"], expires_at=(datetime.now(timezone.utc) + timedelta(days=1))
+               .replace(microsecond=0).strftime("%%Y-%%m-%%dT%%H:%%M:%%SZ"))
+ans = os.path.join(root, "answers.json")
+with open(ans, "w", encoding="utf-8") as f:
+    json.dump(answers, f)
+r = subprocess.run([sys.executable, "-I", os.path.join(HERE, "write_grant.py"),
+                    "--root", root, "--spec", "docs/spec.md",
+                    "--plan", os.path.relpath(plan, root).replace(os.sep, "/"),
+                    "--answers", ans, "--accepted-by", "Dana",
+                    "--ontology", "docs/ontology.md"],
+                   capture_output=True, text=True, timeout=60)
+shutil.rmtree(root, ignore_errors=True)
+lines = r.stdout.strip().splitlines()
+last = lines[-1] if lines else ""
+if last.startswith("GRANT: "):
+    result = "GRANT"
+elif last.startswith("REFUSED: "):
+    result = "REFUSED (O6)" if "O6" in last else "REFUSED"
+elif r.returncode == 2 and "--ontology" in r.stderr:
+    result = "REFUSED (no --ontology flag)"
+else:
+    result = "none"
+print(json.dumps({"rc": r.returncode, "result": result}))
+"""
+
+
+def ontology_chain_grant_fixture(tree):
+    """FULL and GOOD_ANSWERS from `tree`'s spec-first-planning tests."""
+    return probe(tree, "spec-first-planning/assets", _OC_GRANT_FIXTURE)
+
+
+def ontology_chain_grant(tree, fixture):
+    """write_grant --ontology on a spec that imports PlanKind with USE."""
+    return probe(tree, "spec-first-planning/assets",
+                 _OC_GRANT_PROBE % json.dumps(fixture))
+
+
+def check_ontology_chain(old, new):
+    a, b = ontology_chain_spec_cells(old), ontology_chain_spec_cells(new)
+    if not _errored(a, b):
+        row("spec-first-planning", "spec_to_tasks --json gives a covering task its "
+            "canonical `cells` list",
+            ", ".join(a["t1"]) if a["t1"] else "no cells key",
+            ", ".join(b["t1"]) if b["t1"] else "no cells key",
+            a["t1"] is None and b["rc"] == 0 and b["t1"] == _OC_CELLS
+            and b["t2_key"] == 0,
+            "R1 covers Backend.file x reopen (written with a double space and a tab, and "
+            "repeated) and Backend.file x query; the head carries them as data, canonical, "
+            "in hint order, without the repeat, and R2's task, which covers nothing, has "
+            "no key. The baseline wrote the cells only into the verify text",
+            since=SINCE_ONTOLOGY_CHAIN)
+    a, b = ontology_chain_gate_plan(old), ontology_chain_gate_plan(new)
+    if not _errored(a, b):
+        f = b["fails"]
+        row("verification-skill-forge", "gate-plan FAILs a task cell that no declared "
+            "feature lists",
+            "exit %d, %s" % (a["rc"], a["result"]), "exit %d, %s" % (b["rc"], b["result"]),
+            a["rc"] == 0 and a["result"] == "PASS" and b["rc"] == 1
+            and b["result"] == "FAIL" and len(f) == 1
+            and f[0].startswith("FAIL: T1 covers Backend.s3 x reopen, but no feature it "
+                                "declares lists that cell"),
+            "T1 covers Backend.file x reopen and Backend.s3 x reopen and declares "
+            "notes-api, whose map lists only the first. The head names the second cell "
+            "before the run starts; the baseline ignores `cells` and passes the plan",
+            since=SINCE_ONTOLOGY_CHAIN)
+    a, b = ontology_chain_evidence(old), ontology_chain_evidence(new)
+    if not _errored(a, b):
+        row("factory-conductor", "the evidence gate rejects a task whose passing record "
+            "lacks a covered cell",
+            a["verdict"], b["verdict"],
+            a["rc"] == 0 and a["verdict"] == "EVIDENCE: T1 pass <sha>" and b["rc"] == 3
+            and b["verdict"] == "EVIDENCE: T1 reject cell-unproven Note.untitled x api",
+            "T1 covers Note.titled x api and Note.untitled x api; the verifier's passing "
+            "record for notes-create lists only the first. The head sends the task to a "
+            "new verifier as cell-unproven; the baseline accepts the feature's record, so "
+            "the second cell would merge unproved",
+            since=SINCE_ONTOLOGY_CHAIN)
+    fx = ontology_chain_grant_fixture(new)
+    if not _errored(fx):
+        a, b = ontology_chain_grant(old, fx), ontology_chain_grant(new, fx)
+        if not _errored(a, b):
+            row("spec-first-planning (grant ontology)", "write_grant --ontology grants a "
+                "spec that imports a term with USE",
+                a["result"], b["result"],
+                a["result"].startswith("REFUSED") and b["rc"] == 0
+                and b["result"] == "GRANT",
+                "the spec's ## Ontology imports PlanKind with USE and R1 covers "
+                "PlanKind.plain x static; docs/ontology.md defines the term. The head "
+                "passes the file to spec_lint --unattended and grants; the baseline has no "
+                "--ontology flag, and its lint refuses the spec under O6",
+                since=SINCE_ONTOLOGY_CHAIN)
+
+
 def main():
     if "--self-test" in sys.argv[1:]:
         return self_test()
@@ -12538,6 +12839,7 @@ def main():
         check_ontology_step_autopsy(old, REPO)
         check_ontology_step_pipeline(old, REPO)
         check_gate_plan(old, REPO)
+        check_ontology_chain(old, REPO)
         if report_dir:
             # The evals need the baseline tree, so they run before it is removed.
             import ab_report

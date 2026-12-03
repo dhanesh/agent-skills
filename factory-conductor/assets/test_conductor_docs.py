@@ -7,8 +7,8 @@ runner table, the mutant floor, the escape-hatch scan, the `finish` re-run). The
 brief asks the reviewer to search a Rust diff for `assume(`, `admit(` and
 `external_body`. SKILL.md and run-protocol.md list `escape-hatch` as a repair, the clause
 rule and every `INTEGRATION:` proof outcome. CONDUCTOR_VERSION, LEDGER_VERSION and
-SKILL.md's `metadata.version` are 1.7.1, README.md has a 1.7.1 entry, and a run-result
-envelope that `finish` writes is attributed to version 1.7.1.
+SKILL.md's `metadata.version` are 1.8.0, README.md has a 1.8.0 entry, and a run-result
+envelope that `finish` writes is attributed to version 1.8.0.
 """
 import contextlib
 import io
@@ -27,7 +27,7 @@ from conductor_testkit import GIT, new_run, repo  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SKILL_ROOT = os.path.dirname(HERE)
-VERSION = "1.7.1"
+VERSION = "1.8.0"
 TIERS = ("proved", "bounded", "property", "runtime")
 OUTCOMES = ("pass", "fail", "flaky", "unavailable", "stale-mutant", "uncaught")
 TOKENS = ("assume(", "admit(", "external_body")
@@ -141,19 +141,19 @@ class EvidenceGateDocs(unittest.TestCase):
 
 
 class Versions(unittest.TestCase):
-    def test_all_three_versions_are_1_7_0(self):
+    def test_all_three_versions_are_1_8_0(self):
         self.assertEqual(C.CONDUCTOR_VERSION, VERSION)
         self.assertEqual(L.LEDGER_VERSION, VERSION)
         self.assertIn('  version: "%s"\n' % VERSION, read("SKILL.md"))
 
-    def test_the_readme_has_a_1_7_0_entry(self):
+    def test_the_readme_has_a_1_8_0_entry(self):
         self.assertRegex(read("README.md"), r"(?m)^\*\*%s\.\*\* \S" % re.escape(VERSION))
 
 
 @unittest.skipUnless(shutil.which("git"), "git not installed")
 class Envelope(unittest.TestCase):
     """A one-task run, finished with the push asking, writes a run-result envelope that
-    names this skill at 1.7.1."""
+    names this skill at 1.8.0."""
 
     def out(self, argv):
         buf, ebuf = io.StringIO(), io.StringIO()
@@ -161,7 +161,7 @@ class Envelope(unittest.TestCase):
             rc = C.main(argv)
         return rc, buf.getvalue()
 
-    def test_a_run_result_envelope_carries_version_1_7_0(self):
+    def test_a_run_result_envelope_carries_version_1_8_0(self):
         root = repo()
         plan = {"title": "Docs plan", "spec": "docs/spec.md", "coverage": {},
                 "uncovered": [],

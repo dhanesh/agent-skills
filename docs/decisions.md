@@ -66,3 +66,18 @@ sections; this file is the cross-spec log.
   ProofTier as approved (D3); Jev and the advisor settle the remaining design decisions (D4);
   budget as for the gate-plan run (D8). Spec:
   `docs/factory/2026-12-03-ontology-chain-spec.md`. Source: owner.
+- 2026-12-03: Grant `autonomy-grant-v1-20261203T062054Z-f8406d` accepted by the owner for the
+  ontology chain, expiring 2026-12-06 05:30 UTC; run `run-20261203T062102Z-38c92c` started.
+  Before it, the owner had the 8 global skills that were behind `main` reinstalled. Source: owner.
+- 2026-12-03: Monitor the ontology-chain run (the first on the reinstalled skills) for friction and
+  defects, and turn them into a feedback report with proposed skill fixes for the owner to pick
+  from. Source: owner.
+- 2026-12-03: After the ontology-chain run, spec the top fixes from its feedback log (install
+  staleness check, gate-plan `--cmd` timing, a "checked against code" rule for spec decisions,
+  recipe fixes and a task-plan fixture helper). Source: owner.
+- 2026-12-03: The feedback-fixes spec runs unattended too (spec-first-planning unattended mode; a new grant needs the owner's yes). Source: owner.
+- 2026-12-03 (run): T8 may bump conductor version pins (test_conductor_docs.py, CONDUCTOR_VERSION, LEDGER_VERSION) and finish the truncated usage comment, outside its where list, because R8's 1.8.0 cannot pass otherwise. Decided by the conductor under the owner's 'advisor' delegation (Jev 0.71).
+- 2026-12-03: The ontology-chain run finished with all 9 tasks proven (T8 took one repair
+  after review). Integration passed at `6a5cd71`, and PR #140 is open against
+  `factory/ontology-chain-work`. A/B: 4 improved, 0 unproven, 0 worse. The feedback report is
+  `docs/factory/feedback/2026-12-03-ontology-chain-run.md`. Source: agent (run report).

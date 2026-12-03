@@ -85,6 +85,15 @@ each artifact into `.verify/<instance>/<feature-id>/<sha>/` and pins it by sha25
 `--side-effect` is required (write `none: <why>` when there is truly none) and so is at
 least one `--artifact`.
 
+Then say how to record ontology cells. When the brief or the task lists cells
+(`<Name>.<variant> x <surface>`), pass `--cell <cell>` once for each cell you drove, on
+the same `record` command. The recorder writes them as a `cells` list in
+`evidence.json`. For a cell you cannot drive, record `--result fail` and name that cell
+in `--observed`. Do not leave the cell out of a passing record. The recorder exits 2 for a
+cell that is not in the canonical form, for a cell that you give twice, and for `--cell`
+with `--tier`. A record's cells are the verifier's claim, as `--observed` is: the
+recorder checks their form, but it cannot see what the run drove.
+
 Under factory-conductor the verifier exports `VERIFY_EVIDENCE_DIR=<run root>/.verify`
 so records from a task worktree land where the conductor reads them.
 
