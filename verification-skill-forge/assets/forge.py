@@ -170,7 +170,7 @@ def feature_meta(text):
     for line in text.splitlines():
         if line.startswith("## "):
             break
-        m = re.match(r"^- (id|proven|anchors|constraints|trusted):\s*(.*)$", line.strip())
+        m = re.match(r"^- (id|proven|anchors|constraints|trusted|cells):\s*(.*)$", line.strip())
         if m:
             meta[m.group(1)] = m.group(2).strip()
     return meta
@@ -219,6 +219,39 @@ def parse_contract(text):
 
 def split_list(value):
     return [v.strip().strip("`") for v in (value or "").split(",") if v.strip()]
+
+
+# A cell is "<Name>.<variant> x <surface>". This mirrors spec-first-planning's
+# ontology_grammar.parse_cell (NAME_RE and _CELL_RE) without importing it, because forge
+# installs on its own; test_forge_cells.py runs both on one fixture list so they agree.
+CELL_NAME_RE = re.compile(r"[A-Za-z][A-Za-z0-9_-]*")
+CELL_RE = re.compile(r"^(\S+?)\.(.+?)\s+x\s+(.+)$")
+CELL_FORM = "<Name>.<variant> x <surface>"
+
+
+def cell_problem(text):
+    """None when text is a cell, else why it is not. Whitespace is normalised first."""
+    m = CELL_RE.match(" ".join(str(text).split()))
+    if not m:
+        return "is not a cell: write it as '%s'" % CELL_FORM
+    if not CELL_NAME_RE.fullmatch(m.group(1)):
+        return ("is not a cell: the name %r must start with a letter and hold only letters, "
+                "digits, '_' or '-'; write it as '%s'" % (m.group(1), CELL_FORM))
+    return None
+
+
+def canonical_cell(text):
+    """The cell as '<Name>.<variant> x <surface>' with single spaces, or None when text is
+    not a cell. Two entries are the same cell when this returns the same string."""
+    m = CELL_RE.match(" ".join(str(text).split()))
+    if not m or not CELL_NAME_RE.fullmatch(m.group(1)):
+        return None
+    return "%s.%s x %s" % (m.group(1), m.group(2).strip(), m.group(3).strip())
+
+
+def split_cells(value):
+    """Every comma-separated entry of a `- cells:` value, empty entries kept."""
+    return [v.strip() for v in value.split(",")]
 
 
 def parse_anchor(anchor):
@@ -559,7 +592,30 @@ def lint_features(L, verify_dir):
                 claim = "claims proven at %s but " % proven[:12] if proven and proven != "no" \
                     else ""
                 L.fail("%s: %s%s: re-derive it from source (maintain mode)" % (rel, claim, why))
+        lint_cells(L, rel, meta.get("cells"))
         lint_contract(L, rel, text)
+
+
+def lint_cells(L, rel, value):
+    """Fail a `- cells:` entry that is not a cell or that repeats one after whitespace
+    normalisation. No cells line, no check."""
+    if value is None:
+        return
+    if not value.strip():
+        L.fail("%s: '- cells:' lists no cells: list at least one '%s' or remove the line"
+               % (rel, CELL_FORM))
+        return
+    seen = set()
+    for entry in split_cells(value):
+        why = cell_problem(entry)
+        if why:
+            L.fail("%s: cells entry '%s' %s" % (rel, entry, why))
+            continue
+        cell = canonical_cell(entry)
+        if cell in seen:
+            L.fail("%s: cells entry '%s' is listed twice (as %s): remove the repeat"
+                   % (rel, entry, cell))
+        seen.add(cell)
 
 
 CLAUSE_KINDS = ("pre", "post", "inv", "trans")
