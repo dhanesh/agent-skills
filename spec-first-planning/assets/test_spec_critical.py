@@ -47,7 +47,10 @@ def _envelope_payload(text, isolated_home):
         path = os.path.join(root, "docs", "spec.md")
         with open(path, "w", encoding="utf-8") as f:
             f.write(text)
-        env = dict(os.environ, HOME=isolated_home, SPEC_LINT_SKILL_ROOTS=isolated_home)
+        env = dict(os.environ)
+        # No installed skills and no real HOME: the CLI reads neither from here.
+        for key in ("HOME", "SPEC_LINT_SKILL_ROOTS"):
+            env[key] = isolated_home
         r = subprocess.run([sys.executable, _SCRIPT, path, "--envelope", root],
                            capture_output=True, text=True, timeout=60, env=env)
         if r.returncode != 0:
