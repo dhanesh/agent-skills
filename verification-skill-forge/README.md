@@ -33,6 +33,17 @@ What the tooling enforces:
   check-proof` names every Rust escape hatch (`assume(`, `admit(`, `external_body`) that
   a diff adds.
 
+What the tooling reports before a run:
+
+- **gate-plan.** `forge.py gate-plan <plan envelope>` checks a task plan against the
+  verify skill's feature map before factory-conductor starts. It names each task that
+  will have to prove a feature it does not declare, and each declared feature with no
+  feature file. With `--time [--cap <s>]` it runs each verify command once in a
+  temporary clone and names each command that does not finish inside the cap (600 s by
+  default). It approves nothing and blocks nothing. Its limits: `where` is a prediction,
+  head anchors are invisible, and timing is a lower bound. Details:
+  `references/gate-plan.md`.
+
 factory-conductor's evidence gate reads the records this produces. Under a tiered plan it
 also refuses a clause below the plan's `[tier: ...]`, a changed contract and an added
 escape hatch.
@@ -55,7 +66,7 @@ flowchart LR
   self_verification_skill_forge["verification-skill-forge"]
   in_factory_conductor -->|"when: the evidence gate parks a task as feature-unmapped<br/>why: its maintain mode maps the feature"| self_verification_skill_forge
   in_release_conductor -->|"when: the recipe names no verify skill<br/>why: staging cannot be proven without one"| self_verification_skill_forge
-  in_spec_first_planning -->|"when: unattended, with no verify skill or no contract for a tiered clause<br/>why: it writes the verify skill and the feature contracts"| self_verification_skill_forge
+  in_spec_first_planning -->|"when: unattended: before the grant summary, or no verify skill or contract<br/>why: gate-plan checks the plan, and it writes verify skills and contracts"| self_verification_skill_forge
   classDef self stroke-width:4px,font-weight:bold
   class self_verification_skill_forge self
 ```
@@ -80,6 +91,7 @@ python3 assets/forge.py scaffold --app-root . --app notes
 python3 assets/forge.py lint .claude/skills/verify-notes
 python3 assets/forge.py coverage .claude/skills/verify-notes
 python3 assets/forge.py check-maintain .claude/skills/verify-notes --base origin/main
+python3 assets/forge.py gate-plan plan.json --root . --time
 ```
 
 A worked example, driven live by the eval, is in `eval/fixtures/notes-app/`.
@@ -88,9 +100,18 @@ A worked example, driven live by the eval, is in `eval/fixtures/notes-app/`.
 
 - `SKILL.md`: the agent-facing workflow.
 - `references/`: the generated-skill contract, feature map, Manifold join, maintain
-  mode, evidence format.
+  mode, evidence format, proof tiers and gate-plan (`references/gate-plan.md`).
 - `assets/forge.py`: detect, scaffold, vendor, lint, coverage, seed, finding,
-  check-maintain.
+  check-maintain, contract, check-proof and gate-plan.
+- `assets/gate_plan.py`: the gate-plan checks. `forge.py gate-plan` runs it.
+- `assets/test_gate_plan.py`: the static checks and the envelope checks.
+- `assets/test_gate_plan_time.py`: `--time`, `--cap`, the clone and the intake and idea
+  refusal.
+- `assets/test_gate_plan_parity.py`: the anchor rule against factory-conductor's.
+- `assets/test_gate_plan_c6_parity.py`: the C6 command rule against the skill-contract
+  checker.
+- `assets/test_gate_plan_eval.py`: the eval's gate-plan fixtures.
+- `assets/test_gate_plan_docs.py`: the gate-plan docs and the 1.2.0 version.
 - `assets/verify_evidence.py`: the recorder copied into every generated skill.
 - `eval/run_eval.py`: the outcome eval, including a live two-instance drive of the
   fixture app.
@@ -103,6 +124,7 @@ join, the SHA-bound recorder and the maintain guard are this repo's.
 
 ## Changes
 
+- **1.2.0.** New `forge.py gate-plan`. It checks a task-plan envelope against the verify skill's feature map before a run, and with `--time` it times each verify command against the cap. It approves nothing and blocks nothing. SKILL.md has a new "Gate a plan before a run" section, with one new MUST NOT: do not pass `--time` for a plan whose commands no human has seen. The detail is in `references/gate-plan.md`.
 - **1.1.1.** SKILL.md now has a Proof tiers section: the feature contract, `forge contract`, `record --tier` with its mutant flags, and `forge check-proof`. Before, only `references/` described them. The deliverable now lists each contract clause with its tier.
 - **1.1.0.** The recorder takes `record --tier`, `--tool`, `--clauses` and the mutant flags, and runs a proof only through a real runner for its tool, in a clean checkout. `forge contract` and `forge check-proof` are new. The recorder now refuses an artifact named `evidence.json`, `doctor.json` or `proof-*`, because a copied record could pose as one. `forge check-proof` now diffs with `--text` and `--no-relative`, so a committed `*.rs -diff` attribute cannot hide added lines.
 - **1.0.2.** The `compatibility` line now names `python3`, `python`, `py -3` or `$SKILL_PYTHON`, as the Python interpreter rule allows.

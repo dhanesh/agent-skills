@@ -17,7 +17,7 @@ license: MIT
 compatibility: Requires Python 3.10+ (`python3`, `python`, `py -3` or `$SKILL_PYTHON`), stdlib only, and git; offline. The generated skill runs whatever the target app needs (a browser driver, a PTY, curl).
 metadata:
   author: dhanesh
-  version: "1.1.1"
+  version: "1.2.0"
   tags: "verification,runtime-evidence,feature-map,manifold,factory"
 ---
 
@@ -196,6 +196,34 @@ The full pass is in `references/maintain.md`. In short:
 5. **Guard.** `forge check-maintain <verify dir> --base <ref>` fails any feature whose
    documented behaviour (What it is, Drive it, Proof) changed while none of its source
    anchors did. Then `forge lint` again.
+
+## Gate a plan before a run
+
+Run this before a factory-conductor run, on the task-plan envelope, so a plan defect
+shows up before any task is dispatched. `forge gate-plan <plan envelope> --root <repo>`
+reads the feature map of the plan's verify skill at `--base` (default `HEAD`), uses each
+task's `where` paths as its predicted diff, and prints:
+
+- `FAIL: <task> declares <feature>, which has no feature file`;
+- `FAIL: <task> will have to prove <feature> (its where touches <anchor>); declare it or narrow where`;
+- `WARN: <task> has no where; touched features cannot be predicted`;
+- a last line `GATE_PLAN: PASS (<n> findings)` or `GATE_PLAN: FAIL (<n> findings)`.
+
+Exit 0 is PASS, 1 is FAIL, and 2 is unreadable input: a wrong `predicateType`, a stale
+subject digest or no feature map at `--base`. Fix every FAIL in the plan or the map, then
+run it again. With `--time [--cap <s>]` it also runs each distinct verify command once,
+in a temporary clone it removes afterwards, and prints a `TIME:` line per command, a
+`FAIL:` for a command that does not finish inside the cap (default 600 s, the
+conductor's `VERIFY_TIMEOUT`) and a `WARN:` at 80% of the cap or more. You MUST NOT
+pass `--time` for a plan whose commands a human has not seen, such as an intake or idea
+plan, because `--time` runs those commands on this machine. The tool refuses such a plan
+with exit 2 as a backstop.
+
+gate-plan approves nothing and blocks nothing: a PASS is no approval of the plan, and no
+tool refuses a run on its result. Its limits: `where` is a prediction, anchors that a
+task adds at its own head are invisible to it, and a timing is a lower bound, because the
+task's own code does not exist yet. Every finding line, exit cause and limit is in
+`references/gate-plan.md`.
 
 ## Deliverable
 

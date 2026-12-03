@@ -9,10 +9,18 @@ side by side. Grader: model-free checks on exit codes, output lines and files.
 Negative fixtures: a scaffold with FILL: markers, a placeholder name, screen
 coordinates, a cleanup that deletes evidence, a proven feature whose source is gone, a
 port claimed by a second owner, a feature map rewritten to match a bug, a proof tool
-outside its tier, a mutant the check does not notice and a mutant that only breaks the
-build. Each MUST be rejected. stdlib only, offline (loopback HTTP only), no repo writes.
+outside its tier, a mutant the check does not notice, a mutant that only breaks the
+build, and for gate-plan the run 1 plan against the map before the fix, a declared
+feature with no file, a verify command that outlives --cap and an intake plan under
+--time. Each MUST be rejected.
+
+gate-plan fixtures are built at run time in a scratch git repo: a miniature of the run 1
+defect (postmortem-ontology also anchored spec_lint.py) and its fix, with envelopes whose
+subject digests are computed then. Nothing reads this repository's history.
+stdlib only, offline (loopback HTTP only), no repo writes.
 """
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -45,6 +53,14 @@ def forge(*argv):
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
         rc = F.main(list(argv))
     return rc, out.getvalue()
+
+
+def forge_err(*argv):
+    """forge(), with stderr too: a refusal (exit 2) says why only on stderr."""
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        rc = F.main(list(argv))
+    return rc, out.getvalue(), err.getvalue()
 
 
 def sh(root, *argv):
@@ -133,6 +149,133 @@ def record_tier(root, bin_dir, tier, tool, *extra, cmd="pytest"):
 def refusal(rc, err):
     """The refusal a check saw: the exit status and the reason, without the advice."""
     return "exit %d: %s" % (rc, err.split(": nothing")[0])
+
+
+# gate-plan: a miniature of the run 1 defect. The map before the fix also anchored
+# spec_lint.py under postmortem-ontology, so a task that edits spec_lint.py would have to
+# prove postmortem-ontology; the fixed map anchors it under spec-hints only.
+GP_SKILL = ".claude/skills/verify-agent-skills"
+GP_FILES = ("spec-first-planning/assets/spec_lint.py", "spec-first-planning/SKILL.md",
+            "bug-autopsy/assets/postmortem_lint.py", "bug-autopsy/SKILL.md")
+GP_SPEC = "docs/spec.md"
+
+
+def gp_feature(fid, anchors):
+    return "# %s\n\n- id: %s\n- anchors: %s\n\n## What it proves\n\n%s works.\n" % (
+        fid, fid, ", ".join("`%s`" % a for a in anchors), fid)
+
+
+def gp_write(root, rel, text):
+    path = os.path.join(root, rel)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+
+
+def gp_repo(tmp):
+    """(root, sha of the map before the fix, sha of the fixed map)."""
+    root = os.path.join(tmp, "gate-plan")
+    os.makedirs(root)
+    sh(root, "git", "init", "-q", "-b", "main")
+    for rel in GP_FILES:
+        gp_write(root, rel, "# %s\n" % rel)
+    gp_write(root, GP_SPEC, "# spec\n\nR1. gate-plan must name the derived feature.\n")
+    gp_write(root, GP_SKILL + "/SKILL.md", "# verify-agent-skills\n")
+    gp_write(root, GP_SKILL + "/features/README.md", "# Features\n")
+    feats = GP_SKILL + "/features/%s.md"
+    gp_write(root, feats % "spec-hints", gp_feature(
+        "spec-hints", ["spec-first-planning/assets/spec_lint.py",
+                       "spec-first-planning/SKILL.md"]))
+    gp_write(root, feats % "postmortem-ontology", gp_feature(
+        "postmortem-ontology", ["bug-autopsy/assets/postmortem_lint.py",
+                                "bug-autopsy/SKILL.md",
+                                "spec-first-planning/assets/spec_lint.py"]))
+    sh(root, "git", "add", "-A")
+    sh(root, "git", "commit", "-q", "-m", "map before the fix")
+    before = sh(root, "git", "rev-parse", "HEAD").stdout.strip()
+    gp_write(root, feats % "postmortem-ontology", gp_feature(
+        "postmortem-ontology", ["bug-autopsy/assets/postmortem_lint.py",
+                                "bug-autopsy/SKILL.md"]))
+    sh(root, "git", "commit", "-q", "-am", "fixed map")
+    fixed = sh(root, "git", "rev-parse", "HEAD").stdout.strip()
+    return root, before, fixed
+
+
+def gp_plan(tmp, root, name, tasks, extra=None):
+    """A task-plan/v1 envelope outside root whose subject digest is computed now."""
+    with open(os.path.join(root, GP_SPEC), "rb") as f:
+        digest = hashlib.sha256(f.read()).hexdigest()
+    payload = {"title": "gate-plan eval", "tasks": tasks,
+               "verification": {"skill": GP_SKILL}}
+    payload.update(extra or {})
+    env = {"_type": "https://in-toto.io/Statement/v1",
+           "predicateType": "https://github.com/dhanesh/agent-skills/skill-contract/"
+                            "task-plan/v1",
+           "subject": [{"name": GP_SPEC, "digest": {"sha256": digest}}],
+           "predicate": {"payload": payload}}
+    path = os.path.join(tmp, name + ".json")
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(env, f, indent=1)
+    return path
+
+
+def gp_task(tid, where, features, depends=None, cmd=None):
+    t = {"id": tid, "title": "task " + tid, "where": where, "features": features,
+         "verify": [{"command": cmd or ["{python}", "-c", "pass"], "text": "runs"}]}
+    if depends:
+        t["depends_on"] = depends
+    return t
+
+
+def fails(out):
+    return [ln for ln in out.splitlines() if ln.startswith("FAIL: ")]
+
+
+def gate_plan_checks(tmp):
+    root, before, fixed = gp_repo(tmp)
+    run1 = gp_plan(tmp, root, "run1", [
+        gp_task("T1", "spec-first-planning/assets/spec_lint.py, "
+                      "spec-first-planning/SKILL.md", ["spec-hints"]),
+        gp_task("T9", "bug-autopsy/assets/postmortem_lint.py, bug-autopsy/SKILL.md",
+                ["postmortem-ontology"], depends=["T1"])])
+    rc, out = forge("gate-plan", run1, "--root", root, "--base", before)
+    f = fails(out)
+    check("gate-plan: the run 1 plan against the map before the fix FAILs naming T1 and "
+          "postmortem-ontology",
+          rc == 1 and len(f) == 1
+          and f[0].startswith("FAIL: T1 will have to prove postmortem-ontology")
+          and "GATE_PLAN: FAIL (1 findings)" in out, "exit %d: %s" % (rc, " | ".join(f)))
+    rc, out = forge("gate-plan", run1, "--root", root, "--base", fixed)
+    check("gate-plan: the run 1 plan against the fixed map PASSes",
+          rc == 0 and "GATE_PLAN: PASS (0 findings)" in out,
+          "exit %d: %s" % (rc, (out.strip().splitlines() or [""])[-1]))
+
+    ghost = gp_plan(tmp, root, "ghost", [
+        gp_task("T1", "spec-first-planning/assets/spec_lint.py",
+                ["spec-hints", "spec-ghost"])])
+    rc, out = forge("gate-plan", ghost, "--root", root, "--base", fixed)
+    f = fails(out)
+    check("gate-plan negative: a declared feature with no feature file FAILs",
+          rc == 1 and f == ["FAIL: T1 declares spec-ghost, which has no feature file"],
+          "exit %d: %s" % (rc, " | ".join(f)))
+
+    sleep = ["{python}", "-c", "import time; time.sleep(3)"]
+    slow_tasks = [gp_task("T1", "spec-first-planning/assets/spec_lint.py",
+                          ["spec-hints"], cmd=sleep)]
+    slow = gp_plan(tmp, root, "slow", slow_tasks)
+    rc, out = forge("gate-plan", slow, "--root", root, "--base", fixed, "--time",
+                    "--cap", "1")
+    f = fails(out)
+    check("gate-plan negative: --time --cap 1 FAILs a verify command that outlives the "
+          "cap", rc == 1 and len(f) == 1 and "time.sleep(3)" in f[0]
+          and "did not finish inside 1 s" in f[0], "exit %d: %s" % (rc, " | ".join(f)))
+
+    intake = gp_plan(tmp, root, "intake", slow_tasks, {"intake_items": ["X-1"]})
+    rc, out, err = forge_err("gate-plan", intake, "--root", root, "--base", fixed,
+                             "--time")
+    check("gate-plan negative: --time refuses an intake plan (exit 2)",
+          rc == 2 and "refuses an intake plan" in err and "TIME:" not in out,
+          "exit %d: %s" % (rc, err.strip()[:80]))
 
 
 def main():
@@ -316,6 +459,9 @@ def main():
         check("tiers: a mutant that fails with the tool's signature is recorded",
               rc == 0 and os.path.isfile(rec) and out.startswith("PROOF: property"),
               "exit %d: %s" % (rc, os.path.basename(out) or refusal(rc, err)))
+
+        # 9. gate-plan: the run 1 replay, its fix, and three refusals.
+        gate_plan_checks(tmp)
     finally:
         for r0, h in live:  # a failed check never strands an instance
             for inst in ("a", "b"):

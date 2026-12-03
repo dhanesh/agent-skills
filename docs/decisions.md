@@ -37,3 +37,19 @@ sections; this file is the cross-spec log.
   `factory/ontology-step-work`. Source: owner (merge), agent (reopen, per the 2026-12-02 decision).
 - 2026-12-03: The owner merged PR #136 (T16, the audit fixes) into `factory/ontology-step-work`.
   The ontology step and the documentation audit are complete on this branch. Source: owner.
+- 2026-12-03: Spec and run a `forge.py gate-plan` pre-run check unattended
+  (`docs/factory/2026-12-03-forge-gate-plan-spec.md`). Work branch `factory/gate-plan-work`,
+  cut from `factory/ontology-step-work` (D4). Source: owner.
+- 2026-12-03: verification-skill-forge does not declare `consumes task-plan/v1`; gate-plan
+  reads the envelope as data and meets the receiver duties itself (D3). Source: advisor, at
+  the owner's request.
+- 2026-12-03: The owner merged PR #137 (the ontology step and the documentation audit) into
+  `main`. The gate-plan run continues on `factory/gate-plan-work`; its final PR to `main` holds
+  only the gate-plan commits. Source: owner.
+- 2026-12-03: The gate-plan run (`run-20261202T193638Z-d543a4`) finished with all 7 tasks
+  proven; T4 and T6 each took one repair after review. Integration passed at `5f376a1`, and
+  PR #138 is open against this branch. The owner had the 17 leftover gate-plan clone dirs from
+  review mutation runs deleted. Source: owner (deletion), agent (run report).
+- 2026-12-03: The owner merged PR #138 (the gate-plan run) into `factory/gate-plan-work`.
+  `make ab-report` ran after it (D13): 3 improved, 0 unproven, 0 worse. The branch goes to
+  `main` as one PR. Source: owner (merge), agent (report, PR).
