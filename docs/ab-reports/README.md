@@ -78,6 +78,7 @@ Each report records how one branch changed the behaviour of the skills it touche
 
 ### spec-first-planning
 
+- 2026-12-03 [factory/gate-plan-work](2026-12-03-factory-gate-plan-work.md): held, 0 improved of 16 rows, eval PASS 81/81 → PASS 81/81
 - 2026-12-02 [factory/domain-ontology-step-in-planning-and-autopsy-then-a-documentation-audit-run-2--T14](2026-12-02-factory-domain-ontology-step-in-planning-and-autopsy-then-a-documentation-audit-run-2-t14.md): improved, 5 improved of 16 rows, eval PASS 74/74 → PASS 81/81
 - 2026-11-06 [factory/run2-base](2026-11-06-factory-run2-base.md): improved, 3 improved of 11 rows, eval PASS 74/74 → PASS 74/74
 - 2026-11-01 [docs/forge-proof-docs-and-ab-report](2026-11-01-docs-forge-proof-docs-and-ab-report.md): held, 0 improved of 8 rows, eval PASS 74/74 → PASS 74/74
@@ -93,6 +94,7 @@ Each report records how one branch changed the behaviour of the skills it touche
 
 ### verification-skill-forge
 
+- 2026-12-03 [factory/gate-plan-work](2026-12-03-factory-gate-plan-work.md): improved, 3 improved of 15 rows, eval PASS 26/26 → PASS 31/31
 - 2026-11-01 [docs/forge-proof-docs-and-ab-report](2026-11-01-docs-forge-proof-docs-and-ab-report.md): held, 0 improved of 12 rows, eval PASS 26/26 → PASS 26/26
 
 ### verifier-installer
@@ -105,6 +107,7 @@ Each report records how one branch changed the behaviour of the skills it touche
 
 ## All reports
 
+- 2026-12-03 [factory/gate-plan-work](2026-12-03-factory-gate-plan-work.md): `AB_RESULT: PASS`, 2 skill(s)
 - 2026-12-02 [factory/domain-ontology-step-in-planning-and-autopsy-then-a-documentation-audit-run-2--T14](2026-12-02-factory-domain-ontology-step-in-planning-and-autopsy-then-a-documentation-audit-run-2-t14.md): `AB_RESULT: PASS`, 3 skill(s)
 - 2026-11-25 [docs/jev-block-trim](2026-11-25-docs-jev-block-trim.md): `AB_RESULT: PASS`, 1 skill(s)
 - 2026-11-07 [factory/run5-base](2026-11-07-factory-run5-base.md): `AB_RESULT: PASS`, 12 skill(s)

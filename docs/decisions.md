@@ -50,3 +50,6 @@ sections; this file is the cross-spec log.
   proven; T4 and T6 each took one repair after review. Integration passed at `5f376a1`, and
   PR #138 is open against this branch. The owner had the 17 leftover gate-plan clone dirs from
   review mutation runs deleted. Source: owner (deletion), agent (run report).
+- 2026-12-03: The owner merged PR #138 (the gate-plan run) into `factory/gate-plan-work`.
+  `make ab-report` ran after it (D13): 3 improved, 0 unproven, 0 worse. The branch goes to
+  `main` as one PR. Source: owner (merge), agent (report, PR).
