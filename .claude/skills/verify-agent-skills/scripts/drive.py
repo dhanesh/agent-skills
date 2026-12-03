@@ -22,12 +22,23 @@ fixtures one verifier builds and the captures it makes. Two instances never shar
            verify and review (reviewer "reviewer"). The task then waits for evidence.
            --plan-json merges keys into the plan payload; a null value removes the key
            (`{"verification": null}` builds a plan with no evidence gate).
-  fixture  proof-tool --instance I --name N
+  fixture  proof-tool --instance I --name N [--runner pytest|verus|kani ...]
            write a fake hypothesis run (tool.py), its target (target.txt: good), a
            mutant diff it catches (mutant.diff) and bin/pytest, a PATH shim that runs
            tool.py from its cwd, into the instance; commit the first two with
            gated-run --edit, then record a property proof with the diff and
-           --cmd pytest, with bin_dir first on PATH
+           --cmd pytest, with bin_dir first on PATH. --runner (repeatable, default
+           pytest) names the shims to write: verus for a proved record (--cmd verus),
+           kani for a bounded one (--cmd kani)
+  fixture  task-plan --instance I --name N --repo R --subject REL [...]
+           [--task-json JSON ...] [--intake-item ID ...] [--skill REL]
+           write a task-plan/v1 envelope to <instance>/N.json, outside the repo, whose
+           subjects pin the sha256 of each REL under <instance>/R (the repo you pass
+           to gate-plan --root). Each --task-json is one task object or a JSON list of
+           them; missing keys get defaults (id T<n>, requirement_ids [R<n>], title,
+           verify [{"text": "ok", "command": ["true"]}]). --skill sets
+           verification.skill (default: the one directory under R/.claude/skills).
+           Write the subject files first: a later edit makes the plan stale
   cleanup  --instance I                 delete .verify-run/<instance>/ (never .verify/)
 
 Every command prints one JSON object. Paths in it are absolute.
@@ -311,7 +322,9 @@ def cmd_gated_run(a):
 PROOF_TOOL = '''import sys
 mode = open("target.txt").read().strip()
 if mode == "caught":
+    # Hypothesis's and Kani's failure signatures, so one tool serves either mutant run.
     print("Falsifying example: test_create(title='')\\n1 failed in 0.01s")
+    print("VERIFICATION:- FAILED")
     sys.exit(1)
 print("1 passed in 0.01s")
 '''
@@ -337,12 +350,62 @@ def cmd_proof_tool(a):
     # PATH shim with the runner's name.
     bin_dir = os.path.join(d, "bin")
     os.makedirs(bin_dir)
-    shim = os.path.join(bin_dir, "pytest")
-    with open(shim, "w", encoding="utf-8") as f:
-        f.write(PROOF_SHIM % sys.executable)
-    os.chmod(shim, 0o755)
+    for runner in sorted(set(a.runner or ["pytest"])):
+        shim = os.path.join(bin_dir, runner)
+        with open(shim, "w", encoding="utf-8") as f:
+            f.write(PROOF_SHIM % sys.executable)
+        os.chmod(shim, 0o755)
     paths = {name.replace(".", "_"): os.path.join(d, name) for name in files}
-    return out(dict(paths, bin_dir=bin_dir))
+    return out(dict(paths, bin_dir=bin_dir, runners=sorted(set(a.runner or ["pytest"]))))
+
+
+def cmd_task_plan(a):
+    wt = worktree()
+    repo = inst_dir(wt, a.instance, a.repo)
+    if not os.path.isdir(repo):
+        sys.exit("drive.py: no fixture repo at %s" % repo)
+    path = inst_dir(wt, a.instance, a.name + ".json")
+    if os.path.exists(path):
+        sys.exit("drive.py: %s exists; pick another --name or run cleanup" % path)
+    for rel in a.subject:
+        if os.path.isabs(rel) or not os.path.isfile(os.path.join(repo, rel)):
+            sys.exit("drive.py: --subject %r is not a file under %s" % (rel, repo))
+    skill = a.skill
+    if skill is None:
+        skills = os.path.join(repo, ".claude", "skills")
+        names = sorted(os.listdir(skills)) if os.path.isdir(skills) else []
+        if len(names) != 1:
+            sys.exit("drive.py: pass --skill: %s holds %d skill directories"
+                     % (skills, len(names)))
+        skill = ".claude/skills/" + names[0]
+    tasks = []
+    for raw in a.task_json:
+        value = json.loads(raw)
+        tasks.extend(value if isinstance(value, list) else [value])
+    if not tasks:
+        tasks = [{}]
+    for n, given in enumerate(tasks, 1):
+        task = {"id": "T%d" % n, "requirement_ids": ["R%d" % n], "title": "T%d" % n,
+                "verify": [{"text": "ok", "command": ["true"]}]}
+        task.update(given)
+        tasks[n - 1] = task
+    coverage = {}
+    for task in tasks:
+        for rid in task.get("requirement_ids") or []:
+            coverage.setdefault(rid, []).append(task["id"])
+    plan = {"title": a.name, "spec": a.subject[0], "tasks": tasks, "coverage": coverage,
+            "uncovered": [], "verification": {"skill": skill}}
+    if a.intake_item:
+        plan["intake_items"] = list(a.intake_item)
+    sys.path.insert(0, os.path.join(wt, "factory-conductor", "assets"))
+    import contract_check as CC  # the checker this checkout ships
+    st = CC.build_statement(TASK_PLAN_KIND, "spec-first-planning", "2.1.0", repo,
+                            a.subject, plan)
+    with open(path, "x", encoding="utf-8", newline="\n") as f:
+        json.dump(st, f, indent=2, sort_keys=True)
+        f.write("\n")
+    return out({"plan": path, "root": repo, "subjects": a.subject,
+                "tasks": [t["id"] for t in tasks]})
 
 
 def cmd_cleanup(a):
@@ -366,7 +429,7 @@ def main(argv=None):
     fx = sub.add_parser("fixture").add_subparsers(dest="kind", required=True)
     for kind, fn in (("verify-skill", cmd_verify_skill), ("commit", cmd_commit),
                      ("stack", cmd_stack), ("gated-run", cmd_gated_run),
-                     ("proof-tool", cmd_proof_tool)):
+                     ("proof-tool", cmd_proof_tool), ("task-plan", cmd_task_plan)):
         s = fx.add_parser(kind)
         s.add_argument("--instance", required=True)
         s.add_argument("--name", required=True)
@@ -383,6 +446,14 @@ def main(argv=None):
             s.add_argument("--task-json")
             s.add_argument("--plan-json")
             s.add_argument("--edit", action="append", default=[])
+        if kind == "proof-tool":
+            s.add_argument("--runner", action="append", choices=("pytest", "verus", "kani"))
+        if kind == "task-plan":
+            s.add_argument("--repo", required=True)
+            s.add_argument("--subject", action="append", required=True)
+            s.add_argument("--task-json", action="append", default=[])
+            s.add_argument("--intake-item", action="append", default=[])
+            s.add_argument("--skill")
     a = p.parse_args(argv)
     return a.fn(a)
 

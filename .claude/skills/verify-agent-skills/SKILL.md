@@ -51,6 +51,7 @@ python3 "$SKILL/scripts/drive.py" fixture verify-skill --instance "$INSTANCE" --
 python3 "$SKILL/scripts/drive.py" fixture commit --instance "$INSTANCE" --name vs --put REL=SRC # change a file in it and commit
 python3 "$SKILL/scripts/drive.py" fixture stack --instance "$INSTANCE" --name rs --lang rust   # also python, typescript, go
 python3 "$SKILL/scripts/drive.py" fixture gated-run --instance "$INSTANCE" --name gate --feature notes-create=a.txt
+python3 "$SKILL/scripts/drive.py" fixture task-plan --instance "$INSTANCE" --name plan --repo "$WT" --subject docs/spec.md --task-json '{"id": "T1", "features": ["alpha"]}'  # a minimal task-plan/v1 envelope with real digests
 ```
 
 ## Doctor

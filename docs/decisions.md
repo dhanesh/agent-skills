@@ -101,3 +101,9 @@ sections; this file is the cross-spec log.
   `factory/ontology-chain-work` at `f23e9fc`. The feedback report and log were corrected after
   review (the redo cap is `max_repairs_per_task`; the timer entry is friction, not a defect; the
   version gap is 2.8.1 against 2.10.0). Source: owner (merge), agent (corrections).
+- 2026-12-03: The owner merged #140; the chain goes to `main` as PR #141 (merging stays the
+  owner's). The feedback-fixes spec is `docs/factory/2026-12-03-feedback-fixes-spec.md` on
+  `factory/feedback-fixes-work`. Its prep commit fixes the verify recipes from the run log, adds
+  `drive.py fixture task-plan` and a verus/kani shim, and stages the run's steps; it adds
+  `- cells:` lines for the InstalledCopy cells so the plan passes gate-plan whether or not the
+  planner that compiles it emits cells. Source: owner (merge, prep commit route), agent (content).

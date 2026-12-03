@@ -62,21 +62,77 @@ verus)`. `true` would pass, but the recorder does not run it. To record a proof 
 the real tool, put a script with the runner's name first on PATH, as
 `drive.py fixture proof-tool` does (`bin_dir`).
 
-To see C2, edit a tracked file of the fixture (`echo x >> "$WT/.verify-run/$INSTANCE/er/app.py"`)
-and run `record --tier` with a runner shim on PATH. Expect exit 2 and an error that names
-`app.py` and says `tracked changes that are not committed`. Restore the file
-(`git -C "$WT/.verify-run/$INSTANCE/er" checkout -- app.py`), record again, and expect the
-written record to hold `"cwd": "."` and `"ran_in": "checkout"`.
+To see C2, get a `verus` runner shim with `drive.py fixture proof-tool --runner verus`
+and commit the fake tool and its target into the fixture, because a proof runs in a
+checkout of the committed head. Then edit a tracked file and record:
 
-### Cells in a record (staged: ontology-chain R4)
+```sh
+I="$WT/.verify-run/$INSTANCE"
+python3 "$SKILL/scripts/drive.py" fixture proof-tool --instance "$INSTANCE" --name tool --runner verus
+python3 "$SKILL/scripts/drive.py" fixture commit --instance "$INSTANCE" --name er \
+  --put "tool.py=$I/tool/tool.py" --put "target.txt=$I/tool/target.txt"
+echo x >> "$I/er/app.py"
+PATH="$I/tool/bin:$PATH" python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name er-c2-dirty -- \
+  env VERIFY_EVIDENCE_DIR="$I/er/.verify" \
+  python3 verification-skill-forge/assets/verify_evidence.py record --instance fx \
+  --worktree "$I/er" --feature notes-create --verifier fixture-verifier \
+  --tier proved --tool verus --clauses C1 --cmd verus
+git -C "$I/er" checkout -- app.py
+PATH="$I/tool/bin:$PATH" python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name er-c2-clean -- \
+  env VERIFY_EVIDENCE_DIR="$I/er/.verify" \
+  python3 verification-skill-forge/assets/verify_evidence.py record --instance fx \
+  --worktree "$I/er" --feature notes-create --verifier fixture-verifier \
+  --tier proved --tool verus --clauses C1 --cmd verus
+```
 
-Until R4 merges `--cell` is a usage error. In a scratch repo, run `record` with
-`--cell "Backend.file x reopen" --cell "Backend.s3   x reopen"`: the evidence.json has
-`"cells": ["Backend.file x reopen", "Backend.s3 x reopen"]`. A record with no `--cell`
-has no `cells` key. `--cell "backend x reopen"`, a repeated cell, and `--cell` with
-`--tier` each exit 2 with a message that names the problem. `shasum` of the three copies
-of `verify_evidence.py` (forge assets, this skill's scripts, the eval fixture) prints one
-hash. Capture as `er-cells`, `er-cells-bad` and `er-copies`.
+- `er-c2-dirty`: exit 2 and `verify_evidence: the worktree has tracked changes that are
+  not committed: app.py. Nothing ran or was recorded; ...`.
+- `er-c2-clean`: exit 0 and `PROOF: proved <path>/proof-proved-verus-C1.json`. That record
+  holds `"cwd": "."`, `"ran_in": "checkout"`, `"argv": ["verus"]` and `"tool": "verus"`.
+
+### Cells in a record
+
+`record --cell <cell>` (repeatable) adds a `cells` list to a runtime record. Use the `er`
+fixture:
+
+```sh
+I="$WT/.verify-run/$INSTANCE"; E="$I/er/.verify"
+python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name er-cells -- \
+  env VERIFY_EVIDENCE_DIR="$E" python3 verification-skill-forge/assets/verify_evidence.py record \
+  --instance fx --worktree "$I/er" --feature notes-create --verifier fixture-verifier --result pass \
+  --action a --observed o --side-effect "none: fixture" --artifact "$I/er/app.py" \
+  --cell "Backend.file x reopen" --cell "Backend.s3   x reopen"
+python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name er-cells-bad-form -- \
+  env VERIFY_EVIDENCE_DIR="$E" python3 verification-skill-forge/assets/verify_evidence.py record \
+  --instance fx --worktree "$I/er" --feature notes-list --verifier fixture-verifier --result pass \
+  --action a --observed o --side-effect "none: fixture" --artifact "$I/er/app.py" \
+  --cell "backend x reopen"
+python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name er-cells-bad-repeat -- \
+  env VERIFY_EVIDENCE_DIR="$E" python3 verification-skill-forge/assets/verify_evidence.py record \
+  --instance fx --worktree "$I/er" --feature notes-list --verifier fixture-verifier --result pass \
+  --action a --observed o --side-effect "none: fixture" --artifact "$I/er/app.py" \
+  --cell "Backend.file x reopen" --cell "Backend.file  x reopen"
+python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name er-cells-bad-tier -- \
+  env VERIFY_EVIDENCE_DIR="$E" python3 verification-skill-forge/assets/verify_evidence.py record \
+  --instance fx --worktree "$I/er" --feature notes-list --verifier fixture-verifier \
+  --tier property --tool hypothesis --clauses C1 --cmd pytest --cell "Backend.file x reopen"
+python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name er-copies -- \
+  shasum -a 256 verification-skill-forge/assets/verify_evidence.py \
+  .claude/skills/verify-agent-skills/scripts/verify_evidence.py \
+  verification-skill-forge/eval/fixtures/notes-app/.claude/skills/verify-notes/scripts/verify_evidence.py
+```
+
+- `er-cells`: exit 0 and `EVIDENCE: pass <path>/fx/notes-create/<fixture head>/evidence.json`.
+  That file holds `"cells": ["Backend.file x reopen", "Backend.s3 x reopen"]` (the run of
+  spaces is normalised). `er-record` above, with no `--cell`, wrote no `cells` key.
+- `er-cells-bad-form`: exit 2, `verify_evidence: --cell 'backend x reopen' is not a cell:
+  write it as '<Name>.<variant> x <surface>' ...; nothing recorded`.
+- `er-cells-bad-repeat`: exit 2, `verify_evidence: --cell 'Backend.file  x reopen' repeats
+  the cell 'Backend.file x reopen': give each cell once; nothing recorded`.
+- `er-cells-bad-tier`: exit 2, `verify_evidence: --cell cannot be used with --tier: a proof
+  record proves a clause, not a cell; ...`.
+- `er-copies`: exit 0 and three lines with the same hash. None of the three refusals
+  writes a `notes-list` directory under `$E/fx`.
 
 ## Proof
 

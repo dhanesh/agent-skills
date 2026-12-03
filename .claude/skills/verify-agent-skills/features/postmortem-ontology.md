@@ -40,7 +40,7 @@ I="$WT/.verify-run/$INSTANCE"; mkdir -p "$I/pm"
 # pm/two.md        : base + "## Ontology" + a Broke bullet and a None: 5 bullet
 # pm/absent.md     : base, unchanged
 for f in valid bad-missing bad-none two absent; do
-  python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name pm-$f -- \
+  python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name "pm-$f" -- \
     python3 bug-autopsy/assets/postmortem_lint.py "$I/pm/$f.md"
 done
 python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name pm-proposals -- \

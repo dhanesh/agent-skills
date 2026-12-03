@@ -58,12 +58,60 @@ python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name rb-fail 
   `python3 factory-conductor/assets/conductor.py status --root <root>` prints
   `STATUS: T1 verifying review=fail owner="writer"` as its first line.
 
-### Cells in the verifier brief (staged: ontology-chain R6, R8)
+### Cells in the verifier brief
 
-Until R6 merges the brief has no cell list. For a task with `cells`, `conductor brief
-verifier` lists each cell, tells the verifier to pass each cell it drove with `--cell`,
-and tells it to record `fail` naming a cell it cannot drive. For a task with no `cells`
-the brief is byte-identical to the brief before this change. Capture as `rb-cells`.
+`conductor brief verifier <task> --plan <envelope> --base <ref> --root <repo>` prints
+the verifier brief filled from the plan. For a task with `cells` it adds the cell
+paragraph just before the Cleanup line. The command is new with the ontology chain, so
+there is no earlier brief to compare with. Compare its output with the two `text` blocks
+under "## The verifier brief" in `factory-conductor/SKILL.md` instead: every line must
+match, with each `<slot>` standing for any text on that line and `<cells>` for one
+`- <cell>` line per cell. Build one gated run with cells (`rbc`) and one without
+(`rbn`); the plan is the one task-plan envelope under each root:
+
+```sh
+I="$WT/.verify-run/$INSTANCE"
+python3 "$SKILL/scripts/drive.py" fixture gated-run --instance "$INSTANCE" --name rbc \
+  --feature notes-create=a.txt --task-json '{"cells": ["Backend.file x reopen", "Backend.s3 x reopen"]}'
+python3 "$SKILL/scripts/drive.py" fixture gated-run --instance "$INSTANCE" --name rbn --feature notes-create=a.txt
+for n in rbc rbn; do
+  PLAN="$(ls "$I/$n"/.skill-contract/envelopes/task-plan-v1-*.json)"
+  python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name "$n-brief" -- \
+    python3 factory-conductor/assets/conductor.py brief verifier T1 --plan "$PLAN" --base factory/base --root "$I/$n"
+done
+cat > "$I/brief_match.py" <<'EOF'
+import json, re, sys
+md = open(sys.argv[1], encoding="utf-8").read().split("## The verifier brief", 1)[1]
+fence = "`" * 3  # spelled out, so this script can sit inside a Markdown fence
+brief_tmpl, cells_tmpl = re.findall(fence + r"text\n(.*?)\n" + fence, md, re.S)[:2]
+lines = brief_tmpl.split("\n")
+if sys.argv[3] == "cells":
+    k = next(i for i, t in enumerate(lines) if t.startswith("Then run the skill's Cleanup"))
+    lines[k:k] = cells_tmpl.split("\n")
+def pat(line):
+    parts = re.split(r"(<[^<>\n]*>)", line)
+    return "".join("(\n- .*)*" if p == "<cells>" else ".*" if p.startswith("<") else re.escape(p)
+                   for p in parts)
+got = json.load(open(sys.argv[2], encoding="utf-8"))["stdout"].rstrip("\n")
+ok = re.fullmatch("\n".join(pat(l) for l in lines), got) is not None
+print("BRIEF_MATCHES_SKILL_MD: %s (%s, %d lines)" % (ok, sys.argv[3], got.count("\n") + 1))
+EOF
+python3 "$I/brief_match.py" factory-conductor/SKILL.md "$I/captures/rbc-brief.json" cells
+python3 "$I/brief_match.py" factory-conductor/SKILL.md "$I/captures/rbn-brief.json" plain
+python3 "$I/brief_match.py" factory-conductor/SKILL.md "$I/captures/rbc-brief.json" plain
+```
+
+- `rbc-brief` and `rbn-brief`: exit 0. The filled slots are in backticks (task `` `T1` ``,
+  features `` `notes-create` ``, skill `` `.claude/skills/verify-app` ``). The worktree,
+  root and verifier-id slots stay as `<...>` for the dispatching session to fill.
+- `rbc-brief` holds `Cells: this task covers the cells below, ...`, then
+  ``- `Backend.file x reopen` `` and ``- `Backend.s3 x reopen` ``, then the
+  `When you record a feature's evidence (not a --tier record), pass --cell <cell> ...`
+  lines, just before `Then run the skill's Cleanup. Evidence stays.`
+- The three matches print `BRIEF_MATCHES_SKILL_MD: True (cells, 35 lines)`,
+  `BRIEF_MATCHES_SKILL_MD: True (plain, 26 lines)` and, as the negative check,
+  `BRIEF_MATCHES_SKILL_MD: False (plain, 35 lines)`: the celled brief is not the plain
+  template.
 
 ## Proof
 
