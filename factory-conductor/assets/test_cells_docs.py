@@ -8,7 +8,7 @@ redo cap: the task parks as `evidence_redo_exhausted`) and `cells-unreadable` re
 (park), the verifier brief's cell list and `conductor brief verifier`, and the limit
 that a record's cells are the verifier's claim. The verifier brief block in SKILL.md is
 byte-for-byte conductor.py's VERIFIER_BRIEF, and the cell paragraph block is
-VERIFIER_CELLS, so the two cannot drift. SKILL.md's `metadata.version` is 1.8.1, and
+VERIFIER_CELLS, so the two cannot drift. SKILL.md's `metadata.version` agrees with conductor.py, and
 README.md's 1.8.0 entry, the release that added cells, describes them.
 """
 import os
@@ -21,7 +21,6 @@ import conductor as C  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SKILL_ROOT = os.path.dirname(HERE)
-VERSION = "1.8.1"
 CELLS_RELEASE = "1.8.0"  # the README entry that added cells; history, not a pin
 
 
@@ -41,6 +40,19 @@ def section(text, heading, level="##"):
     return m.group(1)
 
 
+def skill_version():
+    """SKILL.md's `metadata.version`: the one place the version is written."""
+    path = os.path.join(SKILL_ROOT, "SKILL.md")
+    with open(path, encoding="utf-8") as f:
+        m = re.search(r'(?m)^  version: "([0-9]+\.[0-9]+\.[0-9]+)"$', f.read())
+    if not m:
+        raise AssertionError("SKILL.md has no '  version: \"x.y.z\"' line")
+    return m.group(1)
+
+
+VERSION = skill_version()
+
+
 def flat(text):
     return " ".join(text.split())
 
@@ -51,8 +63,8 @@ def text_blocks(body):
 
 
 class Version(unittest.TestCase):
-    def test_skill_md_carries_1_8_1(self):
-        self.assertIn('  version: "%s"\n' % VERSION, read("SKILL.md"))
+    def test_skill_md_carries_the_conductor_version(self):
+        self.assertEqual(VERSION, C.CONDUCTOR_VERSION)
 
     def test_the_readme_has_a_1_8_0_entry_about_cells(self):
         m = re.search(r"(?m)^\*\*%s\.\*\* (.*)$" % re.escape(CELLS_RELEASE),
