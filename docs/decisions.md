@@ -134,3 +134,12 @@ sections; this file is the cross-spec log.
 - The agent reinstalled the three skills from `main` with every agent they already had (Claude Code, Codex, Gemini CLI, GitHub Copilot, Hermes Agent, Kiro CLI, Zed). Each `~/.agents` copy matches `main`, and each `~/.claude/skills` entry is still a symlink.
 - The new staleness check prints no `STALE:` line after the reinstall.
 - Still open for the owner: the recipe edits (feedback report, fix 8) and an optional revoke of grant autonomy-grant-v1-20261203T143638Z-e73948 (it expires 2026-12-07).
+
+## 2026-12-04: next run, feedback fixes 1-3 (replay and pins)
+
+- The owner asked to "plan fixes 1-3 as the next run, unattended and monitored for feedback on improvements vs regressions". The fixes come from `docs/factory/feedback/2026-12-03-feedback-fixes-run.md`.
+- Fix 1, "Tool + guidance": add `spec_lint.py --survey`, which lints every tracked spec and prints each FAIL line with totals. The planner docs say that a requirement which adds or changes a lint rule compares the survey on base and head.
+- Fix 2, "All 9 factory specs": add a `[checked: ...]` hint to the 21 flagged decisions, so every tracked factory spec passes `--unattended`.
+- Fix 3, "Non-failing note": the pin check also matches escaped pins. A stale pin in a `.claude/skills/*/features/` recipe prints a non-failing `PIN-RECIPE:` line for an owner edit.
+- Monitoring, "Check + pause on regress": after each merge the conductor runs `make ab-validate` and the spec survey and logs both. A WORSE row or a new survey FAIL pauses the run and asks the owner.
+- Agent's proposal: fix 2 goes in an attended prep commit, as D3 did last run. Its hints change the expected results of 4 `spec-hints` recipe steps, and recipes are owner edits.
