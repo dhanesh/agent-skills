@@ -94,7 +94,7 @@ class GatePlanCall(unittest.TestCase):
 class Version(unittest.TestCase):
     def test_skill_md_version(self):
         front = read("SKILL.md").split("\n---", 1)[0]
-        self.assertRegex(front, r'(?m)^\s+version:\s*"2\.11\.0"\s*$')
+        self.assertRegex(front, r'(?m)^\s+version:\s*"%s"\s*$' % re.escape(VERSION))
 
     def test_spec_to_tasks_version(self):
         self.assertEqual(spec_to_tasks.SKILL_VERSION, VERSION)
