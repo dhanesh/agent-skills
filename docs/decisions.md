@@ -143,3 +143,5 @@ sections; this file is the cross-spec log.
 - Fix 3, "Non-failing note": the pin check also matches escaped pins. A stale pin in a `.claude/skills/*/features/` recipe prints a non-failing `PIN-RECIPE:` line for an owner edit.
 - Monitoring, "Check + pause on regress": after each merge the conductor runs `make ab-validate` and the spec survey and logs both. A WORSE row or a new survey FAIL pauses the run and asks the owner.
 - Agent's proposal: fix 2 goes in an attended prep commit, as D3 did last run. Its hints change the expected results of 4 `spec-hints` recipe steps, and recipes are owner edits.
+- Owner, after a coupling question: "add both fixes to this run". (1) The staleness check reads the default branch from `origin/HEAD` before `main`. (2) The conductor reports plan fields it does not know.
+- Owner, "Registry + critical list": a task-plan field registry doc that links to GitHub. The conductor WARNs on an unknown task field with the registry link and an update command. The planner writes a `critical` list of gate fields, and the conductor refuses an unknown critical field.
