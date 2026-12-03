@@ -52,7 +52,12 @@ references/spec-template.md. This linter enforces the mechanical half of
       ("2\\.11\\.0" or '2\\\\.11\\\\.0', as a regex pin in a test writes it), and is
       in no requirement's where list fails, and the FAIL line names the requirement,
       the version and each file. A target that is not newer, a SKILL.md with no
-      version and a spec outside a git repository get no finding.
+      version and a spec outside a git repository get no finding. A recipe (a file
+      under a `.claude/skills/*/features/` directory) is an owner edit and never
+      fails: for each bump, each tracked recipe that holds the current version in
+      either pin form and contains the skill's directory name prints one
+      "PIN-RECIPE: <file> pins "<old>" for <skill>; recipes are owner edits: ask
+      the owner to update it" line, which is not counted as an issue.
   O1. (ontology, 2.9.0) An optional `## Ontology` section holds the single
       bullet `- none`, or TERM, VARSET, NA, INV<n> and STD bullets parsed by
       ontology_grammar.py. A malformed bullet, an INV id gap or duplicate, a
@@ -152,7 +157,8 @@ Usage:
     python3 spec_lint.py -h | --help      (prints usage, exits 0)
 
 Output: one "FAIL: ..." line per issue, one "STALE: ..." line per older installed
-skill outside --unattended, one "NOTE: ..." line per copy-tripwire hit or unknown
+skill outside --unattended, one "PIN-RECIPE: ..." line per recipe pin under
+--unattended (advisory; it never fails the lint), one "NOTE: ..." line per copy-tripwire hit or unknown
 installed-skill comparison (advisory; it never fails the lint), one "WARN: ..." line when the spec has
 no ## Ontology section (advisory, every mode), then a final
 "LINT_RESULT: PASS" or "LINT_RESULT: FAIL (n issue(s))" line.
@@ -725,12 +731,9 @@ def pin_regex(version):
     return re.compile(r"([\"'])%s\1" % body)
 
 
-def version_pin_issues(spec, path):
-    """The version-pin rule (--unattended, CLI): for each requirement that says a skill's
-    SKILL.md must carry a version newer than the one it holds now, one issue naming the
-    requirement, the version and each file under the skill's directory that holds the
-    current version as a quoted string (plain or with escaped dots, see pin_regex) and
-    is in no requirement's where list."""
+def _version_bumps(spec):
+    """[(requirement number, target version, [skill SKILL.md path, ...])] for each
+    requirement that says a skill's SKILL.md must carry a version (rule 5h)."""
     bumps = []
     for num, text in spec["requirements"]:
         m = _BUMP_RE.search(strip_proof_hints(_WHERE_HINT_RE.sub("", text)))
@@ -740,46 +743,114 @@ def version_pin_issues(spec, path):
                      if p == "SKILL.md" or p.endswith("/SKILL.md")]
         if skill_mds:
             bumps.append((num, m.group(1), skill_mds))
-    if not bumps:
-        return []
-    start = os.path.dirname(os.path.abspath(path)) or "."
-    top = _git_out(start, "rev-parse", "--show-toplevel")
-    if not top or not top.strip():
-        return []
-    root = top.strip()
-    listed = {p for _, text in spec["requirements"] for p in where_paths(text)}
-    issues = []
-    for num, target, skill_mds in bumps:
+    return bumps
+
+
+def _bumped_skills(spec, root):
+    """[(num, skill_md, current, target)] for each bump whose target is newer than the
+    version the SKILL.md under root holds now."""
+    out = []
+    for num, target, skill_mds in _version_bumps(spec):
         new = _dotted(target)
         for skill_md in skill_mds:
             current = skill_md_version(os.path.join(root, skill_md))
             old = _dotted(current)
             if new is None or old is None or not _newer(new, old):
                 continue
-            skill_dir = os.path.dirname(skill_md) or "."
-            out = _git_out(root, "ls-files", "-c", "-o", "--exclude-standard", "-z",
-                           "--", skill_dir)
-            pin = pin_regex(current)
-            files = []
-            for rel in dict.fromkeys(f for f in (out or "").split("\0") if f):
-                if rel in listed:
-                    continue
-                try:
-                    with open(os.path.join(root, rel), "rb") as f:
-                        data = f.read()
-                except OSError:
-                    continue
-                if b"\0" in data:
-                    continue  # binary
-                if pin.search(data.decode("utf-8", "replace")):
-                    files.append(rel)
-            if files:
-                issues.append(
-                    "R%d bumps %s from %s to %s, but %d file(s) under %s/ still pin \"%s\" "
-                    "and are in no requirement's [where: ...] list: %s; add each to R%d's "
-                    "where list so its task moves the pin with the version"
-                    % (num, skill_md, current, target, len(files), skill_dir, current,
-                       ", ".join(sorted(files)), num))
+            out.append((num, skill_md, current, target))
+    return out
+
+
+def _repo_root(path):
+    """The top of the git repository that holds path, or None."""
+    start = os.path.dirname(os.path.abspath(path)) or "."
+    top = _git_out(start, "rev-parse", "--show-toplevel")
+    return top.strip() if top and top.strip() else None
+
+
+def _read_text(root, rel):
+    """A repository file as text, or None when it cannot be read or is binary."""
+    try:
+        with open(os.path.join(root, rel), "rb") as f:
+            data = f.read()
+    except OSError:
+        return None
+    if b"\0" in data:
+        return None
+    return data.decode("utf-8", "replace")
+
+
+# A recipe: a file under a `.claude/skills/<skill>/features/` directory. Recipes are
+# owner edits, so a recipe pin is a PIN-RECIPE note, never a FAIL (R3, INV1).
+_RECIPE_RE = re.compile(r"^\.claude/skills/[^/]+/features/")
+
+
+def is_recipe(rel):
+    return bool(_RECIPE_RE.match(rel))
+
+
+def recipe_pin_notes(spec, path):
+    """The recipe-pin notes (--unattended, CLI): for each requirement that bumps a
+    skill's version, one PIN-RECIPE note per tracked recipe that holds the current
+    version as a pin (see pin_regex) and contains the skill's directory name. A note is
+    never a FAIL and never counts as an issue."""
+    root = _repo_root(path)
+    if root is None:
+        return []
+    bumped = _bumped_skills(spec, root)
+    if not bumped:
+        return []
+    out = _git_out(root, "ls-files", "-c", "-z", "--", ".claude/skills")
+    recipes = sorted(f for f in dict.fromkeys((out or "").split("\0"))
+                     if f and is_recipe(f))
+    notes = []
+    for _num, skill_md, current, _target in bumped:
+        skill = os.path.basename(os.path.dirname(skill_md)) or os.path.basename(root)
+        pin = pin_regex(current)
+        for rel in recipes:
+            text = _read_text(root, rel)
+            if text is None or skill not in text or not pin.search(text):
+                continue
+            note = ("%s pins \"%s\" for %s; recipes are owner edits: ask the owner to "
+                    "update it" % (rel, current, skill))
+            if note not in notes:
+                notes.append(note)
+    return notes
+
+
+def version_pin_issues(spec, path):
+    """The version-pin rule (--unattended, CLI): for each requirement that says a skill's
+    SKILL.md must carry a version newer than the one it holds now, one issue naming the
+    requirement, the version and each file under the skill's directory that holds the
+    current version as a quoted string (plain or with escaped dots, see pin_regex) and
+    is in no requirement's where list. A recipe (see is_recipe) is never an issue:
+    recipe_pin_notes reports it instead."""
+    if not _version_bumps(spec):
+        return []
+    root = _repo_root(path)
+    if root is None:
+        return []
+    listed = {p for _, text in spec["requirements"] for p in where_paths(text)}
+    issues = []
+    for num, skill_md, current, target in _bumped_skills(spec, root):
+        skill_dir = os.path.dirname(skill_md) or "."
+        out = _git_out(root, "ls-files", "-c", "-o", "--exclude-standard", "-z",
+                       "--", skill_dir)
+        pin = pin_regex(current)
+        files = []
+        for rel in dict.fromkeys(f for f in (out or "").split("\0") if f):
+            if rel in listed or is_recipe(rel):
+                continue
+            text = _read_text(root, rel)  # None: unreadable or binary
+            if text is not None and pin.search(text):
+                files.append(rel)
+        if files:
+            issues.append(
+                "R%d bumps %s from %s to %s, but %d file(s) under %s/ still pin \"%s\" "
+                "and are in no requirement's [where: ...] list: %s; add each to R%d's "
+                "where list so its task moves the pin with the version"
+                % (num, skill_md, current, target, len(files), skill_dir, current,
+                   ", ".join(sorted(files)), num))
     return issues
 
 
@@ -1963,7 +2034,8 @@ SURVEY_HEADINGS = ("## Requirements", "## Acceptance criteria", "## Required tru
 
 def lint_text(text, mode, durable, path):
     """The single-spec CLI's report for text: (output lines, issue count). Output lines
-    are the FAIL, STALE, NOTE and WARN lines, then the LINT_RESULT line."""
+    are the FAIL, STALE, PIN-RECIPE (--unattended), NOTE and WARN lines, then the
+    LINT_RESULT line. A PIN-RECIPE line is not an issue."""
     issues = lint(text, mode=mode, durable=durable, path=path)
     installed = installed_skill_findings(path)
     if mode == "unattended":
@@ -1971,6 +2043,9 @@ def lint_text(text, mode, durable, path):
     out = ["FAIL: %s" % issue for issue in issues]
     if mode != "unattended":
         out += list(installed["stale"])
+    else:  # recipe pins: owner edits, never a FAIL and never counted (R3, INV1)
+        out += ["PIN-RECIPE: %s" % note
+                for note in recipe_pin_notes(parse_spec(text), path)]
     out += ["NOTE: %s" % note for note in tripwire_notes(text) + installed["notes"]]
     out += ["WARN: %s" % warn for warn in ontology_warnings(text)]
     if issues:
