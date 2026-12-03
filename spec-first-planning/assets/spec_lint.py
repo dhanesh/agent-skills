@@ -42,6 +42,15 @@ references/spec-template.md. This linter enforces the mechanical half of
       by its last dotted part, or whole when that part has fewer than 3 characters. A spec
       outside a git repository gets no finding. Run the command with forge.py
       gate-plan --time --cmd and record its exit code.
+  5h. The version-pin rule (--unattended, CLI only): a requirement whose text says
+      `SKILL.md` must carry a version, and whose [where: ...] list names a
+      `<skill>/SKILL.md`, bumps that skill when the version is newer (numerically per
+      dotted part) than the `metadata.version` the SKILL.md holds now. Each file under
+      the skill's directory (tracked, or untracked and not ignored; binary files
+      skipped) that holds the current version as a quoted string ("2.11.0" or
+      '2.11.0') and is in no requirement's where list fails, and the FAIL line names
+      the requirement, the version and each file. A target that is not newer, a
+      SKILL.md with no version and a spec outside a git repository get no finding.
   O1. (ontology, 2.9.0) An optional `## Ontology` section holds the single
       bullet `- none`, or TERM, VARSET, NA, INV<n> and STD bullets parsed by
       ontology_grammar.py. A malformed bullet, an INV id gap or duplicate, a
@@ -110,7 +119,8 @@ Recommended option that satisfies every truth and is the pragmatic choice
 --unattended adds the decision sweep on top: a non-empty Decisions section
 with every decision answered, a `[cmd: ...]` hint on every acceptance
 criterion (a grant exists only for runs a machine can prove), and the checked
-rule of 5g for a decision that cites existing code.
+rule of 5g for a decision that cites existing code, and the version-pin rule of 5h
+for a requirement that bumps a skill's version.
 
 Installed-skill check (installed_check.py), every mode, CLI only: when the spec
 sits in a git repository, each installed skill whose frontmatter name matches a
@@ -627,6 +637,125 @@ def checked_decision_issues(spec, path):
             "forge.py gate-plan --time --cmd" % (
                 d["id"], ", ".join(code(c) for c, _ in found),
                 ", ".join(dict.fromkeys(hits[s][0] for _, s in found))))
+    return issues
+
+
+# The version-pin rule (5h): a requirement whose text says a skill's SKILL.md "must carry"
+# a version, and whose [where: ...] list names that skill's SKILL.md.
+_WHERE_HINT_RE = re.compile(r"\[where:\s*" + NESTED_VALUE + r"\]", re.IGNORECASE)
+_BUMP_RE = re.compile(r"SKILL\.md`?\s+must\s+carry\s+(?:version\s+)?`?v?([0-9]+(?:\.[0-9]+)+)\b")
+_SKILL_VERSION_RE = re.compile(r"^\s+version\s*:\s*[\"']?([^\"'\s#]+)")
+
+
+def where_paths(text):
+    """The repository-relative paths of a requirement's [where: ...] hints, in order."""
+    out = []
+    for m in _WHERE_HINT_RE.finditer(text):
+        for part in m.group(1).split(","):
+            p = part.strip().strip("`").strip()
+            while p.startswith("./"):
+                p = p[2:]
+            if p:
+                out.append(p)
+    return out
+
+
+def _dotted(text):
+    """A tuple of ints for '2.10.0' (an optional leading v), else None."""
+    text = (text or "").strip()
+    if text[:1] in ("v", "V"):
+        text = text[1:]
+    if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)*", text):
+        return None
+    return tuple(int(p) for p in text.split("."))
+
+
+def _newer(a, b):
+    """True when dotted version a is newer than b (missing parts count as 0)."""
+    n = max(len(a), len(b))
+    return a + (0,) * (n - len(a)) > b + (0,) * (n - len(b))
+
+
+def skill_md_version(path):
+    """The `metadata.version` string in a SKILL.md's frontmatter, or None."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except (OSError, UnicodeDecodeError):
+        return None
+    if not lines or lines[0].strip() != "---":
+        return None
+    inside = False
+    for ln in lines[1:]:
+        if ln.strip() == "---":
+            return None
+        if re.match(r"^metadata\s*:\s*$", ln):
+            inside = True
+            continue
+        if inside:
+            if ln.strip() and not ln[:1].isspace():
+                inside = False
+                continue
+            m = _SKILL_VERSION_RE.match(ln)
+            if m:
+                return m.group(1)
+    return None
+
+
+def version_pin_issues(spec, path):
+    """The version-pin rule (--unattended, CLI): for each requirement that says a skill's
+    SKILL.md must carry a version newer than the one it holds now, one issue naming the
+    requirement, the version and each file under the skill's directory that holds the
+    current version as a quoted string and is in no requirement's where list."""
+    bumps = []
+    for num, text in spec["requirements"]:
+        m = _BUMP_RE.search(strip_proof_hints(_WHERE_HINT_RE.sub("", text)))
+        if not m:
+            continue
+        skill_mds = [p for p in where_paths(text)
+                     if p == "SKILL.md" or p.endswith("/SKILL.md")]
+        if skill_mds:
+            bumps.append((num, m.group(1), skill_mds))
+    if not bumps:
+        return []
+    start = os.path.dirname(os.path.abspath(path)) or "."
+    top = _git_out(start, "rev-parse", "--show-toplevel")
+    if not top or not top.strip():
+        return []
+    root = top.strip()
+    listed = {p for _, text in spec["requirements"] for p in where_paths(text)}
+    issues = []
+    for num, target, skill_mds in bumps:
+        new = _dotted(target)
+        for skill_md in skill_mds:
+            current = skill_md_version(os.path.join(root, skill_md))
+            old = _dotted(current)
+            if new is None or old is None or not _newer(new, old):
+                continue
+            skill_dir = os.path.dirname(skill_md) or "."
+            out = _git_out(root, "ls-files", "-c", "-o", "--exclude-standard", "-z",
+                           "--", skill_dir)
+            pin = re.compile(r"([\"'])%s\1" % re.escape(current))
+            files = []
+            for rel in dict.fromkeys(f for f in (out or "").split("\0") if f):
+                if rel in listed:
+                    continue
+                try:
+                    with open(os.path.join(root, rel), "rb") as f:
+                        data = f.read()
+                except OSError:
+                    continue
+                if b"\0" in data:
+                    continue  # binary
+                if pin.search(data.decode("utf-8", "replace")):
+                    files.append(rel)
+            if files:
+                issues.append(
+                    "R%d bumps %s from %s to %s, but %d file(s) under %s/ still pin \"%s\" "
+                    "and are in no requirement's [where: ...] list: %s; add each to R%d's "
+                    "where list so its task moves the pin with the version"
+                    % (num, skill_md, current, target, len(files), skill_dir, current,
+                       ", ".join(sorted(files)), num))
     return issues
 
 
@@ -1166,7 +1295,7 @@ def lint(text, mode="light", durable=None, path=None):
     the spec's USE bullets import from (rule O6). Its own issues come first.
 
     path is None, or the spec's file path: with it, "unattended" also runs the
-    checked rule (5g) against the git repository that holds the spec. Without it
+    checked rule (5g) and the version-pin rule (5h) against the git repository that holds the spec. Without it
     (the default) no git command runs, so callers that pass only text get the same
     issues as before the rule existed.
 
@@ -1403,6 +1532,7 @@ def lint(text, mode="light", durable=None, path=None):
         issues += lint_unattended(spec)
         if path is not None:
             issues += checked_decision_issues(spec, path)
+            issues += version_pin_issues(spec, path)
 
     return issues
 
