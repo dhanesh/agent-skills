@@ -51,6 +51,12 @@ answers.json keys (only these 9 are recognised; any other key is refused):
                                         `release_defaults` for a later `release prep` to
                                         read; absent means no key is written.
 
+Installed-skill check: as `spec_lint.py --unattended` does, the grant is refused when an
+    installed skill is older than the repository's default branch; the reason is followed
+    by its "STALE: <name> installed <v> at <path> is older than <ref> <v>; ..." lines
+    (installed_check.py; SPEC_LINT_SKILL_ROOTS overrides the roots it reads, and empty turns
+    it off). A current copy or an unknown comparison grants as before.
+
 Exit 0: prints "GRANT: <path>" as its last line. When <root>/.git is a directory, it first
     appends GRANT_EXCLUDE to <root>/.git/info/exclude (once) and says so: a grant is one
     person's acceptance, and check-grant treats a tracked grant as covering nothing.
@@ -84,7 +90,8 @@ Exit 2: usage error (an unreadable or malformed --answers file, or one missing a
         current sha256 equals the digest the pipeline grant pins;
       - --plan is a fresh task-plan/v1 envelope, and its spec passes
         `spec_lint.py --unattended` (with --ontology when given; each issue is printed as
-        a FAIL: line);
+        a FAIL: line), including its installed-skill check: an installed skill older than
+        the default branch is a "FAIL: STALE: ..." line;
       - the plan came from an autopicked item (every payload.intake_items id has, as its
         latest `pick` in .skill-contract/intake/intake-log.jsonl, `by: policy:<sha256>`
         equal to the pipeline grant's pick-policy digest) or from a go idea (its
@@ -728,6 +735,17 @@ def load_ontology(root, given):
     return durable, shown
 
 
+def stale_installed(spec_path):
+    """The STALE lines spec_lint.py --unattended fails on for the spec at spec_path: one
+    per installed skill older than the default branch (installed_check.check). spec_lint.lint()
+    does not run that check (only spec_lint's CLI does), so the grant writers call it here.
+    spec_lint.installed_skill_findings imports installed_check tolerantly: a copy of these
+    tools without installed_check.py beside them gets no STALE line, never a crash. A
+    current copy, or an unknown comparison (no default-branch ref, a version that does not
+    parse, SPEC_LINT_SKILL_ROOTS empty), gives no line, so the grant is written as before."""
+    return list(spec_lint.installed_skill_findings(spec_path)["stale"])
+
+
 def build_grant(root, spec_rel, plan_rel, answers, accepted_by, now=None, ontology=None):
     """Build (but do not write) the autonomy-grant/v1 statement.
 
@@ -736,7 +754,9 @@ def build_grant(root, spec_rel, plan_rel, answers, accepted_by, now=None, ontolo
     answers.reentry.agent_cmd's allowlist would reach the repo's .release/recipe.json
     deploy_prod or rollback, --accepted-by is blank or carries a control character,
     expires_at is not a valid RFC 3339 timestamp in the future, the spec cannot be read or
-    is not decision-closed, --plan is not a fresh task-plan/v1 envelope for exactly this
+    is not decision-closed, an installed skill is older than the default branch (the
+    STALE lines of spec_lint.py --unattended, see stale_installed), --plan is not a fresh
+    task-plan/v1 envelope for exactly this
     spec, or the resulting statement fails contract_check's structural (C3-C6) or
     grant-specific (C10) checks — including the 7-day lifetime cap, which
     grant_violations enforces.
@@ -770,6 +790,11 @@ def build_grant(root, spec_rel, plan_rel, answers, accepted_by, now=None, ontolo
     issues = spec_lint.lint(text, mode="unattended", durable=durable)
     if issues:
         raise GrantRefused("spec is not decision-closed: " + issues[0])
+    stale = stale_installed(spec_path)
+    if stale:
+        raise GrantRefused("an installed skill is older than the repository's default "
+                           "branch, so spec_lint.py --unattended refuses this spec; "
+                           "reinstall it and run write_grant again\n" + "\n".join(stale))
 
     _validate_plan(contract_check, root, spec_rel, spec_path, plan_rel)
 
@@ -1186,6 +1211,7 @@ def build_derived_grant(root, pipeline_ref, plan_rel, now=None, ontology=None):
     # A derived grant runs unattended, so the spec must pass the same decision-closed lint
     # as any autonomy grant (build_grant): spec_lint.py --unattended, not the light pass.
     issues = spec_lint.lint(text, mode="unattended", durable=durable)
+    issues += stale_installed(spec_path)  # an older installed skill fails it too (R2)
     if issues:
         raise GrantRefused("the spec fails spec_lint.py --unattended (%d issue(s))\n%s"
                            % (len(issues), "\n".join("FAIL: " + i for i in issues)))
