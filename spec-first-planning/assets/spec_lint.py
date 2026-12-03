@@ -97,12 +97,25 @@ Recommended option that satisfies every truth and is the pragmatic choice
 with every decision answered, and a `[cmd: ...]` hint on every acceptance
 criterion (a grant exists only for runs a machine can prove).
 
+Installed-skill check (installed_check.py), every mode, CLI only: when the spec
+sits in a git repository, each installed skill whose frontmatter name matches a
+top-level skill directory of the default branch (`origin/main`, else `main`) is
+compared by `metadata.version`, numerically per dotted part. Installed skills are
+read from the user and plugin roots of contract_check.skill_roots, or from the
+directories in SPEC_LINT_SKILL_ROOTS when it is set, never from inside the
+repository; an empty SPEC_LINT_SKILL_ROOTS turns the check off. An older copy
+prints "STALE: <name> installed <v> at <path> is older than <ref> <v>; reinstall
+it from the repository" and still exits 0, except under --unattended, where it is
+a FAIL. An unknown comparison (no such ref, a version that does not parse) prints
+one NOTE and is never a finding; a current copy prints nothing.
+
 Usage:
     python3 spec_lint.py [--converged|--unattended] [--ontology <file>] <spec.md>
     python3 spec_lint.py -h | --help      (prints usage, exits 0)
 
-Output: one "FAIL: ..." line per issue, one "NOTE: ..." line per copy-tripwire
-hit (advisory; it never fails the lint), one "WARN: ..." line when the spec has
+Output: one "FAIL: ..." line per issue, one "STALE: ..." line per older installed
+skill outside --unattended, one "NOTE: ..." line per copy-tripwire hit or unknown
+installed-skill comparison (advisory; it never fails the lint), one "WARN: ..." line when the spec has
 no ## Ontology section (advisory, every mode), then a final
 "LINT_RESULT: PASS" or "LINT_RESULT: FAIL (n issue(s))" line.
 Exit 0 iff the spec is clean; 1 on lint failures; 2 on a usage error or an
@@ -1624,6 +1637,18 @@ def tripwire_notes(text):
             for (ctext, _refs, _owner), hit in zip(spec["criteria"], spec["tripwires"]) if hit]
 
 
+def installed_skill_findings(path):
+    """installed_check.check() for the spec at path. A copy of this script without
+    installed_check.py beside it (a partial vendoring) gets one NOTE, never a finding."""
+    try:
+        import installed_check  # lazy: only the CLI runs the installed-skill check
+    except ImportError:
+        return {"stale": [], "notes": [
+            "installed-skill check skipped: installed_check.py is not beside spec_lint.py; "
+            "copy the whole spec-first-planning assets directory to turn it on"]}
+    return installed_check.check(path)
+
+
 USAGE = ("usage: spec_lint.py [--converged|--unattended] <spec.md>\n"
          "       spec_lint.py [--converged|--unattended] --ontology <file> <spec.md>")
 
@@ -1666,9 +1691,15 @@ def main(argv):
         print("ERROR: cannot read %s: %s" % (path, exc), file=sys.stderr)
         return 2
     issues = lint(text, mode=mode, durable=durable)
+    installed = installed_skill_findings(path)
+    if mode == "unattended":
+        issues += installed["stale"]  # an older installed skill refuses unattended work
     for issue in issues:
         print("FAIL: %s" % issue)
-    for note in tripwire_notes(text):
+    if mode != "unattended":
+        for stale in installed["stale"]:
+            print(stale)
+    for note in tripwire_notes(text) + installed["notes"]:
         print("NOTE: %s" % note)
     for warn in ontology_warnings(text):
         print("WARN: %s" % warn)
