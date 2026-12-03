@@ -127,3 +127,10 @@ sections; this file is the cross-spec log.
 - The run finished with 9 of 9 tasks merged and integration passing at c039dd8. PR #142 targets `factory/feedback-fixes-work`. Merging stays with the owner.
 - For the owner after the run: `features/conductor-evidence-gate.md` still pins factory-conductor 1.8.0. Staged recipe steps still say "Before R<n>". See the feedback report, fix 8.
 - 2026-12-03: the owner reported "#142 merged" (f14fe03). Next steps: `make ab-report`, then the PR from `factory/feedback-fixes-work` to `main`, which the owner merges.
+
+## 2026-12-03: #143 merged; reinstalled from main
+
+- The owner reported "#143 merged" (merge commit 560418e). `main` now holds spec-first-planning 2.12.0, verification-skill-forge 1.4.0 and factory-conductor 1.8.1.
+- The agent reinstalled the three skills from `main` with every agent they already had (Claude Code, Codex, Gemini CLI, GitHub Copilot, Hermes Agent, Kiro CLI, Zed). Each `~/.agents` copy matches `main`, and each `~/.claude/skills` entry is still a symlink.
+- The new staleness check prints no `STALE:` line after the reinstall.
+- Still open for the owner: the recipe edits (feedback report, fix 8) and an optional revoke of grant autonomy-grant-v1-20261203T143638Z-e73948 (it expires 2026-12-07).
