@@ -102,4 +102,7 @@ Verify skill: `<app>/.claude/skills/verify-<app>`
 <!-- Full loop only (go deeper, or unattended mode): add ## Tensions,
      ## Solution options and ## Iterations here; unattended mode also adds
      ## Decisions. Grammar: references/spec-format.md. How to run the loop:
-     references/unattended.md. -->
+     references/unattended.md. A decision that cites a code-shaped name from
+     tracked code ends with [checked: <argv>] after its (source: ...): the
+     command that shows the claim holds. Run it with forge.py gate-plan --time
+     --cmd and record its exit code in the grant summary. -->

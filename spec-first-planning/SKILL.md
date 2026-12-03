@@ -17,7 +17,7 @@ license: MIT
 compatibility: Requires Python 3.10+ (`python3`, `python`, `py -3` or `$SKILL_PYTHON`), stdlib only, and a POSIX-like shell; fully offline, no network.
 metadata:
   author: dhanesh
-  version: "2.11.0"
+  version: "2.12.0"
   skill-contract: "1"
   tags: "planning,spec,requirements,acceptance-criteria,task-decomposition,verification,coverage"
 ---
@@ -173,6 +173,27 @@ otherwise stop and tell the user that this skill needs Python 3.10 or newer.
    stays visible. Each pass of the full loop adds one line to the
    Iterations section; after 5 iterations without convergence, you MUST stop and ask the user
    how to proceed.
+
+   The lint also runs three checks that read the repository around the spec:
+   - **Staleness check.** When the spec sits in a git repository, each installed copy of a
+     skill that the repository holds is compared, by `metadata.version`, with the same skill
+     on the default branch (`origin/main`, else `main`). An older copy prints
+     `STALE: <name> installed <v> at <path> is older than <ref> <v>; reinstall it from the
+     repository`. The lint still passes in the light and converged passes, but under
+     `--unattended` the line is a FAIL, and `write_grant.py` refuses the grant: reinstall
+     the skill and lint again. An unknown comparison prints one `NOTE:` and refuses
+     nothing. `SPEC_LINT_SKILL_ROOTS` names the directories to read in place of the user
+     and plugin roots; set it empty to turn the check off.
+   - **The `[checked: <argv>]` decision hint** (`--unattended`). A decision that cites, in
+     backticks, a code-shaped name found in a tracked file that is not Markdown is a claim
+     about existing code. End it with `[checked: <argv>]` after its `(source: ...)`: the
+     command that shows the claim holds, under the same rule as `[cmd: ...]`. Without one
+     the decision fails, and the FAIL line names the decision and the cited names.
+   - **Version-pin check** (`--unattended`). A requirement that says a skill's `SKILL.md`
+     carries a newer version bumps that skill. Each file under the skill's directory that
+     still holds the current version as a quoted string, and is in no requirement's
+     `[where: ...]` list, fails, so the bump moves every pin. Add each named file to the
+     requirement's where list.
 4. **Derive the plan** with `python3 "$SKILL_DIR/assets/spec_to_tasks.py" <spec.md>` (add `--json` for a
    machine-readable handoff). The compiler seeds one task per requirement with its verify
    steps attached. Now review with the user: split tasks that are too big (keep them pointing
@@ -323,6 +344,21 @@ is not found, write "gate-plan not run: verification-skill-forge is not installe
 summary and go on. gate-plan approves nothing: a PASS is not the user's yes, and the user's
 explicit yes below is still the gate. Every finding line, flag and exit code is in
 verification-skill-forge's gate-plan reference.
+
+**Run each decision's checked command.** The lint only checks that a `[checked: <argv>]` hint
+parses; it runs nothing. Time each hint's command with gate-plan `--cmd`, which takes the
+command in place of the plan envelope and needs `--time`:
+
+```sh
+python3 "$FORGE_DIR/assets/forge.py" gate-plan --time --cmd '<argv of D3>' --cmd '<argv of D7>' --root <repo>
+```
+
+You MUST run every decision's checked command this way and record its exit code (from its
+`TIME:` line) next to the decision in the grant summary before you show it, because a decision
+whose claim about existing code was never run can send the whole run down a wrong path. A
+non-zero exit means the claim does not hold: correct the decision and its command, lint again
+and run it again. When `forge.py` is not found, write "checked commands not run:
+verification-skill-forge is not installed" in the summary.
 
 Then show the grant summary: the decisions, the gate for each action class, the branch pattern,
 the expiry, the budget, the gate-plan result (its `GATE_PLAN:` line and the slowest command, or

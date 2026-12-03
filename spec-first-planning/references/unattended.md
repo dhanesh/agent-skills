@@ -80,6 +80,16 @@ hint at the end of every acceptance criterion: the command a machine runs to pro
 criterion only a person can check (clicking through a page) is not ready for unattended
 mode: find a command that checks it, or move the requirement to attended work.
 
+The unattended lint also fails three more things (`references/spec-format.md` has the
+rules):
+
+- a `STALE:` line from the staleness check: an installed copy of a skill is older than
+  the default branch;
+- a decision that cites, in backticks, a code-shaped name from tracked code and has no
+  `[checked: <argv>]` hint after its source (the checked rule);
+- a version bump that leaves a quoted pin of the old version in a file that no
+  requirement's `[where: ...]` list names (the version-pin check).
+
 The linter checks structure and traceability. It does not judge whether the reasoning
 is any good. A spec can pass with weak constraints or a lazy pre-mortem, so the loop is
 only as good as the thinking you put into it.
@@ -240,12 +250,19 @@ says:
   work branch such as `factory/*`. The run happens there, and a human merges it.
 - **Stale subjects.** The grant pins the spec and the plan by hash. If either file
   changes, the grant stops covering anything until a new one is written.
+- **Stale installed skills.** `write_grant.py` runs the unattended lint, so it refuses
+  a grant with the `STALE:` line when an installed copy of a skill that the repository
+  holds is older than the default branch (`origin/main`, else `main`). Reinstall the
+  skill and run `write_grant.py` again. An unknown comparison refuses nothing.
 
 ## The grant summary
 
 After `TASKS_RESULT: PASS` and the plan envelope, show the user one screen:
 
-- the decisions (D1..Dn), one line each;
+- the decisions (D1..Dn), one line each. For a decision with a `[checked: <argv>]`
+  hint, add the exit code of its command from `forge.py gate-plan --time --cmd`
+  (SKILL.md, Unattended mode, gives the command), or "checked commands not run:
+  verification-skill-forge is not installed";
 - the gate table, with each class and its gate;
 - the branch pattern and the expiry, as a date and time;
 - the budget: which caps are enforced, and which parts are only recorded (`stop_on`, and
