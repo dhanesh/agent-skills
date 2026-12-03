@@ -53,3 +53,16 @@ sections; this file is the cross-spec log.
 - 2026-12-03: The owner merged PR #138 (the gate-plan run) into `factory/gate-plan-work`.
   `make ab-report` ran after it (D13): 3 improved, 0 unproven, 0 worse. The branch goes to
   `main` as one PR. Source: owner (merge), agent (report, PR).
+- 2026-12-03: The owner merged PR #139 (the gate-plan work) into `main`. Source: owner.
+- 2026-12-03: After the gate-plan PR to `main` opens, spec the ontology "chain" first: cells
+  from a spec's `[covers: ...]` carried into verification-skill-forge feature maps and enforced
+  by factory-conductor's evidence gate, plus seeding `docs/ontology.md`. test-safety-net
+  (VARSET to parametrize) and ai-migration-operating-model come as separate specs after it.
+  Source: owner, on the advisor's survey.
+- 2026-12-03: Spec and run the ontology chain unattended (spec-first-planning unattended mode:
+  full loop, decision sweep, then a grant on the owner's yes). Source: owner.
+- 2026-12-03: Ontology chain answers: the work branch `factory/ontology-chain-work` is cut
+  from `main` after #139 (D2); the prep commit seeds `docs/ontology.md` with PlanKind and
+  ProofTier as approved (D3); Jev and the advisor settle the remaining design decisions (D4);
+  budget as for the gate-plan run (D8). Spec:
+  `docs/factory/2026-12-03-ontology-chain-spec.md`. Source: owner.

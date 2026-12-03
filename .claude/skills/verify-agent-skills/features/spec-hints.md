@@ -71,7 +71,7 @@ already has a tier or contract hint, pick a requirement that has neither.
 
 ### The ontology section (planned, ontology-step run)
 
-After the change, `spec_lint.py` checks a `## Ontology` section (rules O1 to O5, grammar in
+After the change, `spec_lint.py` checks a `## Ontology` section (rules O1 to O6, grammar in
 `spec-first-planning/references/spec-format.md`), and `--ontology <file>` imports terms
 with `- USE`. Copy the step's own spec to the instance folder, then add sections to the
 copy only. Do not edit the tracked spec:
@@ -117,6 +117,15 @@ captures for later requirements are context.
 Before the change (dry run on `0ca31a8`): `spec_lint.py` ignores the `## Ontology`
 section as an extra section, so `sh-onto-gap` passes with no O3 line, and no run prints a
 WARN for a missing section.
+
+### Ontology cells in the plan (staged: ontology-chain R1)
+
+Until R1 merges this step shows no `cells` key; after it, it must hold. Compile a copy of
+the onto-plan spec above with `spec_to_tasks.py --json` and read the tasks with
+`jq '.tasks[] | {id, cells}'`. The task whose requirement carries `[covers: ...]` has a
+`cells` list of canonical cells (`<Name>.<variant> x <surface>`, single spaces) in hint
+order with no duplicate, and its first verify step still ends with ` Covers: ...`. A task
+with no hint has no `cells` key. Capture as `sh-cells`.
 
 ## Proof
 

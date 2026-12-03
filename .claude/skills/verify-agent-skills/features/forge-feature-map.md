@@ -48,6 +48,14 @@ python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name fm-lint-
 
 Expect exit 1, a line naming `notes-list.md` as not indexed, and `LINT_RESULT: FAIL`.
 
+### Cells in a feature (staged: ontology-chain R3)
+
+Until R3 merges a `- cells:` line is ignored. In a scratch verify skill, give one feature
+`- cells: Backend.file x reopen, Backend.file  x reopen` (a repeat after whitespace is
+normalised) and another `- cells: backend x reopen` (no `<Name>.`), and run
+`forge.py lint`: each prints a FAIL that names the feature file and the entry. Fix both
+and the lint passes. Capture as `ffm-cells-bad` and `ffm-cells-good`.
+
 ## Proof
 
 Both captures: the passing lint on the untouched fixture and the failing lint naming the

@@ -58,6 +58,13 @@ python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name rb-fail 
   `python3 factory-conductor/assets/conductor.py status --root <root>` prints
   `STATUS: T1 verifying review=fail owner="writer"` as its first line.
 
+### Cells in the verifier brief (staged: ontology-chain R6, R8)
+
+Until R6 merges the brief has no cell list. For a task with `cells`, `conductor brief
+verifier` lists each cell, tells the verifier to pass each cell it drove with `--cell`,
+and tells it to record `fail` naming a cell it cannot drive. For a task with no `cells`
+the brief is byte-identical to the brief before this change. Capture as `rb-cells`.
+
 ## Proof
 
 The captures' lines and exit codes, and the run's
