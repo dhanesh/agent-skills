@@ -28,7 +28,7 @@ that this plan itself adds. Four spec-hints recipe steps that lint tracked specs
 
 The conductor stopped the re-entry timer and asked the owner. The owner made two rulings:
 
-- **Narrow the rule.** It now matches whole words only, and only names that look like code. A replay over 13 specs gives 20 hits, and each one is a real code name.
+- **Narrow the rule.** It now matches whole words only, and only names that look like code. A replay over the 12 tracked specs that have a Decisions section gives 20 hits, and each one is a real code name.
 - **One recipe exception.** T3's repair could change the expected results of those four steps only.
 
 The repair passed verify, review and evidence on its first try.
@@ -60,6 +60,7 @@ removes.
 - `write_grant` prints no NOTE when the staleness comparison is unknown.
 - The line numbers in the BCP 14 register are stale.
 - Decision-log entries from different runs read alike. Label each entry with its run id.
+- Correction to the chain run's report, fix 9: `init` reports one tier line for each bad field (`min_tier`, `clauses`), not one for each task. Cells give one line for each bad task. T8 found this, and the conductor docs now say it.
 
 ## What went well
 
