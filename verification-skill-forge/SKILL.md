@@ -17,7 +17,7 @@ license: MIT
 compatibility: Requires Python 3.10+ (`python3`, `python`, `py -3` or `$SKILL_PYTHON`), stdlib only, and git; offline. The generated skill runs whatever the target app needs (a browser driver, a PTY, curl).
 metadata:
   author: dhanesh
-  version: "1.3.0"
+  version: "1.4.0"
   tags: "verification,runtime-evidence,feature-map,manifold,factory"
 ---
 
@@ -248,6 +248,19 @@ conductor's `VERIFY_TIMEOUT`) and a `WARN:` at 80% of the cap or more. You MUST 
 pass `--time` for a plan whose commands a human has not seen, such as an intake or idea
 plan, because `--time` runs those commands on this machine. The tool refuses such a plan
 with exit 2 as a backstop.
+
+To time commands with no plan, such as the `[checked: ...]` command of a spec decision,
+run `forge gate-plan --time --cmd <command>` (repeatable) in place of the plan argument.
+Each command is split with shlex, as spec-first-planning splits a `[cmd: ...]` hint, and
+goes through the same C6 command rule (skill-contract: `{python}` or a bare program name,
+no absolute paths), `{python}` substitution, clone, cap and kill as a plan's commands.
+There is no task, so the task column prints `-`: `TIME: - <seconds>s <command> (exit <n>)`.
+The exit code is printed for you to read and record; a non-zero exit does not make the
+run FAIL. Only a command that breaks C6 (for example `--cmd /bin/true`, an absolute
+path, which is not run) or reaches the cap gives a `FAIL:` line. A `{skill_dir}` command
+gets the WARN "not timed". No static check runs. `--cmd` with a plan argument, `--cmd`
+without `--time`, and a `--cmd` that is empty or that shlex cannot split are unreadable
+input (exit 2).
 
 gate-plan approves nothing and blocks nothing: a PASS is no approval of the plan, and no
 tool refuses a run on its result. Its limits: `where` is a prediction, anchors that a
