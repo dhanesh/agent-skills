@@ -107,3 +107,10 @@ sections; this file is the cross-spec log.
   `drive.py fixture task-plan` and a verus/kani shim, and stages the run's steps; it adds
   `- cells:` lines for the InstalledCopy cells so the plan passes gate-plan whether or not the
   planner that compiles it emits cells. Source: owner (merge, prep commit route), agent (content).
+
+## 2026-12-03: #141 merged; the fixes run uses main's new installs
+
+- The owner reported "#141 merged" (merge commit e02302d). `main` now holds spec-first-planning 2.11.0, verification-skill-forge 1.3.0 and factory-conductor 1.8.0.
+- D9 says the run uses the copies installed from `main` at grant time. The agent reinstalled the three skills from `main` with every agent they already had. Each install matches `main`, and each `~/.claude/skills` entry is still a symlink.
+- The plan was compiled again with 2.11.0. T1 and T2 now carry `cells`; every other field of every task is unchanged, so the earlier `gate-plan --time` result still holds.
+- `ab-validate` no longer needs `BASE=factory/ontology-chain-work`: the merge base with `origin/main` is now the chain's tip.
