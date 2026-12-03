@@ -306,6 +306,17 @@ The rule is in the spec's Terms. The vectors in
 `verification-skill-forge/assets/escape_hatch_vectors.json` hold its cases, and the
 conductor's copy and forge's copy both pass them.
 
+### Cells (staged: ontology-chain R6)
+
+Until R6 merges a task's `cells` are ignored. Build a gated run whose task carries
+`"cells": ["Backend.file x reopen", "Backend.s3 x reopen"]`. Record passing evidence with
+only `--cell "Backend.file x reopen"`: `conductor evidence` prints
+`EVIDENCE: T1 reject cell-unproven Backend.s3 x reopen`, exits 3 and logs a verifier
+redispatch, not a repair. Record again with both cells: `EVIDENCE: T1 pass`. A plan whose
+task has `"cells": []`, a repeated cell or a malformed cell makes `init` exit 2 with one
+`FAIL: task T1 cells: ...` line each. The same run with no `cells` key passes as before.
+Capture as `eg-cells-reject`, `eg-cells-pass` and `eg-cells-init`.
+
 ## Proof
 
 The two captures, plus the run state: `conductor status --root <root>` shows T1's evidence

@@ -37,13 +37,19 @@ Usage:
     python3 conductor.py brief reviewer <task> --plan <task-plan envelope> --base <ref>
                                [--head <ref>] [--root <repo>]          # the filled reviewer brief;
                                                                        #   needs no run, writes nothing
+    python3 conductor.py brief verifier <task> --plan <task-plan envelope> --base <ref>
+                               [--head <ref>] [--root <repo>]          # the verifier brief, plan slots
+                                                                       #   filled; a celled task's cells
+                                                                       #   listed; needs no run, writes nothing
 
 Gates. `init` validates the task-plan/v1 envelope with the vendored checker (C3-C7,
 fresh subjects, a schedulable plan, and a runnable command on every verify step: a task
 with no verify step, or a step whose command is null or empty, is refused with
 FAIL: task <id> verify step <n> has no command, exit 2; a malformed `min_tier` or
 `clauses`, one without the other, or either in a plan with no `verification` block is
-refused first with FAIL: task <id> <field>: <why>, exit 2), then requires `check-grant` to cover
+refused first with FAIL: task <id> <field>: <why>, exit 2; so is a `cells` that is not a
+non-empty list of distinct <Name>.<variant> x <surface> cells, or one in a plan with no
+`verification` block: FAIL: task <id> cells: <why>, exit 2), then requires `check-grant` to cover
 local_reversible for that plan (`--subject <plan envelope>`, so a grant covers only the
 plan it pins) on the current branch, which must match the grant's branch_pattern and
 not be the default branch. It cuts factory/<plan-slug> from the current branch (that
@@ -215,7 +221,11 @@ owner), and `evidence <task> --verifier ID` judges the verified head: verifier !
 every declared feature mapped at that head, and for every touched feature (declared, plus
 those whose anchors the diff touches) a verify-evidence/v1 record at
 <evidence_dir>/<instance>/<feature>/<head>/evidence.json with the same sha, this verifier,
-a pass and intact artifacts, from an instance whose doctor.json at the head is ok. `merge`
+a pass and intact artifacts, from an instance whose doctor.json at the head is ok. Last,
+a task whose pinned plan gives it `cells` needs each cell listed in the `cells` of the
+accepted record of one of its touched features: else reject cell-unproven <cell> (a new
+verifier on the same head, bounded like every verifier redo), or reject cells-unreadable
+(park) when the pinned value cannot be read. `merge`
 needs that verdict on the pinned head and re-reads the records after its grant gate. The
 independence partition (spec 5.2) is computed at init and logged on the init event; the
 trail (spec 5.3) is printed by `trail` and carried in the run result. See
@@ -264,7 +274,7 @@ DEFAULT_REPAIRS = 2  # max_repairs_per_task when neither the grant nor --budget 
 TASK_PLAN_KIND = "https://github.com/dhanesh/agent-skills/skill-contract/task-plan/v1"
 RUN_RESULT_KIND = "https://github.com/dhanesh/agent-skills/skill-contract/run-result/v1"
 CONDUCTOR_SKILL = "factory-conductor"
-CONDUCTOR_VERSION = "1.7.1"
+CONDUCTOR_VERSION = "1.8.0"
 
 ACTIVE = ("running", "verifying", "reviewing")
 FINAL = ("proven", "parked", "blocked")
@@ -286,8 +296,10 @@ SHA_RE = r"^[0-9a-f]{40}\Z"
 # executor (evidence-failed: the app did the wrong thing).
 # contract-changed: in a tiered plan the task's head changed a feature's `## Contract`
 # against the run base (contract_changed); a human decides whether the contract moves.
+# cells-unreadable: a celled task's `cells` cannot be read from the pinned plan (S1).
 EVIDENCE_PARK = ("feature-unmapped", "no-features", "feature-map-unreadable",
-                 "evidence-diff-unreadable", "tier-field-unreadable", "contract-changed")
+                 "evidence-diff-unreadable", "tier-field-unreadable", "contract-changed",
+                 "cells-unreadable")
 # Rejects that send the task back to its executor: the app did the wrong thing
 # (evidence-failed), a clause lacks a record at the plan's min_tier
 # (tier-below-required), or in a tiered plan the task's diff adds a Rust escape hatch
@@ -300,6 +312,14 @@ EVIDENCE_DIR_RE = r"^\.[A-Za-z0-9_-][A-Za-z0-9._-]*\Z"
 # the task's features), always together. init refuses a malformed pair (plan_tier_problems).
 TIERS = ("proved", "bounded", "property", "runtime")
 CLAUSE_RE = r"[a-z][a-z0-9]*(-[a-z0-9]+)*:C[1-9][0-9]*"
+# Ontology cells. A task in a gated plan MAY carry `cells`: the "<Name>.<variant> x
+# <surface>" cells its requirement covers. A copy of ontology_grammar.parse_cell's form
+# (NAME_RE and _CELL_RE), not an import, so this file stays self-contained;
+# test_conductor_cells.py checks the two agree. init refuses a malformed list
+# (plan_cell_problems); the evidence gate rejects a cell that no accepted record lists.
+CELL_NAME_RE = re.compile(r"[A-Za-z][A-Za-z0-9_-]*")
+CELL_RE = re.compile(r"^(\S+?)\.(.+?)\s+x\s+(.+)$")
+CELL_FORM = "<Name>.<variant> x <surface>"
 # The tools each recorded tier accepts (verify_evidence.py's TIER_TOOLS), and the tiers
 # whose record must also hold a caught mutant. runtime has no proof record: the
 # feature's accepted evidence.json meets it.
@@ -363,7 +383,12 @@ def runner_matches(tool, argv):
 EVIDENCE_REDO = ("verifier-missing", "writer-is-verifier", "evidence-missing",
                  "evidence-stale-sha", "evidence-sha-mismatch", "evidence-verifier-mismatch",
                  "evidence-malformed", "evidence-artifact-missing",
-                 "evidence-artifact-altered", "doctor-missing", "doctor-red")
+                 "evidence-artifact-altered", "doctor-missing", "doctor-red",
+                 "cell-unproven")
+# cell-unproven: no accepted record of a touched feature lists one of the task's cells.
+# Cell evidence lives outside the repository, so a repair would force an empty commit; a
+# new verifier drives the cell on the same head instead (a verifier that cannot drive it
+# records a fail naming it, which takes the evidence-failed repair route).
 # Every reason evidence_verdict can return is in exactly one of EVIDENCE_PARK,
 # EVIDENCE_REDO, or EVIDENCE_REPAIR; test_conductor_evidence checks it.
 # Budget keys and the values each accepts. max_tokens and max_usd are recorded and
@@ -1427,6 +1452,13 @@ def cmd_init(args):
                           "in a plan with a verification block, min_tier one of %s and "
                           "clauses distinct <feature>:C<n> refs to the task's features; "
                           "see the lines above" % ", ".join(TIERS))
+    cell_bad = plan_cell_problems(plan)
+    if cell_bad:
+        for why in cell_bad:
+            sys.stderr.write("FAIL: %s\n" % why)
+        return _init_fail("invalid plan: a task's cells must be a non-empty list of "
+                          "distinct %s cells, in a plan with a verification block; see "
+                          "the lines above" % CELL_FORM)
     missing = missing_commands(plan)
     if missing:
         for why in missing:
@@ -2633,6 +2665,78 @@ def fill_reviewer_brief(task, worktree, base, head, constraints):
     return "".join(ln.rstrip() + "\n" for ln in text.splitlines())
 
 
+# The verifier brief, as the ```text block under "## The verifier brief" in SKILL.md
+# stood when `brief verifier` was added. `brief verifier` fills the slots the plan and
+# --head give; the run-time slots (the worktree, the root, the verifier's id) stay for the
+# session that dispatches the verifier. A task with `cells` gets VERIFIER_CELLS before
+# the Cleanup line; a task with none gets the template unchanged.
+VERIFIER_BRIEF = """\
+You are verifying task <id> of an approved plan at commit <sha>. You did not write this
+code. You MUST NOT edit or commit files, or dispatch subagents. You MUST NOT use test-only
+endpoints or internal setters.
+
+Worktree: <absolute worktree path> (its HEAD is <sha>). Verify skill: <worktree>/<skill>.
+Export VERIFY_EVIDENCE_DIR=<absolute root>/<evidence_dir> and use an instance name of
+your own.
+For each feature in <features>: follow the verify skill's Launch and Doctor, drive the
+feature's recipe in features/<id>.md, capture the action, the resulting state and its side
+effects, and record it with the skill's verify_evidence.py record, --verifier <your id>.
+The approved proof for this task is: <predicate>. Drive it yourself through the same
+harness even where the recipe does not, capture it as an artifact of the task's first
+feature, and record that feature as a fail if the running app does not show it.
+Proof tiers: the task needs tier <min_tier> on clauses <clauses> (none: skip this
+paragraph). For each clause <feature>:C<n> in <clauses> you MUST run
+verify_evidence.py record --tier <tier> --tool <tool> --clauses C<n> --cmd <argv>
+once, from the verify skill, with your instance, --feature <feature> and
+--verifier <your id>, at <min_tier> or a stronger tier, because the gate sends the task
+back as tier-below-required for a clause with no record. Order: proved (tool verus) >
+bounded (kani) > property (proptest, hypothesis, fast-check or rapid) > runtime. For
+bounded and property, also pass --mutant-patch <diff> --mutant-author verifier.
+runtime needs no proof record: the feature's passing evidence.json meets it.
+Then run the skill's Cleanup. Evidence stays.
+
+Report: Verdict: pass | fail, then one line per feature: <id> <evidence path> <observed>,
+and one line per clause: <feature>:C<n> <tier> <proof path>.
+"""
+VERIFIER_CLEANUP = "Then run the skill's Cleanup. Evidence stays.\n"
+VERIFIER_CELLS = """\
+Cells: this task covers the cells below, each a <Name>.<variant> x <surface> cell of the
+spec's ontology.<cells>
+When you record a feature's evidence (not a --tier record), pass --cell <cell> once for
+each of these cells that you drove on that feature, because the gate rejects the task as
+cell-unproven for a cell that no passing record of its features lists. If you cannot
+drive a cell, record the feature that ought to drive it as a fail, with --observed naming
+the cell.
+"""
+
+
+def fill_verifier_brief(task, sha, verification):
+    """VERIFIER_BRIEF filled from one plan task, its plan's verification block and the
+    resolved head sha, in one pass (plan text that names a slot cannot take its place).
+    Only "task <id>" is the task's id: the other <id> slots name a feature."""
+    v = verification if isinstance(verification, dict) else {}
+    feats = task.get("features") if isinstance(task.get("features"), list) else []
+    has_tier = "min_tier" in task or "clauses" in task
+    clauses = task.get("clauses") if isinstance(task.get("clauses"), list) else []
+    values = {"task <id>": "task " + _brief_text(task.get("id")),
+              "<sha>": sha,
+              "<skill>": _brief_text(v.get("skill")),
+              "<evidence_dir>": _brief_text(v.get("evidence_dir") or DEFAULT_EVIDENCE_DIR),
+              "<features>": ", ".join(_brief_text(f) for f in feats) or "none",
+              "<predicate>": (_brief_text(task.get("predicate"))
+                              if task.get("predicate") else "none in the plan"),
+              "<min_tier>": _brief_text(task.get("min_tier")) if has_tier else "none",
+              "<clauses>": (", ".join(_brief_text(c) for c in clauses) or "none")
+                           if has_tier else "none"}
+    slots = re.compile("|".join(re.escape(k) for k in sorted(values, key=len, reverse=True)))
+    text = slots.sub(lambda m: values[m.group(0)], VERIFIER_BRIEF)
+    if "cells" in task:
+        cells = "".join("\n- " + _brief_text(canonical_cell(c)) for c in task["cells"])
+        text = text.replace(VERIFIER_CLEANUP,
+                            VERIFIER_CELLS.replace("<cells>", cells) + VERIFIER_CLEANUP, 1)
+    return "".join(ln.rstrip() + "\n" for ln in text.splitlines())
+
+
 def _brief_fail(message):
     sys.stderr.write("brief: %s\n" % message)
     return 2
@@ -2677,6 +2781,18 @@ def cmd_brief(args):
             capture_output=True, text=True)
         if r is None or r.returncode != 0:
             return _brief_fail("git cannot resolve %r to a commit in %s" % (ref, root))
+    if args.kind == "verifier":
+        if not isinstance(plan.get("verification"), dict):
+            return _brief_fail("the plan declares no verification block: it has no "
+                               "evidence gate, so no verifier is dispatched")
+        if "cells" in task:
+            why = _cells_problem(task["cells"])
+            if why:
+                return _brief_fail("task %s cells: %s" % (args.task, why))
+        _, r = _git_ok(root, "rev-parse", "--verify", "%s^{commit}" % args.head)
+        sys.stdout.write(fill_verifier_brief(task, r.stdout.strip(),
+                                             plan["verification"]))
+        return 0
     sys.stdout.write(fill_reviewer_brief(task, root, args.base, args.head,
                                          _brief_constraints(plan)))
     return 0
@@ -2871,6 +2987,7 @@ def evidence_verdict(st, t, sha, verifier, task_id=None):
         out["reason"] = "no-features"
         return out
     base = _evidence_root(st)
+    recorded = set()  # the cells the accepted records list, in canonical form
     for f in feats:
         dirs = sorted(glob.glob(os.path.join(base, "*", f, "*")))
         here = [d for d in dirs if os.path.basename(d) == sha and os.path.isdir(d)]
@@ -2893,7 +3010,8 @@ def evidence_verdict(st, t, sha, verifier, task_id=None):
             out["reason"], out["feature"] = "evidence-failed", f
             out["observed"] = str(failed[0][1].get("observed") or "")[:TAIL]
             return out
-        chosen = next((d for d, _, why in verdicts if why is None), None)
+        chosen, chosen_doc = next(((d, doc) for d, doc, why in verdicts if why is None),
+                                  (None, None))
         if chosen is None:
             out["reason"], out["feature"] = verdicts[0][2], f
             return out
@@ -2910,6 +3028,9 @@ def evidence_verdict(st, t, sha, verifier, task_id=None):
         out["paths"].append(_rel(st, os.path.join(chosen, "evidence.json")))
         if _rel(st, dpath) not in out["doctor"]:
             out["doctor"].append(_rel(st, dpath))
+        cells = chosen_doc.get("cells")
+        if isinstance(cells, list):  # a missing or non-list `cells` lists no cell
+            recorded.update(c for c in map(canonical_cell, cells) if c)
     # Proof tiers, last: only a head that passes every check above is judged for them.
     if task_id is None:
         task_id = next((k for k, v in st.tasks.items() if v is t), None)
@@ -2932,8 +3053,47 @@ def evidence_verdict(st, t, sha, verifier, task_id=None):
         # Only a tiered task carries the keys, so an untiered verdict is unchanged.
         out["clause_tiers"] = met
         out["clause_records"] = sources
+    # Ontology cells, after every other check: each cell the pinned plan gives the task
+    # must be listed by the accepted record of one of its touched features. A record's
+    # cells are its verifier's claim, as its observed text is.
+    cells, unreadable = _pinned_cells(st, task_id)
+    if unreadable:
+        out["reason"] = "cells-unreadable"
+        return out
+    for cell in cells or []:
+        if cell not in recorded:
+            out["reason"], out["feature"] = "cell-unproven", cell
+            return out
     out["ok"] = True
     return out
+
+
+def _pinned_cells(st, task_id):
+    """(canonical cells, None) for a celled task, (None, None) for a task with no `cells`
+    key, or (None, why) when the value cannot be read.
+
+    Read only from the pinned plan file, never from state.json, as _pinned_tier_fields
+    reads the tier fields. init refuses a malformed list (plan_cell_problems), but a plan
+    pinned some other way may still carry one, so it is checked again here and a bad one
+    fails closed. Never raises."""
+    doc, why = _pinned_plan(st)
+    if why:
+        return None, why
+    pred = doc.get("predicate") if isinstance(doc, dict) else None
+    plan = pred.get("payload") if isinstance(pred, dict) else doc
+    tasks = plan.get("tasks") if isinstance(plan, dict) else None
+    task = None
+    if isinstance(tasks, list):
+        task = next((x for x in tasks if isinstance(x, dict) and x.get("id") == task_id),
+                    None)
+    if task is None:
+        return None, "task %s is not in the pinned plan" % task_id
+    if "cells" not in task:
+        return None, None
+    why = _cells_problem(task["cells"])
+    if why:
+        return None, why
+    return [canonical_cell(c) for c in task["cells"]], None
 
 
 def _pinned_tier_fields(st, task_id):
@@ -3320,6 +3480,16 @@ def cmd_evidence(args):
         return 0
     print("EVIDENCE: %s reject %s%s" % (args.task, v["reason"],
                                         " " + v["feature"] if v["feature"] else ""))
+    if v["reason"] == "cell-unproven":
+        sys.stderr.write("task %s covers cell %s, but no accepted record of its features "
+                         "%s lists it: a new verifier must drive the cell and record it "
+                         "with --cell %s, or record a fail with --observed naming it\n"
+                         % (args.task, json.dumps(v["feature"]),
+                            ", ".join(v["features"]), json.dumps(v["feature"])))
+    elif v["reason"] == "cells-unreadable":
+        sys.stderr.write("task %s: its cells cannot be read from the pinned plan, so the "
+                         "gate cannot tell which cells to check; the task parks: fix the "
+                         "plan and start a new run\n" % args.task)
     if v["reason"] in EVIDENCE_PARK:
         # Not the verifier's to fix: the feature map needs verification-skill-forge's
         # maintain mode (or the plan a feature id), or git cannot show the diff, before
@@ -3939,6 +4109,60 @@ def plan_tier_problems(plan):
             why = _clauses_problem(t["clauses"], t.get("features"))
             if why:
                 out.append("task %s clauses: %s" % (tid, why))
+    return out
+
+
+def canonical_cell(text):
+    """The canonical "<Name>.<variant> x <surface>" form of a cell (single spaces, as
+    ontology_grammar.parse_cell builds it), or None when text is not a cell."""
+    if not isinstance(text, str):
+        return None
+    m = CELL_RE.match(" ".join(text.split()))
+    if not m or not CELL_NAME_RE.fullmatch(m.group(1)):
+        return None
+    return "%s.%s x %s" % (m.group(1), m.group(2).strip(), m.group(3).strip())
+
+
+def _cells_problem(cells):
+    """Why a task's `cells` is malformed, or None: it must be a non-empty list of
+    distinct cells (distinct after canonical form)."""
+    if not isinstance(cells, list) or not cells:
+        return ("%s is not a non-empty list of %s cells; write the list the planner "
+                "compiled from the requirement's [covers: ...] hint, or remove the key"
+                % (_short_json(cells), CELL_FORM))
+    seen = set()
+    for c in cells:
+        cell = canonical_cell(c)
+        if cell is None:
+            return ("%s is not a %s cell (the name a letter, then letters, digits, '_' or "
+                    "'-'); fix it or remove it" % (_short_json(c), CELL_FORM))
+        if cell in seen:
+            return "%s is listed twice; remove the repeat" % json.dumps(cell)
+        seen.add(cell)
+    return None
+
+
+def _short_json(value, limit=80):
+    text = json.dumps(value)
+    return text if len(text) <= limit else text[:limit - 3] + "..."
+
+
+def plan_cell_problems(plan):
+    """["task <id> cells: <why>"] for every task whose `cells` is malformed (see
+    _cells_problem; null is malformed) or that carries `cells` in a plan with no
+    `verification` block. A task with no `cells` key yields nothing. Reads only the plan."""
+    out = []
+    gated = plan.get("verification") is not None
+    for tid, t in _plan_tasks_by_id(plan).items():
+        if "cells" not in t:
+            continue
+        if not gated:
+            out.append("task %s cells: the plan declares no verification block, so no "
+                       "evidence gate checks cells; add one or remove the key" % tid)
+            continue
+        why = _cells_problem(t["cells"])
+        if why:
+            out.append("task %s cells: %s" % (tid, why))
     return out
 
 
@@ -5208,7 +5432,7 @@ def main(argv=None):
     s.add_argument("--retry-remote", action="store_true")
     s.set_defaults(fn=cmd_finish)
     s = sub.add_parser("brief")
-    s.add_argument("kind", choices=("reviewer",))
+    s.add_argument("kind", choices=("reviewer", "verifier"))
     s.add_argument("task")
     s.add_argument("--plan", required=True)
     s.add_argument("--base", required=True)

@@ -342,8 +342,8 @@ class TestEnvelope(unittest.TestCase):
         with open(os.path.join(_HERE, "..", "SKILL.md"), encoding="utf-8") as f:
             self.assertIn('version: "%s"' % spec_to_tasks.SKILL_VERSION, f.read())
 
-    def test_skill_version_is_2_10_0(self):
-        self.assertEqual(spec_to_tasks.SKILL_VERSION, "2.10.0")
+    def test_skill_version_is_2_11_0(self):
+        self.assertEqual(spec_to_tasks.SKILL_VERSION, "2.11.0")
 
 
 # C1: GOOD with a [cmd: ...] hint on R1's criterion and on one of R2's two.
@@ -755,7 +755,7 @@ _SCHEMA = os.path.join(_HERE, "schemas", "task-plan.v1.json")
 _SCHEMA_REL = "spec-first-planning/assets/schemas/task-plan.v1.json"
 # sha256 of the schema at the run base (b886b31). R5 forbids a schema change, so a
 # changed digest is a failure, not a pin to refresh.
-_SCHEMA_SHA256 = "be606f91ab1412590d4148667c0c0effedb233218ade8daac5131b6058c95749"  # scan-leaks:ignore (a public file digest, not a secret)
+_SCHEMA_SHA256 = "bffc9d951da1f6896952af02b0258b74a52e6661520ae3dbfe4aabcfe43721ce"  # scan-leaks:ignore (a public file digest, not a secret)
 
 # R2 covers two cells (one repeated, to prove duplicates are dropped); R1's prose
 # quotes the hint in an inline code span, which is prose and stays in the title.
@@ -772,7 +772,7 @@ COVERS = GOOD.replace(
 
 class TestCoversHint(unittest.TestCase):
     """R5 (domain-ontology step): [covers: ...] leaves the title like [where: ...] and
-    its cells go into the verify text; the task-plan/v1 schema does not change."""
+    its cells go into the verify text (and, since 2.11.0, the task's `cells` list)."""
 
     def setUp(self):
         self.assertNotEqual(COVERS, GOOD)  # the fixture edits really applied
@@ -815,7 +815,8 @@ class TestCoversHint(unittest.TestCase):
         self.assertNotIn("[covers:", r2["title"])
         self.assertIn("Export.csv x web", r2["verify"])
         self.assertIn("Export.csv x api", r2["verify"])
-        self.assertEqual(sorted(r2.keys()), ["id", "requirement_ids", "title", "verify"])
+        self.assertEqual(sorted(r2.keys()), ["cells", "id", "requirement_ids", "title", "verify"])
+        self.assertEqual(r2["cells"], ["Export.csv x web", "Export.csv x api"])
 
     def test_envelope_payload_validates_against_the_schema(self):
         with open(_SCHEMA, encoding="utf-8") as f:
@@ -845,7 +846,8 @@ class TestCoversHint(unittest.TestCase):
         r2 = [t for t in payload["tasks"] if t["requirement_ids"] == ["R2"]][0]
         self.assertTrue(r2["verify"][0]["text"].endswith(
             "Covers: Export.csv x web, Export.csv x api."))
-        self.assertNotIn("covers", r2)  # cells live only in the verify text
+        self.assertNotIn("covers", r2)  # the field is `cells`, not `covers`
+        self.assertEqual(r2["cells"], ["Export.csv x web", "Export.csv x api"])
 
     def test_schema_validator_rejects_a_bad_payload(self):
         # Negative control: the stdlib validator above is not a rubber stamp.
@@ -861,13 +863,15 @@ class TestCoversHint(unittest.TestCase):
             digest = hashlib.sha256(f.read()).hexdigest()
         self.assertEqual(
             digest, _SCHEMA_SHA256,
-            "%s changed (sha256 %s, pinned %s): R5 forbids any change to the "
-            "task-plan/v1 schema. A deliberate schema change needs a new requirement "
-            "and an updated _SCHEMA_SHA256 pin." % (_SCHEMA_REL, digest, _SCHEMA_SHA256))
+            "%s changed (sha256 %s, pinned %s): the task-plan/v1 schema changes "
+            "only by a deliberate, additive requirement (the last one added `cells`, "
+            "2.11.0). Name the requirement and update the _SCHEMA_SHA256 pin." % (_SCHEMA_REL, digest, _SCHEMA_SHA256))
 
-    def test_schema_has_no_covers_field(self):
+    def test_schema_carries_cells_not_a_covers_field(self):
         with open(_SCHEMA, encoding="utf-8") as f:
-            self.assertNotIn("covers", f.read().lower())
+            props = json.load(f)["properties"]["tasks"]["items"]["properties"]
+        self.assertNotIn("covers", props)
+        self.assertIn("cells", props)
 
     def test_spec_without_hint_derives_identical_output(self):
         # Removing the hint feature's input leaves GOOD's plan exactly as before:
@@ -882,7 +886,9 @@ class TestCoversHint(unittest.TestCase):
                          "exits 0 (row/column parity).; A report with zero rows exports a "
                          "CSV containing only the header row.")
         self.assertEqual(r2["title"], self.tasks["R2"]["title"])
-        self.assertEqual(spec_to_tasks._covers_suffix("no hint here"), "")
+        self.assertEqual(spec_to_tasks._covered_cells("no hint here"), [])
+        self.assertEqual(spec_to_tasks._covers_suffix([]), "")
+        self.assertNotIn("cells", r2)
         self.assertEqual(spec_to_tasks._with_covers("step", ""), "step")
 
     def test_malformed_entry_is_dropped_from_verify_but_stripped_from_title(self):
@@ -893,6 +899,7 @@ class TestCoversHint(unittest.TestCase):
         self.assertNotIn("[covers:", t["title"])
         self.assertIn("Covers: Export.csv x web.", t["verify"])
         self.assertNotIn("not a cell", t["verify"])
+        self.assertEqual(t["_cells"], ["Export.csv x web"])
 
 
 if __name__ == "__main__":

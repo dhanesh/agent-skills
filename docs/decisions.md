@@ -53,3 +53,51 @@ sections; this file is the cross-spec log.
 - 2026-12-03: The owner merged PR #138 (the gate-plan run) into `factory/gate-plan-work`.
   `make ab-report` ran after it (D13): 3 improved, 0 unproven, 0 worse. The branch goes to
   `main` as one PR. Source: owner (merge), agent (report, PR).
+- 2026-12-03: The owner merged PR #139 (the gate-plan work) into `main`. Source: owner.
+- 2026-12-03: After the gate-plan PR to `main` opens, spec the ontology "chain" first: cells
+  from a spec's `[covers: ...]` carried into verification-skill-forge feature maps and enforced
+  by factory-conductor's evidence gate, plus seeding `docs/ontology.md`. test-safety-net
+  (VARSET to parametrize) and ai-migration-operating-model come as separate specs after it.
+  Source: owner, on the advisor's survey.
+- 2026-12-03: Spec and run the ontology chain unattended (spec-first-planning unattended mode:
+  full loop, decision sweep, then a grant on the owner's yes). Source: owner.
+- 2026-12-03: Ontology chain answers: the work branch `factory/ontology-chain-work` is cut
+  from `main` after #139 (D2); the prep commit seeds `docs/ontology.md` with PlanKind and
+  ProofTier as approved (D3); Jev and the advisor settle the remaining design decisions (D4);
+  budget as for the gate-plan run (D8). Spec:
+  `docs/factory/2026-12-03-ontology-chain-spec.md`. Source: owner.
+- 2026-12-03: Grant `autonomy-grant-v1-20261203T062054Z-f8406d` accepted by the owner for the
+  ontology chain, expiring 2026-12-06 05:30 UTC; run `run-20261203T062102Z-38c92c` started.
+  Before it, the owner had the 8 global skills that were behind `main` reinstalled. Source: owner.
+- 2026-12-03: Monitor the ontology-chain run (the first on the reinstalled skills) for friction and
+  defects, and turn them into a feedback report with proposed skill fixes for the owner to pick
+  from. Source: owner.
+- 2026-12-03: After the ontology-chain run, spec the top fixes from its feedback log (install
+  staleness check, gate-plan `--cmd` timing, a "checked against code" rule for spec decisions,
+  recipe fixes and a task-plan fixture helper). Source: owner.
+- 2026-12-03: The feedback-fixes spec runs unattended too (spec-first-planning unattended mode; a new grant needs the owner's yes). Source: owner.
+- 2026-12-03 (run): T8 may bump conductor version pins (test_conductor_docs.py, CONDUCTOR_VERSION, LEDGER_VERSION) and finish the truncated usage comment, outside its where list, because R8's 1.8.0 cannot pass otherwise. Decided by the conductor under the owner's 'advisor' delegation (Jev 0.71).
+- 2026-12-03: The ontology-chain run finished with all 9 tasks proven (T8 took one repair
+  after review). Integration passed at `6a5cd71`, and PR #140 is open against
+  `factory/ontology-chain-work`. A/B: 4 improved, 0 unproven, 0 worse. The feedback report is
+  `docs/factory/feedback/2026-12-03-ontology-chain-run.md`. Source: agent (run report).
+- 2026-12-03: PR #140 head `f9ae481` passed `make gate` locally (GATE_RESULT: PASS) and in CI
+  (gate 17m55s, skill-contract on py3.10 and py3.14). The run's re-entry timer was uninstalled by hand
+  after `finish`. Source: agent.
+- 2026-12-03: Feedback-fixes answers: cut the work branch from `factory/ontology-chain-work` after
+  the owner merges #140; the installed-skill staleness check is a source-repo check: WARN when the planner
+  runs in a repo that holds its own source at a different version, and unattended mode refuses
+  (the owner's choice; widening it to every installed skill in the repo is the agent's proposal,
+  and the comparison point is still open);
+  recipe fixes go in an attended prep commit, and the unattended run does code only; conductor
+  `init` keeps reporting the first `cells` problem per task, and the docs say so. Source: owner.
+- 2026-12-03: Staleness comparison point: the check compares each installed copy with the default
+  branch (`git show main:<skill>/SKILL.md`, offline) and refuses only when the installed copy is
+  older than main; the fixes run uses main's installed copies. This settles the conflict that a
+  working-tree comparison would refuse a run on an unmerged branch. Non-goals: a repo that holds
+  no skill source sees no check, and an installed copy older than the check cannot run it.
+  Source: owner (after the agent's Jev and advisor review of the four answers).
+- 2026-12-03: The owner merged PR #140 (the ontology-chain run) into
+  `factory/ontology-chain-work` at `f23e9fc`. The feedback report and log were corrected after
+  review (the redo cap is `max_repairs_per_task`; the timer entry is friction, not a defect; the
+  version gap is 2.8.1 against 2.10.0). Source: owner (merge), agent (corrections).

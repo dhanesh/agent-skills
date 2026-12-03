@@ -68,6 +68,16 @@ and run `record --tier` with a runner shim on PATH. Expect exit 2 and an error t
 (`git -C "$WT/.verify-run/$INSTANCE/er" checkout -- app.py`), record again, and expect the
 written record to hold `"cwd": "."` and `"ran_in": "checkout"`.
 
+### Cells in a record (staged: ontology-chain R4)
+
+Until R4 merges `--cell` is a usage error. In a scratch repo, run `record` with
+`--cell "Backend.file x reopen" --cell "Backend.s3   x reopen"`: the evidence.json has
+`"cells": ["Backend.file x reopen", "Backend.s3 x reopen"]`. A record with no `--cell`
+has no `cells` key. `--cell "backend x reopen"`, a repeated cell, and `--cell` with
+`--tier` each exit 2 with a message that names the problem. `shasum` of the three copies
+of `verify_evidence.py` (forge assets, this skill's scripts, the eval fixture) prints one
+hash. Capture as `er-cells`, `er-cells-bad` and `er-copies`.
+
 ## Proof
 
 The written `evidence.json` names the fixture head as `sha`, and its `artifacts[].sha256`

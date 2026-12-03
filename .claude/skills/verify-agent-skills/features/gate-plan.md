@@ -69,6 +69,15 @@ count that as a failure of an earlier task:
 A task's own proof (its `[proof: ...]` predicate) is what decides its verdict; the
 captures for later requirements are context.
 
+### Cells (staged: ontology-chain R5)
+
+Until R5 merges a plan's `cells` are ignored. Give the gp-good plan's task
+`"cells": ["Backend.file x reopen"]` (rewrite the envelope digests): gate-plan prints
+`FAIL: T1 covers Backend.file x reopen, but no feature it declares lists that cell; ...`
+and exits 1. Add `- cells: Backend.file x reopen` to the declared feature's file: it
+prints `GATE_PLAN: PASS` and exits 0. The gp-good plan with no `cells` key gives the same
+findings as before. Capture as `gp-cells-bad` and `gp-cells-good`.
+
 ## Proof
 
 The bad and good captures show that an undeclared derived feature is reported and that

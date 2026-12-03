@@ -43,6 +43,10 @@ Before it reads a task, gate-plan checks the envelope:
   digest means that the spec changed after the plan was written. Write the plan again
   from the current spec.
 - The payload must have a `tasks` list, and each task must have an `id`.
+- When a task has a `cells` key, its value must be a list that is not empty. Each entry
+  must be a cell (`<Name>.<variant> x <surface>`), and no cell can occur twice after
+  whitespace is normalised. A task with malformed cells gives exit 2, because the fix is
+  to write the plan again. factory-conductor's `init` refuses the same plan.
 
 If one of these checks fails, gate-plan stops with exit 2.
 
@@ -60,7 +64,13 @@ them equal. For each task, the `where` paths stand in for the diff.
 | `FAIL: <task> declares <feature>, which has no feature file` | The task declares a feature that the map does not have. | Add the feature file before the run, or fix the name. |
 | `FAIL: <task> will have to prove <feature> (its where touches <anchor>); declare it or narrow where` | A `where` path is the anchor or is under it, and the task does not declare the feature. | Declare the feature, or remove the path from `where`. |
 | `WARN: <task> has no where; touched features cannot be predicted` | The task has no `where` list. | Add a `where` list. |
-| `INFO: the plan has no verification block; feature checks skipped` | The plan names no verify skill. | Nothing. No feature check is possible. |
+| `FAIL: <task> covers <cell>, but no feature it declares lists that cell; add the cell to the feature's cells or declare the feature that drives it` | The task's `cells` has a cell that is not on the `- cells:` line of a feature that the task declares and the map has. | Add the cell to the `- cells:` line of the feature that drives it, or declare that feature. |
+| `INFO: the plan has no verification block; feature checks skipped` | The plan names no verify skill. | Nothing. No feature check or cell check is possible. |
+
+The cell check runs after the feature checks, in task order and then in cell order. It
+reads the `- cells:` lines at `--base`, and it compares cells in canonical form, so the
+spacing does not matter. A task with no `cells` key gets the same findings as before.
+The format of the `- cells:` line is in `feature-map.md`.
 
 ## Timing with `--time`
 
@@ -80,7 +90,7 @@ It prints one `INFO:` line before the commands, and then these lines:
 | `FAIL: <task> <command> did not finish inside <cap> s` | The command ran to the cap. gate-plan stopped its whole process group. |
 | `WARN: <task> <command> took <s> s, over 80% of the <cap> s cap` | The command took 80% of the cap or more. |
 | `WARN: <task> <command> not timed: it uses a {skill_dir} placeholder` | gate-plan cannot resolve the placeholder, so it does not run the command. |
-| `FAIL: <task> <command> breaks the skill-contract command rule (C6): <why>; not run` | The command names an absolute path or an interpreter path, or uses another placeholder. gate-plan does not run it. |
+| `FAIL: <task> <command> breaks the skill-contract command rule (C6): <why>; not run` | The first word is a path (it holds `/` or `\`, or starts with a drive letter) or a bare Python interpreter (a bare `python3`, `python`, `python3.12` or `py`), an argument is an absolute path, or an argument uses a placeholder other than a leading `{python}` or `{skill_dir:<name>}`. Write `{python}` for the interpreter. gate-plan does not run it. |
 
 The exit status of a timed command is shown but not judged. Only a real timeout gives a
 FAIL.
@@ -98,7 +108,9 @@ The count includes WARN lines, so a PASS can have findings.
 - exit 1: FAIL. At least one FAIL line.
 - exit 2: unreadable input. gate-plan writes the reason to stderr and prints no
   `GATE_PLAN:` line. The causes are a wrong `predicateType`, a stale subject digest, a bad
-  envelope, a `verification.skill` that is not a path in the repository, a `--base` that
+  envelope, malformed cells in a task (`cells` that is not a list, is empty, has an entry
+  that is not a cell or has a cell twice), a `--root` that is not a directory, a
+  `verification.skill` that is not a path in the repository, a `--base` that
   is not a commit, no feature map at `--base`, `--cap` without `--time`, a cap that is not
   above 0, a clone that git cannot make, a `TMPDIR` inside the repository, and `--time` on
   an intake or idea plan.

@@ -79,6 +79,15 @@ Refusals and revocation:
 - `revoke-grant --root "$G"` exits 0 with `REVOKED: <grant id>`. Then `check-grant`
   exits 3 with `GRANT: ASK id=<id of the revocation> reason=revoked`.
 
+### Ontology import (staged: ontology-chain R2)
+
+Until R2 merges `--ontology` is a usage error. Write a lint-clean unattended scratch spec
+whose `## Ontology` holds `- USE PlanKind: plain over static` and a requirement with
+`[covers: PlanKind.plain x static]`, compile its envelope, and run `write_grant.py` on it
+twice: without `--ontology` it prints `REFUSED:` with a message that names `--ontology`;
+with `--ontology docs/ontology.md` it prints `GRANT:`. Capture as `gc-onto-refused` and
+`gc-onto-granted`. Revoke the scratch grant afterwards.
+
 ## Proof
 
 The captures' `GRANT:` lines and exit codes. The side effects: one

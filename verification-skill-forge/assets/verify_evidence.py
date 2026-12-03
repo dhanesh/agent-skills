@@ -16,13 +16,22 @@ Usage:
     python3 verify_evidence.py record  --instance I --feature F --verifier ID
                                         --result pass|fail --action TEXT --observed TEXT
                                         --side-effect TEXT [--side-effect TEXT ...]
-                                        --artifact PATH [--artifact PATH ...] [--worktree W]
+                                        --artifact PATH [--artifact PATH ...]
+                                        [--cell CELL ...] [--worktree W]
                                                         # EVIDENCE: <path>
     python3 verify_evidence.py record  --instance I --feature F --verifier ID
                                         --tier proved|bounded|property --tool NAME
                                         --clauses C<n> --cmd ARGV [--timeout SECS]
                                         [--mutant-patch DIFF --mutant-author verifier|forge]
                                         [--worktree W]  # PROOF: <tier> <path>
+
+--cell names an ontology cell '<Name>.<variant> x <surface>' that the run drove; it may
+be repeated. The cells are written, canonical and in the order given, as a "cells" list
+after the other evidence.json fields, and only when at least one --cell is given. A cell
+is canonical after its whitespace is joined to single spaces and its variant and surface
+are stripped, as spec-first-planning's ontology_grammar.parse_cell builds it. A malformed
+cell, a cell given twice (after canonicalising), or --cell with --tier exits 2 before
+anything is written. The cells are the verifier's claim, as --observed is.
 
 A proof record (--tier) is taken by running the proof tool here: ARGV is split with shlex
 (no shell) and run under --timeout from the root of a clean checkout of the committed
@@ -163,6 +172,40 @@ MUTANT_TIERS = ("bounded", "property")
 
 def _now():
     return _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+# A cell is "<Name>.<variant> x <surface>". This mirrors spec-first-planning's
+# ontology_grammar.parse_cell (NAME_RE and _CELL_RE) without importing it, because this
+# file is copied alone into every generated verify skill; test_record_cells.py runs both
+# on one fixture list so they agree.
+CELL_NAME_RE = re.compile(r"[A-Za-z][A-Za-z0-9_-]*")
+CELL_RE = re.compile(r"^(\S+?)\.(.+?)\s+x\s+(.+)$")
+CELL_FORM = "<Name>.<variant> x <surface>"
+
+
+def canonical_cell(text):
+    """The cell as '<Name>.<variant> x <surface>' with single spaces, or None when text is
+    not a cell. Two --cell values are the same cell when this returns the same string."""
+    m = CELL_RE.match(" ".join(str(text).split()))
+    if not m or not CELL_NAME_RE.fullmatch(m.group(1)):
+        return None
+    return "%s.%s x %s" % (m.group(1), m.group(2).strip(), m.group(3).strip())
+
+
+def _cells(raw):
+    """(canonical cells in order, None) or (None, why the first bad --cell is refused)."""
+    cells = []
+    for text in raw:
+        cell = canonical_cell(text)
+        if cell is None:
+            return None, ("--cell %r is not a cell: write it as '%s' (the name starts with a "
+                          "letter and holds only letters, digits, '_' or '-')"
+                          % (text, CELL_FORM))
+        if cell in cells:
+            return None, ("--cell %r repeats the cell %r: give each cell once"
+                          % (text, cell))
+        cells.append(cell)
+    return cells, None
 
 
 def _fail(msg, code=2):
@@ -343,8 +386,14 @@ def _record_target(a):
 
 
 def cmd_record(a):
+    if a.cell and a.tier is not None:
+        return _fail("--cell cannot be used with --tier: a proof record proves a clause, "
+                     "not a cell; record the cells on a runtime record without --tier")
     if a.tier is not None:
         return cmd_record_tier(a)
+    cells, why = _cells(a.cell or [])
+    if why is not None:
+        return _fail(why + "; nothing recorded")
     wt, sha, err = _record_target(a)
     if err is not None:
         return err
@@ -386,10 +435,13 @@ def cmd_record(a):
             src = dest
         arts.append({"path": os.path.basename(src), "sha256": sha256_file(src)})
     path = os.path.join(out, "evidence.json")
-    _write_json(path, {"schema": SCHEMA, "kind": "evidence", "instance": a.instance,
-                       "feature": a.feature, "sha": sha, "verifier": a.verifier,
-                       "result": a.result, "action": a.action, "observed": a.observed,
-                       "side_effects": effects, "artifacts": arts, "captured_at": _now()})
+    record = {"schema": SCHEMA, "kind": "evidence", "instance": a.instance,
+              "feature": a.feature, "sha": sha, "verifier": a.verifier,
+              "result": a.result, "action": a.action, "observed": a.observed,
+              "side_effects": effects, "artifacts": arts, "captured_at": _now()}
+    if cells:
+        record["cells"] = cells
+    _write_json(path, record)
     print("EVIDENCE: %s %s" % (a.result, path))
     return 0
 
@@ -665,6 +717,7 @@ def main(argv=None):
             s.add_argument("--observed")
             s.add_argument("--side-effect", action="append")
             s.add_argument("--artifact", action="append")
+            s.add_argument("--cell", action="append")
             s.add_argument("--tier", choices=TIERS)
             s.add_argument("--tool")
             s.add_argument("--clauses")
