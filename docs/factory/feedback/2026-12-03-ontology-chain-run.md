@@ -15,8 +15,8 @@ reinstalled from `main` on 2026-12-03 (spec-first-planning 2.10.0, verification-
 ## How the feedback was collected
 
 Each verifier brief asked for one "Friction:" line. Executor concerns, reviewer findings and
-the conductor's own notes were added to the same log. The log has 36 entries: 6 from planning
-and 30 from the run. The fixes below group them by the change that would remove them.
+the conductor's own notes were added to the same log. The log has 35 entries: 6 from planning,
+28 from the run and 1 after `finish`. The full log is `2026-12-03-ontology-chain-run-log.md`. The fixes below group them by the change that would remove them.
 
 ## Ranked fixes
 
@@ -38,10 +38,12 @@ removes.
 | 11 | A repo-wide gate check that each Markdown table is one block | scripts/gates | 1 | Doc tests check words, not rendering. Review found the split table, no test did. |
 | 12 | Speed up the conductor suites | factory-conductor | 1 | `test_conductor_tiers` (45 s), `evidence` (26 s) and `reentry` (23 s) make the whole-skill gate too slow to use as a verify step. |
 
-The owner asked to spec fixes 1, 2 (with 3), 4 and 6 next.
+The owner asked to spec four fixes next: 1, 2, 4 and 6. Adding fix 3 to fix 2 is the agent's proposal, not the owner's decision.
 
 ## Smaller items
 
+- `conductor finish` left the run's re-entry timer installed. It was removed by hand with
+  `reentry uninstall`.
 - The recorder reserves the `proof-` prefix, but a recipe capture is named `proof-red`.
 - The reentry recipe writes its grant through a test helper, against the "no internal
   setters" rule.
@@ -56,6 +58,7 @@ The owner asked to spec fixes 1, 2 (with 3), 4 and 6 next.
   commands.
 - Executors used Jev for small design choices and recorded the score (exit 2 for a malformed
   `cells` value, 0.98).
-- Reviewers caught three spec errors (D15, D14, R8) and one rendering bug before merge.
+- Executors caught two spec errors (D15, the R8 version pins). Reviewers caught one spec error
+  (D14) and one rendering bug (the split table). All four were fixed before merge.
 - Verifiers drove the real tools on scratch fixtures. No real timer, envelope or branch was
   changed.
