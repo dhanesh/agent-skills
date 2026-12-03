@@ -112,17 +112,26 @@ class ParseTests(unittest.TestCase):
 
     def test_cited_names(self):
         (d14, d15) = spec_lint.parse_spec(spec_with(D14, D15))["decisions"]
+        # `fail` (a plain word) and `--observed` (a bare flag) are not code-shaped.
         self.assertEqual(spec_lint.cited_names(d14), [
-            ("cell-unproven", "cell-unproven"), ("fail", "fail"),
-            ("--observed", "--observed"), ("evidence-failed", "evidence-failed")])
+            ("cell-unproven", "cell-unproven"), ("evidence-failed", "evidence-failed")])
         # Code (`" ".join(...)`) and a padded one-letter span (` x `) are not names.
         self.assertEqual(spec_lint.cited_names(d15),
                          [("ontology_grammar.parse_cell", "parse_cell")])
         (d,) = spec_lint.parse_spec(spec_with(
-            "- D1: Q `spec_lint.py`, `R6`, `a/b.py`, `2.11.0`? -> a (source: `parse_x`)"))["decisions"]
-        # A short last part searches the whole name; short names, paths, versions and the
-        # source are skipped.
-        self.assertEqual(spec_lint.cited_names(d), [("spec_lint.py", "spec_lint.py")])
+            "- D1: Q `spec_lint.py`, `R6`, `a/b.py`, `main`, `--cmd`, `--max-repairs`, "
+            "`camelCase`, `a_b`, `x y_z`? -> a (source: `parse_x`)"))["decisions"]
+        # A short last part searches the whole name; short names, paths, plain words,
+        # flags, spans with a space and the source are skipped.
+        self.assertEqual(spec_lint.cited_names(d), [
+            ("spec_lint.py", "spec_lint.py"), ("camelCase", "camelCase"), ("a_b", "a_b")])
+
+    def test_is_cited_name(self):
+        for yes in ("parse_cell", "a.bcd", "evidence-failed", "x-1", "fooBar", "SPEC_LINT"):
+            self.assertTrue(spec_lint.is_cited_name(yes), yes)
+        for no in ("main", "where", "model", "cells", "property", "fail", "--cmd",
+                   "--max-repairs", "-x_y", "a_", "a/b_c", "a _b", "Main", "MAIN"):
+            self.assertFalse(spec_lint.is_cited_name(no), no)
 
 
 class FormTests(unittest.TestCase):
@@ -181,8 +190,7 @@ class CheckedRuleTests(unittest.TestCase):
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         got = fails(r)
         self.assertEqual(len(got), 2, got)
-        # `fail` is found too: `git grep -F` matches it inside "evidence-failed".
-        self.assertTrue(got[0].startswith("FAIL: D14 cites `fail`, `evidence-failed`, found in "
+        self.assertTrue(got[0].startswith("FAIL: D14 cites `evidence-failed`, found in "
                                           "tracked code (conductor.py), with no "
                                           "[checked: <argv>] hint;"), got[0])
         self.assertIn("add one after its source", got[0])
@@ -198,8 +206,17 @@ class CheckedRuleTests(unittest.TestCase):
         self.r.write("tool.py", "# cell-unproven --observed\n")
         got = fails(self.r.lint(spec_with(D14), "--unattended"))
         self.assertEqual(len(got), 1, got)
-        self.assertIn("D14 cites `cell-unproven`, `fail`, `--observed`, `evidence-failed`", got[0])
+        self.assertIn("D14 cites `cell-unproven`, `evidence-failed`, found", got[0])
         self.assertIn("(tool.py, conductor.py)", got[0])
+
+    def test_plain_word_substring_and_flag_do_not_trigger(self):
+        self.r.write("tool.py", "branch = 'main'  # --observed fail\n")
+        for d in ("- D1: Base `main`? -> yes (source: s)",          # a plain word
+                  "- D1: Route `fail`? -> yes (source: s)",         # in "evidence-failed"
+                  "- D1: Route `evidence-fail`? -> yes (source: s)",  # a substring only
+                  "- D1: Flag `--observed`? -> yes (source: s)"):   # a bare flag
+            r = self.r.lint(spec_with(d), "--unattended")
+            self.assertEqual(r.returncode, 0, (d, r.stdout + r.stderr))
 
     def test_rule_is_unattended_only(self):
         for flags in ((), ("--converged",)):

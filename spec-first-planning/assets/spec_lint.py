@@ -34,11 +34,12 @@ references/spec-template.md. This linter enforces the mechanical half of
       decision, parse, be non-empty and follow C6); a `[checked:` elsewhere in the
       decision outside a code span fails. The checked rule (--unattended, CLI only):
       a decision with no hint that cites, in backticks, a name found with
-      `git grep -F` in a tracked file of the spec's repository other than the spec
+      `git grep -w -F` in a tracked file of the spec's repository other than the spec
       and other than Markdown fails, and the FAIL line names the decision and the
-      cited names. A name is one identifier, kebab-case word or flag, optionally
-      dotted; a dotted name is searched by its last part, or whole when that part has
-      fewer than 3 characters; a name of fewer than 3 characters is skipped. A spec
+      cited names. A name is code-shaped: it holds `_` or `.`, a hyphen between two
+      letters or digits, or camelCase; it has no whitespace or `/`, does not start with
+      `-` and has 3 or more characters. It is searched as a whole word (`git grep -w`),
+      by its last dotted part, or whole when that part has fewer than 3 characters. A spec
       outside a git repository gets no finding. Run the command with forge.py
       gate-plan --time --cmd and record its exit code.
   O1. (ontology, 2.9.0) An optional `## Ontology` section holds the single
@@ -201,14 +202,22 @@ _CHECKED_TAIL_RE = re.compile(r"\)\s*\[checked:", re.IGNORECASE)
 _CHECKED_BODY_RE = re.compile(r"\s*(.*)\]\s*$", re.DOTALL)
 _CHECKED_ANY_RE = re.compile(r"\[checked:", re.IGNORECASE)
 _CODE_SPAN_RE = re.compile(r"`([^`]+)`")
-# A backticked span a decision cites is a name when it is one identifier, kebab-case
-# word or CLI flag, optionally dotted (`module.function`). Spans with spaces, slashes,
-# brackets or quotes are code or prose, not names. The search string is the last dotted
-# part, or the whole dotted name when that part is shorter than CITED_PART_MIN (so
-# `spec_lint.py` searches for "spec_lint.py", not "py"); a name shorter than
-# CITED_PART_MIN in all is skipped, because it matches by accident.
-_CITED_NAME_RE = re.compile(r"^-{0,2}[A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+)*$")
+# A backticked span a decision cites is a name when it is code-shaped (owner ruling
+# 2026-12-03): it holds "_" or ".", a hyphen between two letters or digits, or
+# camelCase (a lowercase letter then an uppercase one); it holds no whitespace and no
+# "/"; it does not start with "-" (a bare --flag); and it has CITED_PART_MIN or more
+# characters. Plain lowercase words (`main`, `cells`) are not names. The search string
+# is the last dotted part when that part has CITED_PART_MIN or more characters, else
+# the whole name, and it must match as a whole word (git grep -w), so `fail` is not
+# found inside "evidence-failed".
+_CODE_SHAPE_RE = re.compile(r"[_.]|[A-Za-z0-9]-[A-Za-z0-9]|[a-z][A-Z]")
 CITED_PART_MIN = 3
+
+
+def is_cited_name(span):
+    """True when a backticked span is a code-shaped name the checked rule looks up."""
+    return (len(span) >= CITED_PART_MIN and not span.startswith("-") and "/" not in span
+            and not any(ch.isspace() for ch in span) and bool(_CODE_SHAPE_RE.search(span)))
 
 # Sections that must exist but are allowed to have an empty body.
 MAY_BE_EMPTY = frozenset({"Open questions"})
@@ -562,12 +571,10 @@ def cited_names(decision):
     out = OrderedDict()
     for text in (decision["question"], decision["answer"]):
         for span in _CODE_SPAN_RE.findall(text):
-            if span in out or not _CITED_NAME_RE.match(span):
+            if span in out or not is_cited_name(span):
                 continue
             last = span.rsplit(".", 1)[-1]
-            search = last if len(last) >= CITED_PART_MIN else span
-            if len(search.lstrip("-")) >= CITED_PART_MIN:
-                out[span] = search
+            out[span] = last if len(last) >= CITED_PART_MIN else span
     return list(out.items())
 
 
@@ -593,7 +600,7 @@ def tracked_code_hits(path, searches):
     own = os.path.relpath(os.path.realpath(path), os.path.realpath(root)).replace(os.sep, "/")
     hits = {}
     for search in dict.fromkeys(searches):
-        out = _git_out(root, "grep", "-F", "-I", "-l", "-z", "-e", search)
+        out = _git_out(root, "grep", "-w", "-F", "-I", "-l", "-z", "-e", search)
         files = [f for f in (out or "").split("\0") if f and f != own
                  and not f.lower().endswith((".md", ".markdown"))]
         if files:
