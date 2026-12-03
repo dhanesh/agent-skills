@@ -146,3 +146,18 @@ sections; this file is the cross-spec log.
 - Owner, after a coupling question: "add both fixes to this run". (1) The staleness check reads the default branch from `origin/HEAD` before `main`. (2) The conductor reports plan fields it does not know.
 - Owner, "Registry + critical list": a task-plan field registry doc that links to GitHub. The conductor WARNs on an unknown task field with the registry link and an update command. The planner writes a `critical` list of gate fields, and the conductor refuses an unknown critical field.
 - 2026-12-04: the owner applied the recipe patch (5265274) and answered "yes, ping me when the PR is open" to the grant summary. Grant autonomy-grant-v1-20261203T190313Z-626f0c expires 2026-12-08 05:30 UTC.
+
+## 2026-12-04: replay, pin and plan-field run finished (PR #144)
+
+- Run `run-20261203T190346Z-c50ecb`: 10 of 10 tasks proven and merged, 30 of 90 dispatches, no repairs. Integration passed at b9728e4. PR #144 targets `factory/replay-pins-work`. The re-entry timer was uninstalled.
+- D5 reading used for the monitor: pause only on a WORSE or UNPROVEN row that is new against the run-start baseline. The row "gate-plan --time --cmd times commands with no plan" was WORSE before the run (a format defect), so it did not pause the run. This reading still waits for the owner's confirmation.
+- R10's proof text says "AB_RESULT: PASS". That cannot hold while the older WORSE row stays. T10 was recorded as a pass on the reading above (6 IMPROVED, 0 UNPROVEN, no other WORSE). The owner decides at merge. The feedback report ranks the format fix third.
+- Feedback: `docs/factory/feedback/2026-12-04-replay-and-pins-run.md` and its log.
+
+## 2026-12-04: continuous improvement loop
+
+- The owner asked: "run a continuous improvement loop until we have enough evidence that there has been significant improvement across all software factory skills and documentation. make someone using the skills in this repo a 10x engineer from the first run".
+- Stop rule, "Benchmark bar + plateau": build a first-run benchmark (a fresh agent, fixed tasks on a scratch project, a blinded judge, the skills from `main` against the previous release). Stop when the skills beat the baseline by an agreed margin on interventions and verified outcomes, and two runs in a row add no measurable gain.
+- Budget, "Until the stop rule": keep going, checking in only at grants and merges. Each run still needs the owner's yes to its grant, and the owner merges each PR.
+- Scope, "Factory chain": the skills in the README stage table and their docs, with the first-run path (install to first verified PR) as the priority.
+- The owner asked: "use advisor and jev handsomely in the improvement loop". Jev takes every rank, classify and yes/no call, batched (feedback ranking, kind, evidence-matches-verdict), with the reviewer's verbatim report as state; uncertain results go to the advisor. The advisor reviews each spec, each run report, the benchmark design and each stop-rule decision.
