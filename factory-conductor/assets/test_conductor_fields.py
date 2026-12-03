@@ -132,7 +132,7 @@ class InitFields(unittest.TestCase):
                          [warn("aa"), warn("tasks[].mid"), warn("zz")])
 
     def test_an_unknown_field_not_named_critical_only_warns(self):
-        rc, out, err = self.run_init(plan({"critical": ["tasks[].other"]},
+        rc, out, err = self.run_init(plan({"critical": ["tasks[].title"]},
                                           {"future_hint": 1}))
         self.assertEqual(rc, 0, out + err)
         self.assertIn(warn("tasks[].future_hint"), err)
@@ -160,6 +160,14 @@ class InitFields(unittest.TestCase):
         fails, err = self.assert_refused(plan({"critical": ["tasks[].future_hint"]},
                                               {"future_hint": 1, "min_tier": "nope"}))
         self.assertEqual(fails, [fail("tasks[].future_hint")], err)
+
+    def test_an_unknown_critical_path_with_no_field_refuses(self):
+        # No field sits at the path (or it is nested): a gate init cannot enforce.
+        for path in ("tasks[].future_hint", "verification.mode"):
+            with self.subTest(path=path):
+                self.root = repo()
+                fails, err = self.assert_refused(plan({"critical": [path, path]}))
+                self.assertEqual(fails, [fail(path)], err)
 
     def test_a_malformed_critical_refuses(self):
         for bad in ("verification", None, {"a": 1}, ["verification", 5], [["x"]]):

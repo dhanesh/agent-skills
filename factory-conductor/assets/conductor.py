@@ -4109,8 +4109,9 @@ def missing_commands(plan):
 def plan_field_problems(plan):
     """(warn lines, fail lines) for the plan's fields (R6). Each top-level or task field
     path not in KNOWN_PLAN_FIELDS gives one WARN line (one per distinct path, not per
-    task), unless the plan's `critical` list names it: then it gives one FAIL line
-    instead. A `critical` that is not a list of strings gives one FAIL line. A plan with
+    task), unless the plan's `critical` list names it. Each distinct `critical` entry not
+    in KNOWN_PLAN_FIELDS gives one FAIL line, whether or not the plan carries a field at
+    that path. A `critical` that is not a list of strings gives one FAIL line. A plan with
     no `critical` key and only known fields gives ([], [])."""
     if not isinstance(plan, dict):
         return [], []
@@ -4128,14 +4129,15 @@ def plan_field_problems(plan):
                      "rewrite it with spec_to_tasks.py --envelope"
                      % json.dumps(critical, sort_keys=True))
         critical = []
-    warns = []
-    for p in unknown:
-        if p in critical:
-            fails.append("plan field %s is critical and unknown to factory-conductor %s; %s"
-                         % (p, CONDUCTOR_VERSION, PLAN_FIELDS_HINT))
-        else:
-            warns.append("plan field %s is unknown to factory-conductor %s; %s"
-                         % (p, CONDUCTOR_VERSION, PLAN_FIELDS_HINT))
+    # A critical path this conductor does not know refuses even when no field in the
+    # plan sits at it (a nested path such as verification.mode, which the two-level scan
+    # cannot see): the planner lists only gate fields the plan uses, so a valid plan
+    # never names one, and a gate this conductor cannot enforce never only warns.
+    for p in sorted(set(c for c in critical if c not in KNOWN_PLAN_FIELDS)):
+        fails.append("plan field %s is critical and unknown to factory-conductor %s; %s"
+                     % (p, CONDUCTOR_VERSION, PLAN_FIELDS_HINT))
+    warns = ["plan field %s is unknown to factory-conductor %s; %s"
+             % (p, CONDUCTOR_VERSION, PLAN_FIELDS_HINT) for p in unknown if p not in critical]
     return warns, fails
 
 
