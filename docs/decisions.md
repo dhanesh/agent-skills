@@ -81,3 +81,23 @@ sections; this file is the cross-spec log.
   after review). Integration passed at `6a5cd71`, and PR #140 is open against
   `factory/ontology-chain-work`. A/B: 4 improved, 0 unproven, 0 worse. The feedback report is
   `docs/factory/feedback/2026-12-03-ontology-chain-run.md`. Source: agent (run report).
+- 2026-12-03: PR #140 head `f9ae481` passed `make gate` locally (GATE_RESULT: PASS) and in CI
+  (gate 17m55s, skill-contract on py3.10 and py3.14). The run's re-entry timer was uninstalled by hand
+  after `finish`. Source: agent.
+- 2026-12-03: Feedback-fixes answers: cut the work branch from `factory/ontology-chain-work` after
+  the owner merges #140; the installed-skill staleness check is a source-repo check: WARN when the planner
+  runs in a repo that holds its own source at a different version, and unattended mode refuses
+  (the owner's choice; widening it to every installed skill in the repo is the agent's proposal,
+  and the comparison point is still open);
+  recipe fixes go in an attended prep commit, and the unattended run does code only; conductor
+  `init` keeps reporting the first `cells` problem per task, and the docs say so. Source: owner.
+- 2026-12-03: Staleness comparison point: the check compares each installed copy with the default
+  branch (`git show main:<skill>/SKILL.md`, offline) and refuses only when the installed copy is
+  older than main; the fixes run uses main's installed copies. This settles the conflict that a
+  working-tree comparison would refuse a run on an unmerged branch. Non-goals: a repo that holds
+  no skill source sees no check, and an installed copy older than the check cannot run it.
+  Source: owner (after the agent's Jev and advisor review of the four answers).
+- 2026-12-03: The owner merged PR #140 (the ontology-chain run) into
+  `factory/ontology-chain-work` at `f23e9fc`. The feedback report and log were corrected after
+  review (the redo cap is `max_repairs_per_task`; the timer entry is friction, not a defect; the
+  version gap is 2.8.1 against 2.10.0). Source: owner (merge), agent (corrections).

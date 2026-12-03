@@ -25,7 +25,7 @@ removes.
 
 | Rank | Fix | Skill | Entries | Why it ranks here |
 |---|---|---|---|---|
-| 1 | Detect stale installed skills | spec-first-planning (or the release docs) | 1 | The installed planner was 3 versions behind `main`. An unattended plan would have skipped gate-plan with no warning. |
+| 1 | Detect stale installed skills | spec-first-planning (or the release docs) | 1 | The installed planner was 2.8.1 and forge 1.1.1, while `main` had 2.10.0 and 1.2.0. An unattended plan would have skipped gate-plan with no warning. |
 | 2 | "Checked against code" rule for spec decisions and requirements | spec-first-planning | 7 | D15 (cell format), D14 (redo bound), R6 (a command that did not exist) and R8 (version pins outside the where list) were all wrong about existing code. Each cost an executor a decision or a repair. |
 | 3 | Where-list completeness: version pins and format docs | spec-first-planning | 3 | R8 was not satisfiable as written. T2 and T7 left the README and `references/evidence.md` behind. A lint can find pins of the old version outside the where list. |
 | 4 | A task-plan fixture helper and a recipe refresh | verify-agent-skills, verification-skill-forge | 11 | Every gate-plan verifier read `load_plan` to build an envelope. Several recipes are stale (`Status: planned`, the ASSURANCE line, the schema-identical claim). The pipeline-tick fixtures have no `git init`, so git reaches the checkout under test. |
@@ -33,7 +33,7 @@ removes.
 | 6 | `gate-plan --cmd` to time one command while writing a spec | verification-skill-forge | 1 | The conductor's whole-skill gate takes 461 s (77% of the cap). I found this only because I timed it by hand. |
 | 7 | Finish `brief verifier` | factory-conductor | 2 | The new command leaves the worktree, root and id slots for the conductor. It fills declared features, not touched ones. |
 | 8 | Union cells across all passing records of a feature | factory-conductor | 1 | A variant that needs its own instance (file and s3 backends) cannot be proven today. |
-| 9 | Report every `cells` problem at `init`, or say "the first problem" | factory-conductor | 1 | The docs say "one line each", but `init` stops at the first problem. Jev was uncertain (0.47), so the owner decides. |
+| 9 | Report every `cells` problem at `init`, or say "the first problem" | factory-conductor | 1 | `init` reports one problem for each bad task, the same as the tier check, and a bad tier field stops it before cells are checked. The docs say "one line each". The owner chose to fix the docs. |
 | 10 | Pin the `--ontology` file as a grant subject | spec-first-planning | 1 | An edit to `docs/ontology.md` does not make the grant stale. |
 | 11 | A repo-wide gate check that each Markdown table is one block | scripts/gates | 1 | Doc tests check words, not rendering. Review found the split table, no test did. |
 | 12 | Speed up the conductor suites | factory-conductor | 1 | `test_conductor_tiers` (45 s), `evidence` (26 s) and `reentry` (23 s) make the whole-skill gate too slow to use as a verify step. |
@@ -42,8 +42,8 @@ The owner asked to spec four fixes next: 1, 2, 4 and 6. Adding fix 3 to fix 2 is
 
 ## Smaller items
 
-- `conductor finish` left the run's re-entry timer installed. It was removed by hand with
-  `reentry uninstall`.
+- `conductor finish` does not remove the run's re-entry timer; the next `watch` tick does.
+  It was removed by hand before that tick.
 - The recorder reserves the `proof-` prefix, but a recipe capture is named `proof-red`.
 - The reentry recipe writes its grant through a test helper, against the "no internal
   setters" rule.
