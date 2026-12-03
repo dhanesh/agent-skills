@@ -4,7 +4,7 @@
 envelope. Each cell is canonical ('<Name>.<variant> x <surface>', single spaces), in hint
 order with duplicates removed; the " Covers: ..." verify text stays; a task with no hint
 has no `cells` key. The schema defines `cells`, spec-format.md no longer says the schema
-does not change, and SKILL.md and SKILL_VERSION carry 2.11.0.
+does not change, and SKILL.md and SKILL_VERSION carry the current version.
 
 Drives the real CLI (spec_to_tasks.py) via subprocess. Stdlib-only, offline, deterministic.
 
@@ -28,7 +28,7 @@ SCHEMA = os.path.join(HERE, "schemas", "task-plan.v1.json")
 sys.path.insert(0, HERE)
 import spec_to_tasks  # noqa: E402
 
-VERSION = "2.11.0"
+VERSION = "2.12.0"
 
 # R1 covers two cells. The first is written with a double space and a tab, the order
 # (reopen before query) is not sorted order, and the last entry repeats the first.

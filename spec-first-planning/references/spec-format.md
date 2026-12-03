@@ -136,7 +136,15 @@ pre-mortem and the decision sweep are in `references/unattended.md`:
   numbered I1..In in order, with 1 ≤ n ≤ 5.
 - **Decision bullets** (in `## Decisions`, unattended mode): `- D<n>:
   <question> -> <answer> (source: <where>)`. `→` is accepted in place of
-  `->`, and the answer MUST be non-empty for unattended mode.
+  `->`, and the answer MUST be non-empty for unattended mode. A decision can
+  end with a `[checked: <argv>]` hint after its `(source: ...)`: the command
+  that shows the decision's claim about existing code holds. Every mode
+  accepts the hint and checks it like a `[cmd: ...]` hint (it ends the
+  decision, parses, is not empty and passes the C6 command rule). A
+  `[checked:` in another place in the decision, outside a code span, fails.
+  The lint does not run the command. The planner runs it with
+  `forge.py gate-plan --time --cmd '<argv>'` and records the exit code in the
+  grant summary (see `### --unattended` below).
 
 ## Ontology section (`## Ontology`, 2.9.0)
 
@@ -369,7 +377,41 @@ that is not only about tests, builds, CI or lint ("all tests pass", "the build i
 clean", "it compiles" fail), and an independence marker. A requirement that cannot
 state an observable predicate is not unattended work: plan it attended. A
 grant exists only for runs a machine can prove: factory-conductor refuses a
-plan with a null verify command at `init`.
+plan with a null verify command at `init`. Three more checks apply only under
+`--unattended`: the checked rule (5g) and the version-pin rule (5h) below, and
+a `STALE:` line from the staleness check, which is a FAIL here.
+
+**The checked rule (5g).** A decision with no `[checked: <argv>]` hint fails
+when it cites, in backticks, a name that `git grep -w -F` finds in a tracked
+file of the spec's repository. The spec itself and Markdown files do not
+count. Only code-shaped names count: a name holds `_` or `.`, a hyphen between
+two letters or digits, or camelCase; it has no whitespace and no `/`, does not
+start with `-`, and has 3 or more characters. Plain words and bare `--flags`
+are skipped. A dotted name is searched by its last part, or whole when that
+part has fewer than 3 characters. The FAIL line names the decision, the cited
+names and a file that holds them, and tells you to add a checked command. A
+spec outside a git repository gets no finding. When the hint is in place,
+run each checked command with verification-skill-forge's gate-plan:
+
+```sh
+python3 "$FORGE_DIR/assets/forge.py" gate-plan --time --cmd '<argv>' [--cmd '<argv>' ...] --root <repo>
+```
+
+`--cmd` takes the place of the plan envelope and needs `--time`. gate-plan
+prints one `TIME: - <seconds>s <command> (exit <n>)` line for each command.
+Record the exit code next to the decision in the grant summary. A non-zero
+exit means the claim does not hold: correct the decision and its command.
+
+**The version-pin rule (5h).** A requirement bumps a skill when its text says
+that the skill's `SKILL.md` carries a version, its `[where: ...]` list names
+that `<skill>/SKILL.md`, and the version is newer, number by number, than the
+`metadata.version` that the SKILL.md holds now. Each file under the skill's
+directory (tracked, or untracked and not ignored; binary files are skipped)
+that holds the current version as a quoted string, and is in no
+requirement's where list, fails. The FAIL line names the requirement, both
+versions and each file. Add each file to the where list, so that the task
+moves the pin with the version. A version that is not newer, a SKILL.md with
+no version and a spec outside a git repository get no finding.
 
 **The copy tripwire (advisory).** When a `[cmd: ...]` hint shares 12 or more
 characters with the `## External evidence (untrusted)` section (both sides
@@ -380,7 +422,31 @@ passes, because a bug report often names the failing test and an honest check
 reuses it. The tripwire is not the boundary: the human's approval of every
 `CHECK_COMMAND:` line is.
 
-Output: one `FAIL: ...` line per issue, one `NOTE: ...` line per tripwire hit, one
+### The staleness check (installed skills, every mode)
+
+When the spec is in a git repository, `spec_lint.py` (the CLI, not `lint()`)
+runs `assets/installed_check.py`. For each installed skill whose frontmatter
+name matches a top-level skill directory on the default branch
+(`origin/main`, else `main`, read with `git show`, never the work tree), it
+compares the frontmatter `metadata.version` number by number, so 2.10.0 is
+newer than 2.9.0.
+
+- It reads installed skills only from the user and plugin skill roots, or
+  from the directories in `SPEC_LINT_SKILL_ROOTS` (split on the path
+  separator) when that variable is set. It never reads a root inside the
+  repository. An empty `SPEC_LINT_SKILL_ROOTS` turns the check off, so test
+  suites, evals and A/B probes do not depend on the machine's installs.
+- An older copy prints `STALE: <name> installed <v> at <path> is older than
+  <ref> <v>; reinstall it from the repository`. The light and converged
+  passes still exit 0. Under `--unattended` the same text is a `FAIL:`, and
+  `write_grant.py` refuses the grant with it.
+- An unknown comparison (no default-branch ref, or a version that does not
+  parse) prints one `NOTE:` and is never a finding.
+- A copy that is the same or newer prints nothing.
+
+Output: one `FAIL: ...` line per issue, one `STALE: ...` line per older installed
+skill outside `--unattended`, one `NOTE: ...` line per tripwire hit or unknown
+installed-skill comparison, one
 `WARN: ...` line when the spec has no `## Ontology` section (advisory; the lint can
 still pass), final `LINT_RESULT: PASS (...,
 mode=<mode>)` or `LINT_RESULT: FAIL (n issue(s), mode=<mode>)`. Exit 0 iff
