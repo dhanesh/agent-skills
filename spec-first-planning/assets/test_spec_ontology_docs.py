@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Doc tests for the ## Ontology step (2.9.0): spec-format.md, spec-template.md and SKILL.md
 name the section, rules O1-O6, the [covers: ...] hint and the Constrain-step question, and
-SKILL.md carries the current version (2.14.0). The template's section must also lint clean, and the
+SKILL.md carries the current version (2.15.0). The template's section must also lint clean, and the
 example in spec-format.md must pass rules O1-O5 (it has no USE import, so O6 does not apply). Stdlib-only, offline, deterministic.
 
 Run standalone:  python3 spec-first-planning/assets/test_spec_ontology_docs.py
@@ -130,7 +130,7 @@ class SkillDocs(unittest.TestCase):
 
     def test_version(self):
         front = self.text.split("\n---", 1)[0]
-        self.assertRegex(front, r'(?m)^\s+version:\s*"2\.14\.0"\s*$')
+        self.assertRegex(front, r'(?m)^\s+version:\s*"2\.15\.0"\s*$')
 
     def test_constrain_question(self):
         loop = section(self.text, r"^(##) The planning loop")

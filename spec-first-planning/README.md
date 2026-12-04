@@ -54,6 +54,13 @@ flowchart LR
 
 An arrow from A to B means A sends work or data to B. `==>` contract envelope, `-->` required, `--o` handoff (you start the next skill), `-.->` optional (only when installed). The map of all skills is in the [root README](../README.md#how-the-skills-fit-together).
 <!-- skill-graph:end -->
+**2.15.0.** The planned-code note and the rule test:
+
+- **The planned-code note.** Under `--unattended`, the lint CLI prints one `NOTE:` line for a decision with no `[checked: <argv>]` hint that cites, in backticks, a code-shaped name that no tracked code holds yet and that a requirement of the same spec names. The line names the decision, the names and the requirements. It says that once one name is built, the checked rule fails the decision, so add a checked command that holds after the merge, or write the names without backticks. The note is not a FAIL and not a survey line. A name gets the note or the checked rule's FAIL, never both.
+- **Test each new output rule before the grant.** `references/unattended.md` now tells the planner to test each new output rule of the spec against the real line and mode that motivated it, and to record the result in the Iterations section.
+- **The recipe note forms.** `references/unattended.md` now describes the pin, prose and own-folder forms of the `PIN-RECIPE:` line.
+- **A version test with no version in its name.** The SKILL_VERSION test in `test_spec_to_tasks.py` now reads the version from `SKILL.md`.
+
 **2.14.0.** Pin scope, recipe notes and the survey:
 
 - **The bumping-requirement pin rule.** Under `--unattended`, the version-pin check now skips a pinned file only when the bumping requirement's own `[where: ...]` list names it. A file that only another requirement's where list names still fails, because the bumping requirement's task moves the version, so its own task must move the pin. The FAIL text is the same as before: it still says the files "are in no requirement's [where: ...] list". Add each named file to the bumping requirement's where list.
