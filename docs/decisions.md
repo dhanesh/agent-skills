@@ -193,3 +193,8 @@ sections; this file is the cross-spec log.
 - 2026-12-04 ~18:45 IST: the owner said "commit the bench-harness patch yourself". The agent committed the feature entry, its README line and the stub `scripts/bench/README.md` before the grant. This is an owner-authorised recipe edit, not a run task.
 - 2026-12-04 ~18:55 IST, grant ask: the owner chose "Yes, grant it" for the bench-and-briefs plan (11 tasks, 4 waves, budget as last run, 99 dispatches derived, frozen ab_monitor.py copy as the run monitor). This confirms D12, the eight skills of a staged arm. The Ossie importer stays out of this run.
 - The after-T7 monitor found a new WORSE row, `pp5 :: unreasoned absolutes across SKILL.md`, from one sentence T7 added to spec-first-planning/SKILL.md. The owner chose "T11 rewords it": reword that sentence inside the run as a ruled departure. T10's repair carried it, not T11, because T10's ab-validate recipe needs a passing A/B.
+
+## 2026-12-05: next run after bench-and-briefs
+
+- 2026-12-05 ~02:25 IST: the owner merged #148 and #149. The agent reinstalled factory-conductor 1.10.0 and spec-first-planning 2.15.0 globally for every agent, and both installed copies match `main`.
+- 2026-12-05, next-run choice: the owner chose "Build launcher, then spike". The next unattended run builds the model-run half of the benchmark harness, with no model spend: the session launcher, cost parsing and results collection for `claude -p`, tested with a fake `claude`. It also adds the top factory fixes: `make gate-skill` and the PP-5 check in the conductor's loop, and the other bench suites in the gate. After that run merges, the owner places the API key, and the spike runs within $10 per session and $200 in total.
