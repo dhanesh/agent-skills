@@ -274,7 +274,23 @@ DEFAULT_REPAIRS = 2  # max_repairs_per_task when neither the grant nor --budget 
 TASK_PLAN_KIND = "https://github.com/dhanesh/agent-skills/skill-contract/task-plan/v1"
 RUN_RESULT_KIND = "https://github.com/dhanesh/agent-skills/skill-contract/run-result/v1"
 CONDUCTOR_SKILL = "factory-conductor"
-CONDUCTOR_VERSION = "1.8.1"
+CONDUCTOR_VERSION = "1.9.0"
+# The task-plan/v1 fields this conductor knows (spec-first-planning's task-plan schema
+# properties, plus the top-level `critical` list). An installed conductor cannot read
+# the planner's schema, so the list lives here; docs/skill-contract/task-plan-fields.md
+# is the registry both sides are tested against. A field path is its name at the top
+# level and tasks[].<name> for a task field. init WARNs once per unknown path and
+# refuses an unknown path that the plan's `critical` list names (plan_field_problems).
+KNOWN_PLAN_FIELDS = (
+    "constraints", "coverage", "critical", "decisions", "ideas", "intake_items",
+    "required_truths", "spec", "tasks", "title", "uncovered", "verification",
+    "tasks[].cells", "tasks[].clauses", "tasks[].depends_on", "tasks[].features",
+    "tasks[].id", "tasks[].independence", "tasks[].min_tier", "tasks[].predicate",
+    "tasks[].requirement_ids", "tasks[].title", "tasks[].verify", "tasks[].where")
+PLAN_FIELDS_URL = ("https://github.com/dhanesh/agent-skills/blob/main/docs/skill-contract/"
+                   "task-plan-fields.md")
+PLAN_FIELDS_HINT = ("see %s and reinstall factory-conductor from "
+                    "https://github.com/dhanesh/agent-skills" % PLAN_FIELDS_URL)
 
 ACTIVE = ("running", "verifying", "reviewing")
 FINAL = ("proven", "parked", "blocked")
@@ -1439,6 +1455,17 @@ def cmd_init(args):
         return _init_fail("%s is a %s envelope, not task-plan/v1 (%s)"
                           % (plan_path, doc.get("predicateType"), TASK_PLAN_KIND))
     plan = doc["predicate"]["payload"]
+    # Unknown plan fields (R6), before any other plan check: a WARN goes on, a critical
+    # unknown field (or a malformed `critical`) refuses with no run directory or branch.
+    field_warns, field_fails = plan_field_problems(plan)
+    for why in field_warns:
+        sys.stderr.write("WARN: %s\n" % why)
+    if field_fails:
+        for why in field_fails:
+            sys.stderr.write("FAIL: %s\n" % why)
+        return _init_fail("invalid plan: a field the plan marks critical is unknown to "
+                          "this conductor, or `critical` is not a list of strings; see "
+                          "the lines above")
     try:
         _, plan_tasks = _plan_tasks(plan)
         waves({k: {"depends_on": t["depends_on"]} for k, t in plan_tasks.items()})
@@ -4077,6 +4104,41 @@ def missing_commands(plan):
             if cmd is None or cmd == []:
                 out.append("task %s verify step %d has no command" % (tid, n))
     return out
+
+
+def plan_field_problems(plan):
+    """(warn lines, fail lines) for the plan's fields (R6). Each top-level or task field
+    path not in KNOWN_PLAN_FIELDS gives one WARN line (one per distinct path, not per
+    task), unless the plan's `critical` list names it. Each distinct `critical` entry not
+    in KNOWN_PLAN_FIELDS gives one FAIL line, whether or not the plan carries a field at
+    that path. A `critical` that is not a list of strings gives one FAIL line. A plan with
+    no `critical` key and only known fields gives ([], [])."""
+    if not isinstance(plan, dict):
+        return [], []
+    paths = set(plan)
+    tasks = plan.get("tasks")
+    for t in tasks if isinstance(tasks, list) else []:
+        if isinstance(t, dict):
+            paths.update("tasks[].%s" % k for k in t)
+    unknown = sorted(p for p in paths if p not in KNOWN_PLAN_FIELDS)
+    fails = []
+    critical = plan.get("critical", [])
+    if not isinstance(critical, list) or not all(isinstance(c, str) for c in critical):
+        fails.append("plan field critical must be a list of field paths (strings) such as "
+                     "[\"verification\", \"tasks[].cells\"], got %s; fix the plan or "
+                     "rewrite it with spec_to_tasks.py --envelope"
+                     % json.dumps(critical, sort_keys=True))
+        critical = []
+    # A critical path this conductor does not know refuses even when no field in the
+    # plan sits at it (a nested path such as verification.mode, which the two-level scan
+    # cannot see): the planner lists only gate fields the plan uses, so a valid plan
+    # never names one, and a gate this conductor cannot enforce never only warns.
+    for p in sorted(set(c for c in critical if c not in KNOWN_PLAN_FIELDS)):
+        fails.append("plan field %s is critical and unknown to factory-conductor %s; %s"
+                     % (p, CONDUCTOR_VERSION, PLAN_FIELDS_HINT))
+    warns = ["plan field %s is unknown to factory-conductor %s; %s"
+             % (p, CONDUCTOR_VERSION, PLAN_FIELDS_HINT) for p in unknown if p not in critical]
+    return warns, fails
 
 
 def plan_tier_problems(plan):

@@ -144,7 +144,10 @@ pre-mortem and the decision sweep are in `references/unattended.md`:
   `[checked:` in another place in the decision, outside a code span, fails.
   The lint does not run the command. The planner runs it with
   `forge.py gate-plan --time --cmd '<argv>'` and records the exit code in the
-  grant summary (see `### --unattended` below).
+  grant summary (see `### --unattended` below). Give every decision that
+  claims something about code a `[checked: <argv>]` command, with or without
+  backticks, and give the argv a pathspec (`-- <file>`) so that it cannot
+  match the spec's own text.
 
 ## Ontology section (`## Ontology`, 2.9.0)
 
@@ -402,16 +405,40 @@ prints one `TIME: - <seconds>s <command> (exit <n>)` line for each command.
 Record the exit code next to the decision in the grant summary. A non-zero
 exit means the claim does not hold: correct the decision and its command.
 
+The rule finds only backticked names, but a claim without backticks ("the
+check reads only two refs") can be wrong too. Give every decision that claims
+something about code a `[checked: <argv>]` command, with or without backticks.
+Give the argv a pathspec (`-- <file>`), so that it cannot match the spec's
+own text, for example
+`[checked: git grep -n -F -e "REFS = (" -- spec-first-planning/assets/installed_check.py]`.
+
 **The version-pin rule (5h).** A requirement bumps a skill when its text says
 that the skill's `SKILL.md` carries a version, its `[where: ...]` list names
 that `<skill>/SKILL.md`, and the version is newer, number by number, than the
 `metadata.version` that the SKILL.md holds now. Each file under the skill's
 directory (tracked, or untracked and not ignored; binary files are skipped)
-that holds the current version as a quoted string, and is in no
-requirement's where list, fails. The FAIL line names the requirement, both
+that holds the current version as a pin, and is in no requirement's where
+list, fails. A pin is a quoted string that holds the version, plain
+(`"1.4.0"` or `'1.4.0'`) or in the escaped pin form, with each dot written as
+`\.` or `\\.` (`"1\.4\.0"` or `'1\\.4\\.0'`), as a regex pin in a test
+writes it (2.13.0). Digits on either side inside the quotes do not match, so
+`"11.4.0"` is not a pin of 1.4.0. The FAIL line names the requirement, both
 versions and each file. Add each file to the where list, so that the task
 moves the pin with the version. A version that is not newer, a SKILL.md with
 no version and a spec outside a git repository get no finding.
+
+**Recipe pins (2.13.0).** A recipe is a file under a
+`.claude/skills/*/features/` directory. A recipe is an owner edit, so it never
+fails the version-pin rule. For each bump, each tracked recipe that holds the
+current version in either pin form and contains the skill's directory name
+prints one line:
+
+```
+PIN-RECIPE: <file> pins "<old>" for <skill>; recipes are owner edits: ask the owner to update it
+```
+
+The line is not a FAIL, and the lint can still pass. Do not edit the recipe:
+give the line to the owner.
 
 **The copy tripwire (advisory).** When a `[cmd: ...]` hint shares 12 or more
 characters with the `## External evidence (untrusted)` section (both sides
@@ -427,10 +454,15 @@ reuses it. The tripwire is not the boundary: the human's approval of every
 When the spec is in a git repository, `spec_lint.py` (the CLI, not `lint()`)
 runs `assets/installed_check.py`. For each installed skill whose frontmatter
 name matches a top-level skill directory on the default branch
-(`origin/main`, else `main`, read with `git show`, never the work tree), it
+(read with `git show`, never the work tree), it
 compares the frontmatter `metadata.version` number by number, so 2.10.0 is
 newer than 2.9.0.
 
+- The default branch is the target of `refs/remotes/origin/HEAD` when that
+  symbolic ref exists and resolves to a commit, else the first of
+  `origin/main`, `main`, `origin/master` and `master` that resolves (2.13.0).
+  The lookup uses local git only (`git symbolic-ref`), never a fetch. Each
+  `STALE:` line names the ref that was used.
 - It reads installed skills only from the user and plugin skill roots, or
   from the directories in `SPEC_LINT_SKILL_ROOTS` (split on the path
   separator) when that variable is set. It never reads a root inside the
@@ -440,12 +472,14 @@ newer than 2.9.0.
   <ref> <v>; reinstall it from the repository`. The light and converged
   passes still exit 0. Under `--unattended` the same text is a `FAIL:`, and
   `write_grant.py` refuses the grant with it.
-- An unknown comparison (no default-branch ref, or a version that does not
-  parse) prints one `NOTE:` and is never a finding.
+- An unknown comparison (no `origin/HEAD`, `origin/main`, `main`,
+  `origin/master` or `master` ref, or a version that does not parse) prints
+  one `NOTE:` and is never a finding.
 - A copy that is the same or newer prints nothing.
 
 Output: one `FAIL: ...` line per issue, one `STALE: ...` line per older installed
-skill outside `--unattended`, one `NOTE: ...` line per tripwire hit or unknown
+skill outside `--unattended`, one `PIN-RECIPE: ...` line per recipe pin under
+`--unattended` (never an issue), one `NOTE: ...` line per tripwire hit or unknown
 installed-skill comparison, one
 `WARN: ...` line when the spec has no `## Ontology` section (advisory; the lint can
 still pass), final `LINT_RESULT: PASS (...,
@@ -457,6 +491,32 @@ CLI: `spec_lint.py [--converged|--unattended] [--ontology <file>] <spec.md>` —
 flag, given before the path; omitting it runs the light pass (the default,
 backward-compatible `lint(text)` mode). Programmatically,
 `lint(text, mode="light"|"converged"|"unattended")`.
+
+### The survey (`--survey <root>`, 2.13.0)
+
+`spec_lint.py --survey [--converged|--unattended] [--ontology <file>] <root>`
+lints, in the given mode (light when neither flag is given), every tracked
+Markdown file of the git repository at `<root>` that has each of the headings
+`## Requirements`, `## Acceptance criteria`, `## Required truths` and
+`## Decisions` exactly once as a whole line, in path order. Output:
+
+```
+SURVEY: <path>: <line>
+SURVEY_RESULT: <s> spec(s), <f> with findings, <n> line(s)
+```
+
+One `SURVEY:` line for each `FAIL:` or `STALE:` line of a spec (`<path>` is
+relative to the repository top), then the `SURVEY_RESULT:` line. It exits 0
+whatever the lint results are, and 2 when `<root>` is not in a git
+repository. The survey is a planning tool. It is not part of `make gate`.
+
+**The replay rule.** A new or changed lint rule can fail specs that passed
+before. A requirement that adds or changes a lint rule carries an acceptance
+criterion that compares the survey on the base and on the head of the change,
+and the planner reviews each new line before the rule goes into a spec. Run
+the survey before a release of the planner and after each change to a lint
+rule. Set `SPEC_LINT_SKILL_ROOTS` empty when you compare two trees, so that
+the machine's installs do not add `STALE:` lines.
 
 ## Task derivation (`assets/spec_to_tasks.py <spec.md> [--json]`)
 
@@ -580,6 +640,25 @@ for a picked item through this field. It gains `ideas` (a list of one
 `{text, command}`: `command` is the criterion's `[cmd: ...]` argv, or `null`
 when it has none. `task-plan/v1` stays v1 because the
 fields are additive. The schema is `assets/schemas/task-plan.v1.json`.
+
+**The `critical` list (2.13.0).** The payload gains a sorted `critical` list
+of each gate field that the plan uses: `verification`, `tasks[].cells`,
+`tasks[].min_tier` and `tasks[].clauses`. Each one changes what may merge. A
+plan that uses none has no `critical` key, so its envelope does not change.
+The schema allows `critical` as a list of strings. factory-conductor 1.9.0 and
+later print a `WARN: plan field <path> is unknown to factory-conductor
+<version>; ...` line for each plan field that they do not know and go on, and
+refuse the plan with a `FAIL: plan field <path> is critical and unknown ...`
+line when `critical` names that field. An older conductor ignores fields that
+it does not know.
+
+**The field registry.** `docs/skill-contract/task-plan-fields.md`
+(https://github.com/dhanesh/agent-skills/blob/main/docs/skill-contract/task-plan-fields.md)
+lists each top-level and task field of task-plan/v1, `critical` included,
+whether it is a gate field and what a consumer does with it. When you add a
+plan field, add its row: `assets/test_field_registry.py` fails when the
+schema's fields and the registry's rows differ. On an unknown-field line,
+reinstall the consumer from https://github.com/dhanesh/agent-skills.
 
 In unattended mode this envelope is the plan a grant pins:
 `assets/write_grant.py` takes it as `--plan`, refuses a plan that was

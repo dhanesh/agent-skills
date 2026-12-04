@@ -7,8 +7,9 @@ runner table, the mutant floor, the escape-hatch scan, the `finish` re-run). The
 brief asks the reviewer to search a Rust diff for `assume(`, `admit(` and
 `external_body`. SKILL.md and run-protocol.md list `escape-hatch` as a repair, the clause
 rule and every `INTEGRATION:` proof outcome. CONDUCTOR_VERSION, LEDGER_VERSION and
-SKILL.md's `metadata.version` are 1.8.1, README.md has a 1.8.1 entry, and a run-result
-envelope that `finish` writes is attributed to version 1.8.1.
+SKILL.md's `metadata.version` are the same version (read from SKILL.md, so no test pins
+it), README.md has an entry for it, and a run-result envelope that `finish` writes is
+attributed to it.
 
 The init report (R8): SKILL.md and run-protocol.md say that `init` reports the first
 problem of each bad field, so one `cells` line for each bad task, and that a tier problem
@@ -33,10 +34,22 @@ from test_conductor_evidence import add_verify_skill, payload, task  # noqa: E40
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SKILL_ROOT = os.path.dirname(HERE)
-VERSION = "1.8.1"
 TIERS = ("proved", "bounded", "property", "runtime")
 OUTCOMES = ("pass", "fail", "flaky", "unavailable", "stale-mutant", "uncaught")
 TOKENS = ("assume(", "admit(", "external_body")
+
+
+def skill_version():
+    """SKILL.md's `metadata.version`: the one place the version is written."""
+    path = os.path.join(SKILL_ROOT, "SKILL.md")
+    with open(path, encoding="utf-8") as f:
+        m = re.search(r'(?m)^  version: "([0-9]+\.[0-9]+\.[0-9]+)"$', f.read())
+    if not m:
+        raise AssertionError("SKILL.md has no '  version: \"x.y.z\"' line")
+    return m.group(1)
+
+
+VERSION = skill_version()
 
 
 def read(*parts):
@@ -147,12 +160,12 @@ class EvidenceGateDocs(unittest.TestCase):
 
 
 class Versions(unittest.TestCase):
-    def test_all_three_versions_are_1_8_1(self):
+    def test_all_three_versions_agree(self):
         self.assertEqual(C.CONDUCTOR_VERSION, VERSION)
         self.assertEqual(L.LEDGER_VERSION, VERSION)
         self.assertIn('  version: "%s"\n' % VERSION, read("SKILL.md"))
 
-    def test_the_readme_has_a_1_8_1_entry(self):
+    def test_the_readme_has_an_entry_for_the_version(self):
         self.assertRegex(read("README.md"), r"(?m)^\*\*%s\.\*\* \S" % re.escape(VERSION))
 
 
@@ -234,7 +247,7 @@ class InitReport(unittest.TestCase):
 @unittest.skipUnless(shutil.which("git"), "git not installed")
 class Envelope(unittest.TestCase):
     """A one-task run, finished with the push asking, writes a run-result envelope that
-    names this skill at 1.8.1."""
+    names this skill at SKILL.md's version."""
 
     def out(self, argv):
         buf, ebuf = io.StringIO(), io.StringIO()
@@ -242,7 +255,7 @@ class Envelope(unittest.TestCase):
             rc = C.main(argv)
         return rc, buf.getvalue()
 
-    def test_a_run_result_envelope_carries_version_1_8_1(self):
+    def test_a_run_result_envelope_carries_the_skill_version(self):
         root = repo()
         plan = {"title": "Docs plan", "spec": "docs/spec.md", "coverage": {},
                 "uncovered": [],

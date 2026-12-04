@@ -17,7 +17,7 @@ license: MIT
 compatibility: Requires a POSIX system (macOS or Linux; it does not start on Windows), Python 3.10+ (`python3`, `python`, `py -3` or `$SKILL_PYTHON`), stdlib only, git >= 2.31 and a harness that can dispatch subagents; the default PR step uses the gh CLI. Offline except the push and PR.
 metadata:
   author: dhanesh
-  version: "1.8.1"
+  version: "1.9.0"
   skill-contract: "1"
   tags: "factory,autonomy,conductor,skill-contract"
 ---
@@ -93,7 +93,24 @@ You MUST have all three before you run `conductor init`:
    `{python}` or a bare program name and use no absolute paths. `init` refuses (exit 2) a step
    with a null or empty command (`FAIL: task <id> verify step <n> has no command`), a plan
    that breaks C6, a plan whose `depends_on` has a cycle or names an unknown task, and a stale
-   plan. A task can also carry the proof-tier pair `min_tier` and `clauses`. Before it checks
+   plan. **Unknown plan fields.** Right after it reads the envelope, before any other plan
+   check, `init` compares each top-level key of the plan and each task key with the fields
+   it knows. It names a field by its path: `verification` for a top-level key and
+   `tasks[].cells` for a task key. The [field registry](https://github.com/dhanesh/agent-skills/blob/main/docs/skill-contract/task-plan-fields.md)
+   lists every known path and says what each one does. For each unknown path `init` prints
+   one line to stderr, once however many tasks carry it, and the run starts:
+   `WARN: plan field <path> is unknown to factory-conductor <version>; see https://github.com/dhanesh/agent-skills/blob/main/docs/skill-contract/task-plan-fields.md and reinstall factory-conductor from https://github.com/dhanesh/agent-skills`.
+   This conductor ignores that field, so tell the user the WARN line and reinstall
+   factory-conductor before the next run. A plan can also carry `critical`, the list of gate
+   fields it uses (`verification`, `tasks[].cells`, `tasks[].min_tier`, `tasks[].clauses`),
+   which spec-first-planning writes. A gate field changes what may merge. For each path in
+   `critical` that this conductor does not know, `init` prints
+   `FAIL: plan field <path> is critical and unknown to factory-conductor <version>; see https://github.com/dhanesh/agent-skills/blob/main/docs/skill-contract/task-plan-fields.md and reinstall factory-conductor from https://github.com/dhanesh/agent-skills`
+   and refuses the plan (exit 2, no run directory and no branch), even when no field of the
+   plan sits at that path. A `critical` that is not a list of strings is refused the same
+   way, with one `FAIL: plan field critical …` line; `[]` is accepted. Reinstall
+   factory-conductor, then run `init` again. A plan with no `critical` key and only known
+   fields starts as before. A task can also carry the proof-tier pair `min_tier` and `clauses`. Before it checks
    the verify commands or the grant, `init` refuses (exit 2, a
    `FAIL: task <id> <field>: <why>` line, no run directory and no branch) exactly four
    cases: a `min_tier` that is not one of `proved`, `bounded`, `property` or `runtime`; a

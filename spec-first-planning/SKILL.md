@@ -17,7 +17,7 @@ license: MIT
 compatibility: Requires Python 3.10+ (`python3`, `python`, `py -3` or `$SKILL_PYTHON`), stdlib only, and a POSIX-like shell; fully offline, no network.
 metadata:
   author: dhanesh
-  version: "2.12.0"
+  version: "2.13.0"
   skill-contract: "1"
   tags: "planning,spec,requirements,acceptance-criteria,task-decomposition,verification,coverage"
 ---
@@ -177,7 +177,8 @@ otherwise stop and tell the user that this skill needs Python 3.10 or newer.
    The lint also runs three checks that read the repository around the spec:
    - **Staleness check.** When the spec sits in a git repository, each installed copy of a
      skill that the repository holds is compared, by `metadata.version`, with the same skill
-     on the default branch (`origin/main`, else `main`). An older copy prints
+     on the default branch: the target of `origin/HEAD` when it exists, else the first of
+     `origin/main`, `main`, `origin/master` and `master` that resolves. An older copy prints
      `STALE: <name> installed <v> at <path> is older than <ref> <v>; reinstall it from the
      repository`. The lint still passes in the light and converged passes, but under
      `--unattended` the line is a FAIL, and `write_grant.py` refuses the grant: reinstall
@@ -189,11 +190,35 @@ otherwise stop and tell the user that this skill needs Python 3.10 or newer.
      about existing code. End it with `[checked: <argv>]` after its `(source: ...)`: the
      command that shows the claim holds, under the same rule as `[cmd: ...]`. Without one
      the decision fails, and the FAIL line names the decision and the cited names.
+     The lint sees only backticked names, so you MUST give every decision that claims
+     something about code a `[checked: <argv>]` command, with or without backticks,
+     because a claim about code that nobody ran can send a whole run down a wrong path.
+     Give the argv a pathspec (`-- <file>`, as in
+     `[checked: git grep -n -F -e "REFS = (" -- <skill>/assets/installed_check.py]`), so
+     that it cannot match the spec's own text.
    - **Version-pin check** (`--unattended`). A requirement that says a skill's `SKILL.md`
      carries a newer version bumps that skill. Each file under the skill's directory that
-     still holds the current version as a quoted string, and is in no requirement's
-     `[where: ...]` list, fails, so the bump moves every pin. Add each named file to the
-     requirement's where list.
+     still holds the current version as a quoted string, plain (`"1.4.0"`) or in the
+     escaped pin form with each dot written as `\.` or `\\.` (`"1\.4\.0"`, as a regex
+     pin in a test writes it), and is in no requirement's `[where: ...]` list, fails, so
+     the bump moves every pin. Add each named file to the requirement's where list. A
+     recipe under `.claude/skills/*/features/` never fails: each tracked recipe that holds
+     the current version in either pin form and names the skill prints
+     `PIN-RECIPE: <file> pins "<old>" for <skill>; recipes are owner edits: ask the owner
+     to update it`. Recipes are owner edits, so do not edit the recipe; give the owner the
+     line.
+
+   **Replay a lint rule over every tracked spec.** A new or changed lint rule can fail
+   specs that passed before. `python3 "$SKILL_DIR/assets/spec_lint.py" --survey
+   [--converged|--unattended] <repo-root>` lints every tracked Markdown file that has each of
+   `## Requirements`, `## Acceptance criteria`, `## Required truths` and `## Decisions` exactly
+   once, prints `SURVEY: <path>: <line>` for each `FAIL:` or `STALE:` line, then
+   `SURVEY_RESULT: <s> spec(s), <f> with findings, <n> line(s)`, and exits 0 whatever the lint
+   results are (2 when the root is not in a git repository). The replay rule: a requirement
+   that adds or changes a lint rule carries an acceptance criterion that compares the survey
+   on the base and on the head, and you review each new line before the rule goes into a
+   spec. Run the survey before a release of the planner, and again after each change to a
+   lint rule.
 4. **Derive the plan** with `python3 "$SKILL_DIR/assets/spec_to_tasks.py" <spec.md>` (add `--json` for a
    machine-readable handoff). The compiler seeds one task per requirement with its verify
    steps attached. Now review with the user: split tasks that are too big (keep them pointing
@@ -212,7 +237,13 @@ otherwise stop and tell the user that this skill needs Python 3.10 or newer.
    task's verify step is the loop's per-iteration "done" check, ready-made.
 6. **Hand off through skill-contract.** Write the plan as an envelope any installed skill can
    find: `python3 "$SKILL_DIR/assets/spec_to_tasks.py" <spec.md> --envelope <repo-root>` prints
-   `ENVELOPE: <path>`. Check it with
+   `ENVELOPE: <path>`. When the plan uses a gate field (`verification`, `tasks[].cells`,
+   `tasks[].min_tier` or `tasks[].clauses`), the payload carries a sorted `critical` list
+   of those paths, and a plan that uses none has no `critical` key. factory-conductor 1.9.0
+   and later refuse a plan whose `critical` list names a field it does not know, and WARN on
+   any other unknown field. Each field, and what a consumer does with it, is in the field
+   registry, https://github.com/dhanesh/agent-skills/blob/main/docs/skill-contract/task-plan-fields.md:
+   on an unknown-field line, reinstall the consumer. Check the envelope with
    `python3 "$SKILL_DIR/assets/contract_check.py" check-envelope <path> --root <repo-root>`;
    a failure there is this skill's bug, so fix it before going on. Then look for consumers:
    `python3 "$SKILL_DIR/assets/contract_check.py" discover --kind https://github.com/dhanesh/agent-skills/skill-contract/task-plan/v1 --from "$SKILL_DIR"`.

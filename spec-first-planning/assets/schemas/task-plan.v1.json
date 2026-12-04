@@ -76,6 +76,13 @@
       "required": ["skill"],
       "properties": {"skill": {"type": "string", "description": "Repo-relative path of the verify-<app> skill directory (verification-skill-forge generates it)."}}
     },
+    "critical": {
+      "type": "array",
+      "description": "Optional: the field paths of this plan that change what may merge (verification, tasks[].cells, tasks[].min_tier, tasks[].clauses), sorted, each one the plan uses. A consumer that does not know a path listed here must refuse the plan. Absent when the plan uses none. See docs/skill-contract/task-plan-fields.md.",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {"type": "string"}
+    },
     "constraints": {
       "type": "array",
       "description": "Optional: the spec's Constrain-step constraints, when it has any (task-plan/v1 stays v1 — additive).",
