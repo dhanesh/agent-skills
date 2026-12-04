@@ -148,7 +148,9 @@ WORSE and UNPROVEN rows of one ab-validate output, the five counts of its summar
 and the `SURVEY:` lines of the spec survey (`spec_lint.py --survey --unattended .`).
 After each merge, `make ab-monitor` compares a new pair of outputs with that state.
 It prints `MONITOR: new <WORSE|UNPROVEN> <label> :: <row name>` for each new row and
-`MONITOR: new survey <line>` for each new survey line. Then it prints
+`MONITOR: new survey <line>` for each new survey line. A row that the state holds with a
+different mark prints the same line, ending in `(was <old mark>)`, and counts as new.
+Then it prints
 `MONITOR_RESULT: <n> new (<summary line>)`. A row is keyed by its section label and its
 row name. The counts come from the summary line, not from words in the notes.
 
@@ -159,6 +161,20 @@ row name. The counts come from the summary line, not from words in the notes.
 - Without `AB_OUTPUT=<file>` the target runs a full ab-validate, which takes minutes.
   Pass a saved output with `AB_OUTPUT=<file>` and `SURVEY_OUTPUT=<file>`. The state file
   is `AB_MONITOR_STATE` (default `.skill-contract/runs/ab-monitor-state.json`).
+
+## The benchmark harness: `scripts/bench/`
+
+`scripts/bench/` is the model-free part of the first-run benchmark harness. It needs no
+model and no network. `stats.py` computes the stop-rule statistic: the task-stratified
+difference between two arms and its permutation p-value. `scripted_user.py` answers an
+agent's questions from fixed rules. `bench.py stage` writes the factory skills at a ref
+into a blind variant folder, `bench.py prepare` makes a task's workdir outside the
+repository, and `bench.py check` grades a solution. Each task is a folder
+`tasks/<id>/`: its prompt, a fixture, hidden checks, and a good and a bad solution.
+`scripts/gates/test_gates.sh` runs `scripts/bench/test_bench.py`, so `make gate` fails
+when a hidden check stops telling the good solution from the bad one. The model runs (the
+session launcher, cost parsing and the pilot) wait for the owner's spike. Read
+`scripts/bench/README.md` for the detail.
 
 ## Anatomy of a skill
 
