@@ -12857,6 +12857,17 @@ def _ff_lint_shown(m):
     return "exit %d, %s, %d FAIL" % (m["rc"], m["result"], len(m["fails"]))
 
 
+def _ff_gp_shown(m):
+    """One formatter for both arms of the gate-plan --cmd row.
+
+    The arms once used two formats, so a base that already held the change still
+    differed from the head as text and the landed row read WORSE instead of HELD*.
+    """
+    if m["usage"]:
+        return "exit 2, usage error"
+    return "exit %d, %s, %d TIME" % (m["rc"], m["result"], len(m["times"]))
+
+
 def check_feedback_fixes(old, new):
     s = "spec-first-planning"
     fx = feedback_fixes_fixture(new)
@@ -12905,8 +12916,7 @@ def check_feedback_fixes(old, new):
     if not _errored(a, b):
         t, f = b["times"], b["fails"]
         row("verification-skill-forge", "gate-plan --time --cmd times commands with no plan",
-            "exit 2, usage error" if a["usage"] else "exit %d, %s" % (a["rc"], a["result"]),
-            "exit %d, %s, %d TIME" % (b["rc"], b["result"], len(t)),
+            _ff_gp_shown(a), _ff_gp_shown(b),
             a["usage"] == 1 and b["rc"] == 1 and b["result"] == "FAIL" and len(t) == 2
             and t[0].startswith("TIME: - ") and t[0].endswith(" {python} -c pass (exit 0)")
             and t[1].endswith("(stopped at the cap)") and len(f) == 1
