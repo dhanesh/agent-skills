@@ -172,3 +172,11 @@ sections; this file is the cross-spec log.
 - 2026-12-04, grant ask: the owner chose "Yes, grant it" for the pins-and-monitor plan (9 tasks, budget as last run, 81 dispatches derived, monitor pauses on new WORSE/UNPROVEN rows or new survey lines). Grant autonomy-grant-v1-20261204T082528Z-b785d9 expires 2026-12-08 07:00 UTC.
 - The owner chose "Accept the reading" for D5 and R10 of the replay-and-pins run: T10 of #144 counts as proven, and the monitor pauses only on WORSE or UNPROVEN rows that are new since the run started.
 - The owner chose "Spike + pilot" for the benchmark spend. No per-session or total cap was named, so no paid session starts until the owner names both caps and places the key.
+
+## 2026-12-04: pins-and-monitor run finished (PR #146)
+
+- Run `run-20261204T082544Z-3d5169`: 9 of 9 tasks proven and merged. Integration passed at f0b29e5. PR #146 targets `factory/pins-and-monitor-work`. The re-entry timer was uninstalled.
+- A full `make ab-validate` on the merged head prints `6 improved · 111 guards held · 300 landed · 0 unproven · 0 worse` and `AB_RESULT: PASS`.
+- The owner chose "Accept this line" for the survey line "D6 cites `ab-monitor-record`, `ab-monitor` ... with no [checked: <argv>] hint". T5's new Makefile targets turned D6 into a claim about code. The monitor treated that one line as known, and paused on any other. A commit after `finish` adds the `[checked: ...]` hint to D6, and the survey is back to 0 lines.
+- The owner asked to add the Ossie importer to the next-run candidates: read NVIDIA auto-ontology Ossie YAML and import only certified terms into `docs/ontology.md` under `## Proposed`. The owner still promotes each term.
+- Five departures from the granted text, each listed in the PR body with its cost to undo: three A/B rows fixed in T1 (not one); R3 counts a sentence-ending full stop; R4 dedupes `FAIL: STALE:` too; R5's row line carries the section label; T9 edited `scripts/test_ab_only.py` outside its where list.
