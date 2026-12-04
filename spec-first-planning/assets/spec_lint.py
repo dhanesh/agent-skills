@@ -823,16 +823,21 @@ def version_pin_issues(spec, path):
     SKILL.md must carry a version newer than the one it holds now, one issue naming the
     requirement, the version and each file under the skill's directory that holds the
     current version as a quoted string (plain or with escaped dots, see pin_regex) and
-    is in no requirement's where list. A recipe (see is_recipe) is never an issue:
+    is not in that requirement's own where list. A file that only another requirement's
+    where list names still counts: the bumping requirement's task moves the version, so
+    its own task must move the pin with it. A recipe (see is_recipe) is never an issue:
     recipe_pin_notes reports it instead."""
     if not _version_bumps(spec):
         return []
     root = _repo_root(path)
     if root is None:
         return []
-    listed = {p for _, text in spec["requirements"] for p in where_paths(text)}
+    where_of = {}
+    for n, text in spec["requirements"]:
+        where_of.setdefault(n, set()).update(where_paths(text))
     issues = []
     for num, skill_md, current, target in _bumped_skills(spec, root):
+        listed = where_of.get(num, set())
         skill_dir = os.path.dirname(skill_md) or "."
         out = _git_out(root, "ls-files", "-c", "-o", "--exclude-standard", "-z",
                        "--", skill_dir)
