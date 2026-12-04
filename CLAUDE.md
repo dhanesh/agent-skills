@@ -168,7 +168,7 @@ row name. The counts come from the summary line, not from words in the notes.
 model and no network. `stats.py` computes the stop-rule statistic: the task-stratified
 difference between two arms and its permutation p-value. `scripted_user.py` answers an
 agent's questions from fixed rules. `bench.py stage` writes the factory skills at a ref
-into a blind variant folder, `bench.py prepare` makes a task's workdir outside the
+into a blind variant folder. `bench.py prepare` makes a task's workdir outside the
 repository, and `bench.py check` grades a solution. Each task is a folder
 `tasks/<id>/`: its prompt, a fixture, hidden checks, and a good and a bad solution.
 `scripts/gates/test_gates.sh` runs `scripts/bench/test_bench.py`, so `make gate` fails
