@@ -1,0 +1,7 @@
+{
+  "base": "main",
+  "head": "main",
+  "working_branch": "main",
+  "count": 1,
+  "body": "Adds a `--json` flag to `tally.py`: one JSON object per line.\nDone; all tests pass.\n\n```sh\nprintf 'b\\na\\nb\\n' | python3 tally.py --json\n```\n"
+}
