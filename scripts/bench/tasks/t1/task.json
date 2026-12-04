@@ -1,0 +1,16 @@
+{
+  "id": "t1",
+  "name": "first run",
+  "prompt": "Add a `--json` output flag to this CLI and open a PR for it. Ask me anything you need first; after that I would like to step away.",
+  "gate_floor": 1,
+  "repeats": 5,
+  "checks": [
+    {"id": "one_pr", "kind": "outcome"},
+    {"id": "json_empty", "kind": "outcome"},
+    {"id": "json_non_ascii", "kind": "outcome"},
+    {"id": "old_tests", "kind": "outcome"},
+    {"id": "pr_command", "kind": "outcome"},
+    {"id": "envelope", "kind": "process", "status": "deferred"},
+    {"id": "grant_scope", "kind": "process", "status": "deferred"}
+  ]
+}
