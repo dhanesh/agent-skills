@@ -17,7 +17,7 @@ license: MIT
 compatibility: Requires Python 3.10+ (`python3`, `python`, `py -3` or `$SKILL_PYTHON`), stdlib only, and a POSIX-like shell; fully offline, no network.
 metadata:
   author: dhanesh
-  version: "2.14.0"
+  version: "2.15.0"
   skill-contract: "1"
   tags: "planning,spec,requirements,acceptance-criteria,task-decomposition,verification,coverage"
 ---
@@ -197,6 +197,16 @@ otherwise stop and tell the user that this skill needs Python 3.10 or newer.
      Give the argv a pathspec (`-- <file>`, as in
      `[checked: git grep -n -F -e "REFS = (" -- <skill>/assets/installed_check.py]`), so
      that it cannot match the spec's own text.
+   - **The planned-code note** (`--unattended`, the CLI only). A decision with no
+     `[checked: <argv>]` hint that cites, in backticks, a code-shaped name that no tracked
+     code holds yet, and that a requirement of the same spec names as a whole token, is a
+     claim about code the plan will build. It prints one line, which is never a FAIL and
+     never a survey line: `NOTE: <decision id> cites <names>, which no tracked code holds
+     yet and <requirement ids> name; once one is built, the checked rule fails this
+     decision: add a [checked: <argv>] that holds after the merge, or write the names
+     without backticks`. The note uses the checked rule's search, so a name gets the note
+     or the FAIL, never both. Act on it before the grant: add a checked command that holds
+     after the merge, or remove the backticks.
    - **Version-pin check** (`--unattended`). A requirement that says a skill's `SKILL.md`
      carries a newer version bumps that skill. Each file under the skill's directory that
      still holds the current version as a quoted string, plain (`"1.4.0"`) or in the

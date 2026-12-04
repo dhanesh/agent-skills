@@ -98,10 +98,37 @@ The checked rule sees only backticked names. Give every decision that claims som
 about code a `[checked: <argv>]` command, with or without backticks, and give the argv a
 pathspec (`-- <file>`) so that it cannot match the spec's own text.
 
+**The planned-code note (2.15.0).** A decision can cite, in backticks, a name that the
+plan will build: a new Makefile target or a new function. No tracked code holds that
+name yet, so the checked rule does not fail it. But after the task that builds it
+merges, the checked rule fails the decision. So when a decision has no
+`[checked: <argv>]` hint, cites such a name, and a requirement of the same spec names it
+as a whole token, `spec_lint.py --unattended` prints one line:
+
+```
+NOTE: <decision id> cites <names>, which no tracked code holds yet and <requirement ids> name; once one is built, the checked rule fails this decision: add a [checked: <argv>] that holds after the merge, or write the names without backticks
+```
+
+The note is for the CLI only. It is not a FAIL, it is not a survey line, and a grant can
+still be written. It uses the same search as the checked rule, so a name gets the note or
+the FAIL, never both. Before the grant, do one of the two things that the line says: add
+a checked command that holds after the merge, or write the names without backticks.
+
 A version bump also prints one `PIN-RECIPE: <file> pins "<old>" for <skill>; recipes are
 owner edits: ask the owner to update it` line for each tracked recipe under
-`.claude/skills/*/features/` that holds the old version in either pin form and names the
-skill. The line is not a FAIL, and a grant can still be written. Do not edit the recipe,
+`.claude/skills/*/features/` that holds the old version and either names the skill or
+sits in the skill's own folder. The recipe note has three forms:
+
+- the pin form: the old version as a quoted string, plain (`"1.4.0"`) or escaped
+  (`"1\.4\.0"`);
+- the prose form: the plain dotted version, with no digit or dot before it and no digit,
+  or dot and digit, after it. "carries version 1.8.1." at the end of a sentence counts,
+  but "11.8.1" and "1.8.1.1" are not 1.8.1;
+- the own-folder form: a recipe under `.claude/skills/<skill>/features/`, where
+  `<skill>` is the bumped skill's directory name, gets the line even when its text does
+  not name the skill.
+
+The line is not a FAIL, and a grant can still be written. Do not edit the recipe,
 because recipes are owner edits: put the line in the grant summary for the owner.
 
 **Replay a lint rule first.** A new or changed lint rule can fail specs that passed
@@ -289,6 +316,16 @@ says:
   factory-conductor 1.9.0 or later before a plan with a `critical` list runs unattended.
 
 ## The grant summary
+
+**Test each new output rule first.** Before the grant, find each new output rule in the
+spec: a requirement that adds or changes a line that a tool prints, or the mode that
+prints it. Test each rule against the real line and the real mode that motivated it.
+For example, run the lint in the mode the run uses on the spec or the output that showed
+the problem, and compare the line it prints with the line the rule expects. Record the
+result in the `## Iterations` section: add it to the last `I<n>` bullet (`tested <rule>
+on <line> in <mode>: <result>`), so that the test does not use up one of the 5
+iterations. A rule that does not match its real line goes back to
+the spec before the grant.
 
 After `TASKS_RESULT: PASS` and the plan envelope, show the user one screen:
 

@@ -413,6 +413,25 @@ Give the argv a pathspec (`-- <file>`), so that it cannot match the spec's
 own text, for example
 `[checked: git grep -n -F -e "REFS = (" -- spec-first-planning/assets/installed_check.py]`.
 
+**The planned-code note (2.15.0, `--unattended`, the CLI only).** A decision
+with no `[checked: <argv>]` hint can cite, in backticks, a code-shaped name
+whose search string (the checked rule's own string and search) no tracked
+code holds. When the text of a requirement of the same spec holds that name
+as a whole token (no letter, digit, `_` or `-` touches it on either side, and
+it is not part of a dotted name), the name is planned code: a task of this
+plan builds it. `spec_lint.py` prints one line for the decision:
+
+```
+NOTE: <decision id> cites <names>, which no tracked code holds yet and <requirement ids> name; once one is built, the checked rule fails this decision: add a [checked: <argv>] that holds after the merge, or write the names without backticks
+```
+
+The names are in the decision's order and the requirement ids in number
+order. The note reuses the checked rule's search, so a name gets the note or
+the checked rule's FAIL, never both. The note is not a FAIL, it does not
+count as an issue (`lint()` adds it only to the `notes` list that the CLI
+passes), and the survey does not print it. Act on it before the grant: once the task that builds the name merges,
+the checked rule fails the decision.
+
 **The version-pin rule (5h).** A requirement bumps a skill when its text says
 that the skill's `SKILL.md` carries a version, its `[where: ...]` list names
 that `<skill>/SKILL.md`, and the version is newer, number by number, than the
