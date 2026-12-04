@@ -120,7 +120,7 @@ class SkillMd(unittest.TestCase):
         self.assertIn("`conductor brief verifier <task> --plan <envelope> --base <ref> "
                       "[--head <ref>] [--root <repo>]`", body)
         self.assertIn("`--base`", body)
-        self.assertIn("for symmetry", body)
+        self.assertIn("the merge base of `--base` and the head", body)  # 1.10.0: --base is used
 
     def test_the_verifier_brief_block_is_conductor_py_template(self):
         blocks = text_blocks(section(self.skill, "The verifier brief"))

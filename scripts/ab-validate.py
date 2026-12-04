@@ -374,6 +374,8 @@ SINCE_FEEDBACK_FIXES = "522f2af"  # the ontology-chain run's feedback fixes: spe
 SINCE_REPLAY_PINS = "cfdad76"  # replay-and-pins run: the T1 merge, its first commit off main.
 SINCE_PINS_MONITOR = "ca47e03"  # pins-and-monitor run: its spec commit, the first commit of
 # factory/pins-and-monitor-work off main (4ca6db9). Every change of the run comes after it.
+SINCE_BENCH_BRIEFS = "f57b2a4"  # bench-and-briefs run: its spec commit, the first commit of
+# factory/bench-and-briefs-work off main (f8d0ab3). Every change of the run comes after it.
 
 
 def _git_out(*args):
@@ -520,6 +522,11 @@ CHECK_LABELS = {
         "factory-conductor", "spec-first-planning", "spec-first-planning (grant ontology)",
         "verification-skill-forge"),
     "check_feedback_fixes": ("spec-first-planning", "verification-skill-forge"),
+    # check_bench_briefs runs before the replay-pins and pins-monitor checks, not
+    # after them: scripts/test_ab_pins_monitor_rows.py holds check_pins_monitor last.
+    "check_bench_briefs": (
+        "factory-conductor", "scripts (ab-monitor)", "scripts (bench)",
+        "spec-first-planning"),
     "check_replay_pins": ("factory-conductor", "spec-first-planning"),
     "check_pins_monitor": (
         "scripts (ab-monitor)", "scripts (ab-validate --only)", "spec-first-planning"),
@@ -13664,6 +13671,228 @@ def check_pins_monitor(old, new):
             since=SINCE_PINS_MONITOR)
 
 
+# ── the bench-and-briefs run (SINCE_BENCH_BRIEFS) ───────────────────────────
+# Four changes of docs/factory/2026-12-04-bench-and-briefs-spec.md, each probed in a
+# scratch repository or directory built at run time in a temp dir: `conductor brief
+# verifier` lists the features the evidence gate derives from the diff (R8), spec_lint's
+# planned-code NOTE (R6), ab_monitor.py's mark-change line (R10) and the bench self-test
+# (R3, R5). The spec text comes from the candidate tree's tests (read once, so both arms
+# see the same text). Every probe points HOME and SPEC_LINT_SKILL_ROOTS at temp dirs, and
+# none uses the network.
+
+# conductor brief verifier on a scratch repository: features a (a.py) and b (b.py), a
+# task that declares only a, and a commit that touches both files. The features slot
+# lists what the brief will ask the verifier to prove.
+_BB_BRIEF_PROBE = r"""
+import atexit, contextlib, io, re, shutil
+_home = tempfile.mkdtemp(prefix="ab-bb-home-")
+atexit.register(shutil.rmtree, _home, True)
+os.environ["HOME"] = _home
+os.environ["SPEC_LINT_SKILL_ROOTS"] = _home
+os.environ["GIT_CONFIG_NOSYSTEM"] = "1"
+import conductor as C
+from conductor_testkit import repo, write_plan_envelope
+from test_conductor_evidence import add_verify_skill, git, payload, task
+root = repo()
+add_verify_skill(root, {"a": "a.py", "b": "b.py"})
+base = git(root, "rev-parse", "HEAD")
+for name in ("a.py", "b.py"):
+    with open(os.path.join(root, name), "a") as f:
+        f.write("changed\n")
+git(root, "add", "-A")
+git(root, "commit", "-q", "-m", "touch a and b")
+head = git(root, "rev-parse", "HEAD")
+plan = write_plan_envelope(root, plan=payload([task("T1", ["a"])]))
+out, err = io.StringIO(), io.StringIO()
+with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+    try:
+        rc = C.main(["brief", "verifier", "T1", "--plan", plan, "--base", base,
+                     "--head", head, "--root", root])
+    except SystemExit as e:
+        rc = e.code if isinstance(e.code, int) else 1
+m = re.search(r"^For each feature in (.*?): follow", out.getvalue(), re.M)
+feats = [f.strip().strip("`") for f in m.group(1).split(",")] if m else None
+print(json.dumps({"rc": rc, "features": feats}))
+"""
+
+
+def bench_briefs_brief(tree):
+    return probe(tree, "factory-conductor/assets", _BB_BRIEF_PROBE)
+
+
+# A decision that cites `ab-monitor` in backticks, a name no tracked code holds, and R1
+# names it: the head's planned-code note case, built with the head's own test helper.
+_BB_NOTE_FIXTURE = r"""
+from test_spec_planned_names import spec_with
+d = "- D3: Which target? -> `ab-monitor` (source: owner)"
+print(json.dumps({"spec": spec_with([d], r1=" and add the ab-monitor target")}))
+"""
+
+_BB_NOTE_LINE = ("NOTE: D3 cites `ab-monitor`, which no tracked code holds yet and R1 name; "
+                 "once one is built, the checked rule fails this decision: add a "
+                 "[checked: <argv>] that holds after the merge, or write the names without "
+                 "backticks")
+
+
+def bench_briefs_note_fixture(tree):
+    """The planned-name spec, from `tree`'s tests."""
+    return probe(tree, "spec-first-planning/assets", _BB_NOTE_FIXTURE)
+
+
+def bench_briefs_note(tree, fx):
+    """spec_lint --unattended on the planned-name spec, in a repository with one code file."""
+    return _rp_lint(tree, {"files": {"src/app.py": "def built_name():\n    return 1\n"},
+                           "spec": fx["spec"], "argv": ["--unattended", "<spec>"]})
+
+
+def _bb_cites(m):
+    return [ln for ln in m["notes"] if " cites " in ln]
+
+
+# ab_monitor.py record on an output where one row is UNPROVEN, then check on one where the
+# same row is WORSE. A tree without the script prints {"present": 0}.
+_BB_MONITOR_PROBE = r"""
+import subprocess, shutil
+script = os.path.join(sys.path[0], "ab_monitor.py")
+if not os.path.isfile(script):
+    print(json.dumps({"present": 0}))
+    raise SystemExit(0)
+tmp = tempfile.mkdtemp(prefix="ab-bb-mon-")
+def write(name, text):
+    path = os.path.join(tmp, name)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+    return path
+tail = "0 improved · 0 guards held · 0 landed (HELD*, proven before this baseline) · " \
+       "{} unproven · {} worse\n"
+base = write("ab-base.txt", "=== demo ===\n  a moving row  old=1  new=1  UNPROVEN\n\n"
+             + tail.format(1, 0) + "AB_RESULT: FAIL\n")
+head = write("ab-head.txt", "=== demo ===\n  a moving row  old=1  new=2  WORSE\n\n"
+             + tail.format(0, 1) + "AB_RESULT: FAIL\n")
+survey = write("survey.txt", "SURVEY_RESULT: 0 spec(s), 0 with findings, 0 line(s)\n")
+state = os.path.join(tmp, "state.json")
+env = dict(os.environ, HOME=tmp, SPEC_LINT_SKILL_ROOTS=tmp)
+def run(cmd, ab):
+    return subprocess.run([sys.executable, "-I", script, cmd, state, "--ab-output", ab,
+                           "--survey-output", survey], capture_output=True, text=True,
+                          env=env, cwd=tmp, timeout=60)
+rec, chk = run("record", base), run("check", head)
+shutil.rmtree(tmp, ignore_errors=True)
+lines = chk.stdout.splitlines()
+print(json.dumps({"present": 1, "record_rc": rec.returncode, "check_rc": chk.returncode,
+                  "monitor": [ln for ln in lines if ln.startswith("MONITOR: ")]}))
+"""
+
+_BB_MONITOR_LINE = "MONITOR: new WORSE demo :: a moving row (was UNPROVEN)"
+
+
+def bench_briefs_monitor(tree):
+    return probe(tree, "scripts", _BB_MONITOR_PROBE)
+
+
+# scripts/bench/test_bench.py over every task folder. A tree without it prints
+# {"present": 0}.
+_BB_BENCH_PROBE = r"""
+import subprocess, shutil
+script = os.path.join(sys.path[0], "bench", "test_bench.py")
+if not os.path.isfile(script):
+    print(json.dumps({"present": 0}))
+    raise SystemExit(0)
+tmp = tempfile.mkdtemp(prefix="ab-bb-bench-")
+env = dict(os.environ, HOME=tmp, SPEC_LINT_SKILL_ROOTS=tmp)
+r = subprocess.run([sys.executable, script], capture_output=True, text=True, env=env,
+                   cwd=tmp, timeout=240)
+shutil.rmtree(tmp, ignore_errors=True)
+lines = r.stdout.splitlines()
+print(json.dumps({"present": 1, "rc": r.returncode,
+                  "result": [ln for ln in lines if ln.startswith("BENCH_SELFTEST_RESULT: ")],
+                  "fails": len([ln for ln in lines if ln.startswith("FAIL")])}))
+"""
+
+
+def bench_briefs_bench(tree):
+    return probe(tree, "scripts", _BB_BENCH_PROBE)
+
+
+def _bb_brief_shown(m):
+    """One formatter for both arms of the brief row, so equal trees read HELD*."""
+    if m["features"] is None:
+        return "exit %d, no slot" % m["rc"]
+    return "exit %d, %d feature(s): %s" % (m["rc"], len(m["features"]),
+                                           ", ".join(m["features"]))
+
+
+def _bb_note_shown(m):
+    """One formatter for both arms of the planned-code note row."""
+    return "%s, %d NOTE cites" % (_ff_lint_shown(m), len(_bb_cites(m)))
+
+
+def _bb_monitor_shown(m):
+    """One formatter for both arms of the mark-change row."""
+    if not m["present"]:
+        return "absent"
+    return "check exit %d, %d new" % (m["check_rc"], len(m["monitor"]))
+
+
+def _bb_bench_shown(m):
+    """One formatter for both arms of the bench self-test row: 1 when it passes."""
+    if not m["present"]:
+        return "absent, 0 passes"
+    return "exit %d, %d passes" % (m["rc"], int(m["rc"] == 0 and m["fails"] == 0))
+
+
+def check_bench_briefs(old, new):
+    a, b = bench_briefs_brief(old), bench_briefs_brief(new)
+    if not _errored(a, b):
+        row("factory-conductor", "conductor brief verifier lists the features the diff "
+            "touches, not only the declared ones",
+            _bb_brief_shown(a), _bb_brief_shown(b),
+            a["rc"] == 0 and a["features"] == ["a"] and b["rc"] == 0
+            and b["features"] == ["a", "b"],
+            "features a (a.py) and b (b.py), a task that declares only a, and a commit "
+            "that touches a.py and b.py. The head lists a, then b, the set the evidence "
+            "gate checks; the baseline lists only the declared a",
+            since=SINCE_BENCH_BRIEFS)
+    fx = bench_briefs_note_fixture(new)
+    if not _errored(fx):
+        a, b = bench_briefs_note(old, fx), bench_briefs_note(new, fx)
+        if not _errored(a, b):
+            row("spec-first-planning", "spec_lint --unattended prints a planned-code NOTE "
+                "for a decision that cites an unbuilt name a requirement names",
+                _bb_note_shown(a), _bb_note_shown(b),
+                a["rc"] == 0 and a["result"] == "PASS" and not a["fails"]
+                and _bb_cites(a) == [] and b["rc"] == 0 and b["result"] == "PASS"
+                and not b["fails"] and _bb_cites(b) == [_BB_NOTE_LINE],
+                "D3 cites `ab-monitor`, which no tracked code holds, and R1 names it. The "
+                "head prints one NOTE and still passes; the baseline says nothing, so the "
+                "decision fails the checked rule only once the name is built",
+                since=SINCE_BENCH_BRIEFS)
+    a, b = bench_briefs_monitor(old), bench_briefs_monitor(new)
+    if not _errored(a, b):
+        row("scripts (ab-monitor)", "ab_monitor.py check names a row whose mark changed "
+            "since record",
+            _bb_monitor_shown(a), _bb_monitor_shown(b),
+            a["present"] == 1 and a["record_rc"] == 0 and a["check_rc"] == 0
+            and a["monitor"] == [] and b["record_rc"] == 0 and b["check_rc"] == 3
+            and b["monitor"] == [_BB_MONITOR_LINE],
+            "record on an output where one row is UNPROVEN, then check on one where the "
+            "same row is WORSE. The head prints one MONITOR line ending in (was UNPROVEN) "
+            "and exits 3; the baseline keys the row without its mark and reports 0 new",
+            since=SINCE_BENCH_BRIEFS)
+    a, b = bench_briefs_bench(old), bench_briefs_bench(new)
+    if not _errored(a, b):
+        row("scripts (bench)", "the bench self-test tells each task's good solution from "
+            "its bad one",
+            _bb_bench_shown(a), _bb_bench_shown(b),
+            a["present"] == 0 and b["present"] == 1 and b["rc"] == 0 and b["fails"] == 0
+            and len(b["result"]) == 1 and b["result"][0].startswith(
+                "BENCH_SELFTEST_RESULT: PASS"),
+            "scripts/bench/test_bench.py over every task folder. The head passes the "
+            "hidden checks on each good solution and fails at least one outcome check on "
+            "each bad one; the baseline has no bench harness",
+            since=SINCE_BENCH_BRIEFS)
+
+
 USAGE = "usage: ab-validate.py [BASE_REF] [--report-dir DIR | --only SKILL]"
 
 
@@ -13844,6 +14073,7 @@ def _run(base, explicit, report_dir, only):
         check_gate_plan(old, REPO)
         check_ontology_chain(old, REPO)
         check_feedback_fixes(old, REPO)
+        check_bench_briefs(old, REPO)
         check_replay_pins(old, REPO)
         check_pins_monitor(old, REPO)
         if report_dir:

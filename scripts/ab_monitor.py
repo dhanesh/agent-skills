@@ -12,7 +12,11 @@
 `check` reads a new pair of outputs and prints, for each row or survey line that is not
 in the saved state:
     MONITOR: new <WORSE|UNPROVEN> <label> :: <row name>
+    MONITOR: new <WORSE|UNPROVEN> <label> :: <row name> (was <old mark>)
     MONITOR: new survey <path>: <line>
+The `(was <old mark>)` form is for a row whose key the state holds with another mark
+(UNPROVEN that became WORSE, for example). A state file written before the state kept
+marks (rows of two items) still reads: such a row matches any mark.
 then `MONITOR_RESULT: <n> new (<the summary line>)`, and, when n is above 0, one
 `MONITOR_NEXT:` line that says what to do.
 
@@ -135,12 +139,17 @@ def load_state(path):
     text = read_file(path, "state file")
     try:
         state = json.loads(text)
-        rows = [(r[0], r[1]) for r in state["rows"]]
+        rows = {}
+        for r in state["rows"]:
+            # A row of two items comes from a state file written before marks were
+            # kept: None stands for "any mark".
+            mark = r[2] if len(r) > 2 else None
+            rows.setdefault((r[0], r[1]), set()).add(mark)
         survey = list(state["survey"])
     except (ValueError, KeyError, TypeError, IndexError):
         raise InputError("the state file %s is not a monitor state; run "
                          "`ab_monitor.py record %s` first" % (path, path))
-    return set(rows), set(survey)
+    return rows, set(survey)
 
 
 def parse_args(argv):
@@ -181,10 +190,18 @@ def main(argv):
     new = 0
     seen = set()
     for label, dim, mark in now["rows"]:
-        if (label, dim) in saved_rows or (label, dim) in seen:
+        key = (label, dim)
+        if key in seen:
             continue
-        seen.add((label, dim))
-        print("MONITOR: new %s %s :: %s" % (mark, label, dim))
+        seen.add(key)
+        old = saved_rows.get(key)
+        if old is None:
+            print("MONITOR: new %s %s :: %s" % (mark, label, dim))
+        elif None in old or mark in old:
+            continue
+        else:
+            print("MONITOR: new %s %s :: %s (was %s)"
+                  % (mark, label, dim, "/".join(sorted(old))))
         new += 1
     for ln in dict.fromkeys(now["survey"]):
         if ln not in saved_survey:

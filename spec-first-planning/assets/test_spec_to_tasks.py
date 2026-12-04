@@ -6,6 +6,7 @@ Run standalone:  cd spec-first-planning/assets && python3 test_spec_to_tasks.py
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -342,8 +343,13 @@ class TestEnvelope(unittest.TestCase):
         with open(os.path.join(_HERE, "..", "SKILL.md"), encoding="utf-8") as f:
             self.assertIn('version: "%s"' % spec_to_tasks.SKILL_VERSION, f.read())
 
-    def test_skill_version_is_2_13_0(self):
-        self.assertEqual(spec_to_tasks.SKILL_VERSION, "2.14.0")
+    def test_skill_version_equals_skill_md_metadata_version(self):
+        # Reads the version from SKILL.md, so a bump needs no edit here.
+        with open(os.path.join(_HERE, "..", "SKILL.md"), encoding="utf-8") as f:
+            front = f.read().split("\n---", 1)[0]
+        m = re.search(r'(?m)^\s+version:\s*"([^"]+)"\s*$', front)
+        self.assertIsNotNone(m, "SKILL.md frontmatter has no metadata.version")
+        self.assertEqual(spec_to_tasks.SKILL_VERSION, m.group(1))
 
 
 # C1: GOOD with a [cmd: ...] hint on R1's criterion and on one of R2's two.

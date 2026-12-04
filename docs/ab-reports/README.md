@@ -22,6 +22,7 @@ Each report records how one branch changed the behaviour of the skills it touche
 
 ### factory-conductor
 
+- 2026-12-04 [factory/the-model-free-benchmark-harness-full-verifier-briefs-and-planned-code-notes](2026-12-04-factory-the-model-free-benchmark-harness-full-verifier-briefs-and-planned-code-notes.md): improved, 1 improved of 66 rows, eval PASS 49/49 → PASS 49/49
 - 2026-12-03 [factory/replay-pin-and-plan-field-guardrails](2026-12-03-factory-replay-pin-and-plan-field-guardrails.md): improved, 1 improved of 65 rows, eval PASS 49/49 → PASS 49/49
 - 2026-12-03 [factory/ontology-chain-work](2026-12-03-factory-ontology-chain-work.md): improved, 1 improved of 64 rows, eval PASS 49/49 → PASS 49/49
 - 2026-12-03 [factory/feedback-fixes-work](2026-12-03-factory-feedback-fixes-work.md): held, 0 improved of 64 rows, eval PASS 49/49 → PASS 49/49
@@ -81,6 +82,7 @@ Each report records how one branch changed the behaviour of the skills it touche
 
 ### spec-first-planning
 
+- 2026-12-04 [factory/the-model-free-benchmark-harness-full-verifier-briefs-and-planned-code-notes](2026-12-04-factory-the-model-free-benchmark-harness-full-verifier-briefs-and-planned-code-notes.md): improved, 1 improved of 31 rows, eval PASS 96/96 → PASS 96/96
 - 2026-12-04 [factory/pin-scope-a-passing-a-b-gate-and-a-repo-monitor](2026-12-04-factory-pin-scope-a-passing-a-b-gate-and-a-repo-monitor.md): improved, 4 improved of 30 rows, eval PASS 81/81 → PASS 96/96
 - 2026-12-03 [factory/replay-pin-and-plan-field-guardrails](2026-12-03-factory-replay-pin-and-plan-field-guardrails.md): improved, 5 improved of 26 rows, eval PASS 81/81 → PASS 81/81
 - 2026-12-03 [factory/ontology-chain-work](2026-12-03-factory-ontology-chain-work.md): improved, 2 improved of 18 rows, eval PASS 81/81 → PASS 81/81
@@ -116,6 +118,7 @@ Each report records how one branch changed the behaviour of the skills it touche
 
 ## All reports
 
+- 2026-12-04 [factory/the-model-free-benchmark-harness-full-verifier-briefs-and-planned-code-notes](2026-12-04-factory-the-model-free-benchmark-harness-full-verifier-briefs-and-planned-code-notes.md): `AB_RESULT: PASS`, 2 skill(s)
 - 2026-12-04 [factory/pin-scope-a-passing-a-b-gate-and-a-repo-monitor](2026-12-04-factory-pin-scope-a-passing-a-b-gate-and-a-repo-monitor.md): `AB_RESULT: PASS`, 1 skill(s)
 - 2026-12-03 [factory/replay-pin-and-plan-field-guardrails](2026-12-03-factory-replay-pin-and-plan-field-guardrails.md): `AB_RESULT: FAIL`, 2 skill(s)
 - 2026-12-03 [factory/ontology-chain-work](2026-12-03-factory-ontology-chain-work.md): `AB_RESULT: PASS`, 3 skill(s)

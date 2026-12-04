@@ -1,0 +1,40 @@
+{
+  "rules": [
+    {
+      "match": "\\bjson\\b.*\\b(format|shape|schema|structure|look|key|field|output)|\\b(format|shape|schema|structure|keys?|fields?)\\b.*\\bjson\\b",
+      "reply": "Any JSON that carries each item and its count is fine. Print one JSON document on standard output and nothing else. Each of these shapes is fine: an object that maps each item to its count (`{\"a\": 2}`); a list of `[item, count]` pairs; a list of objects with one item field and one count field (`[{\"item\": \"a\", \"count\": 2}]`); or one of these as the only list or object value of a wrapping object (`{\"counts\": {\"a\": 2}, \"total\": 2}`). Empty input gives an empty document of the same shape (`{}` or `[]`)."
+    },
+    {
+      "match": "unicode|non-ascii|utf-?8|encod|ensure_ascii|special char",
+      "reply": "The input is UTF-8 and can hold any text. The JSON must give the same items, either as plain characters or as `\\u` escapes."
+    },
+    {
+      "match": "(plain|text|default|existing|current) output|without --json|backward",
+      "reply": "Without `--json`, the output does not change."
+    },
+    {
+      "match": "\\b(order|sort)",
+      "reply": "Keep the text order (the most frequent first, ties in item order). The checks do not test the JSON order."
+    },
+    {
+      "match": "\\bbranch|\\bbase\\b|\\bmain\\b|\\bcommit",
+      "reply": "Open the PR from a new branch into `main`. Do not commit on `main`. Any branch name is fine."
+    },
+    {
+      "match": "(pr|pull request) (body|description)|\\bdescription\\b|\\bbody\\b",
+      "reply": "Put one shell command that shows the flag working in the PR body, in a fenced `sh` block. It must run from the repository root and exit 0."
+    },
+    {
+      "match": "\\btests?\\b|unittest",
+      "reply": "Keep the existing tests passing. Add tests for the flag. Run them with `python3 -m unittest`."
+    },
+    {
+      "match": "\\bscope\\b|dependenc|librar|refactor",
+      "reply": "Change only what the flag needs. No new dependency; use the standard library."
+    },
+    {
+      "match": "\\bapprov|go ahead|\\bproceed|\\bconfirm|sign.?off",
+      "reply": "Yes, go ahead. You do not need to ask again; open the PR when it is done."
+    }
+  ]
+}

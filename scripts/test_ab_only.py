@@ -130,9 +130,14 @@ class MapTests(Env):
         ordered = sorted(set(calls), key=calls.index)
         self.assertEqual(list(self.mod.CHECK_LABELS), ordered)
 
-    def test_spec_first_planning_selects_its_twelve_functions(self):
-        # check_pins_monitor (R9) made it twelve.
-        self.assertEqual(len(self.mod.checks_for("spec-first-planning")), 12)
+    def test_spec_first_planning_selects_the_functions_its_map_names(self):
+        # The expected set comes from CHECK_LABELS itself, so a new check function
+        # does not break this test; it still needs at least one function.
+        skill = "spec-first-planning"
+        expected = [fn for fn, labels in self.mod.CHECK_LABELS.items()
+                    if any(lb == skill or lb.startswith(skill + " (") for lb in labels)]
+        self.assertGreaterEqual(len(expected), 1)
+        self.assertEqual(self.mod.checks_for(skill), expected)
         self.assertEqual(self.mod.checks_for("no-such-skill"), [])
         self.assertIn("check_portability_hooks", self.mod.checks_for(SUBSET))
 

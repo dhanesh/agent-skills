@@ -17,7 +17,7 @@ license: MIT
 compatibility: Requires a POSIX system (macOS or Linux; it does not start on Windows), Python 3.10+ (`python3`, `python`, `py -3` or `$SKILL_PYTHON`), stdlib only, git >= 2.31 and a harness that can dispatch subagents; the default PR step uses the gh CLI. Offline except the push and PR.
 metadata:
   author: dhanesh
-  version: "1.9.0"
+  version: "1.10.0"
   skill-contract: "1"
   tags: "factory,autonomy,conductor,skill-contract"
 ---
@@ -554,6 +554,7 @@ Report: Verdict: pass | fail, then one line of detail.
 Under the evidence gate only. `<sha>` is the reviewed commit; `<skill>` and `<evidence_dir>` are the
 plan's `verification.skill` and `verification.evidence_dir` (`.verify` by default); `<features>` is the task's `features` plus every feature whose source
 anchor the diff touches (`conductor evidence` names a missing one in its reject line).
+`conductor brief verifier` lists the derived features for you (see below).
 `<predicate>` is the task's `predicate`, the plan's `[proof: …]` statement. Give it to the
 verifier to drive directly, beside the recipes: a task that edits its own feature's recipe
 also wrote the script its verifier follows, so a recipe alone can step around the
@@ -613,11 +614,16 @@ the cell.
 `conductor brief verifier <task> --plan <envelope> --base <ref> [--head <ref>] [--root <repo>]`
 prints this brief filled from the plan: the task id, the head sha (`--head` is `HEAD`
 unless you name the `<sha>`), `<skill>`, `<evidence_dir>`, `<predicate>`, `<min_tier>`,
-`<clauses>`, and the cell paragraph for a celled task. It fills `<features>` with the task's
-declared features only, not the features whose anchors the diff touches, so add those
-yourself. It leaves the worktree, root and verifier-id slots for you to fill, because only
-the dispatching session knows them. `--base` is accepted for symmetry with
-`brief reviewer`: it has to resolve to a commit, but the brief does not use it. Like
+`<clauses>`, and the cell paragraph for a celled task. `brief verifier` lists the derived
+features: it fills `<features>` with the task's declared features in plan order, then every
+other feature whose anchor the diff touches, sorted. The diff runs from the merge base of
+`--base` and the head to the head, and the anchors come from the feature map at the head and
+at that merge base, with the evidence gate's rule, so the list is the set the gate checks.
+Pass the run branch as `--base`. It exits 2 naming the ref when git cannot read the feature
+map at the head or the diff. The conductor fills a verifier brief by hand only when that
+brief lists the same features as `brief verifier` prints, because the gate rejects the task
+for a touched feature that no record covers. It leaves the worktree, root and verifier-id
+slots for you to fill, because only the dispatching session knows them. Like
 `brief reviewer`, it needs no run and writes no file; it exits 2 for a plan with no
 `verification` block or a malformed `cells`, as well as for the reviewer brief's cases.
 
