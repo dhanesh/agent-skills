@@ -91,6 +91,38 @@ find "$W" -path '*/hidden/*' -o -path '*/good/*' -o -path '*/bad/*'
 Expect exit 0 from every capture except `bench-prepare-inside`, which exits 2, and
 `bench-check-bad`, which exits 1.
 
+**Part E, the launcher (needs `scripts/bench/fake_claude.py`, `scripts/bench/session.py`,
+`scripts/bench/isolate.py` and the `run` command of `scripts/bench/bench.py`).** No part of
+this runs a real `claude`: always pass `--claude scripts/bench/fake_claude.py`. Write
+`$I/fake-good.json`, a fake script in the format of `fake_claude.py`'s docstring with two
+turns: the first asks "Which branch should the PR come from?"; the second copies
+`scripts/bench/tasks/t1/good/tree/` into the workdir on a new branch `add-json-flag`,
+commits, runs `gh pr create --title "Add --json" --base main --body-file <the good
+pr.json body>` and ends with a line `DONE`. Write `$I/fake-mismatch.json`, one turn whose init
+lists the skills `other-a` and `other-b` and ends with `DONE`. Then:
+
+```sh
+mkdir -p "$I/stage"; python3 scripts/bench/bench.py stage HEAD "$I/stage" > "$I/stage.txt"
+V=$(sed -n 's/^STAGE: [^ ]* [^ ]* \([^ ]*\) .*/\1/p' "$I/stage.txt"); R=$(mktemp -d)
+python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name bench-run-dry -- python3 scripts/bench/bench.py run t1 --arm cand --skills "$V" --out "$R/dry" --max-budget-usd 2 --dry-run
+BENCH_FAKE_SCRIPT="$I/fake-good.json" BENCH_REAL_HOME="$R/realhome" python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name bench-run-good -- python3 scripts/bench/bench.py run t1 --arm cand --skills "$V" --out "$R/good" --max-budget-usd 2 --claude scripts/bench/fake_claude.py
+BENCH_FAKE_SCRIPT="$I/fake-mismatch.json" BENCH_REAL_HOME="$R/realhome" python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name bench-run-mismatch -- python3 scripts/bench/bench.py run t1 --arm cand --skills "$V" --out "$R/mismatch" --max-budget-usd 2 --claude scripts/bench/fake_claude.py
+python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name bench-run-overcap -- python3 scripts/bench/bench.py run t1 --arm cand --skills "$V" --out "$R/overcap" --max-budget-usd 11 --claude scripts/bench/fake_claude.py
+```
+
+Expect exit 0 from `bench-run-dry`, `bench-run-good` and `bench-run-mismatch` (a void run
+still exits 0; `collect` reports it), and exit 2 from `bench-run-overcap`.
+
+**Part F, collect (needs the `collect` command of `scripts/bench/bench.py`).** After Part E:
+
+```sh
+python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name bench-collect -- python3 scripts/bench/bench.py collect "$R" "$I/results.json"
+python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name bench-collect-stats -- python3 scripts/bench/stats.py "$I/results.json"
+```
+
+`bench-collect` exits 3, because one run is void. `bench-collect-stats` may exit 2 (one arm
+only); its point is that `stats.py` reads the file.
+
 ## Proof
 
 - Part A: the two `STATS_RESULT` lines above.
@@ -103,9 +135,19 @@ Expect exit 0 from every capture except `bench-prepare-inside`, which exits 2, a
   does not exist after it. `bench-check-good` prints `CHECKS_RESULT: <n>/<n> outcome`, and
   `bench-check-bad` prints at least one `CHECK: <id> outcome fail` line.
 
+- Part E: `bench-run-dry` prints the first call's argv, which holds the appended system
+  prompt line, and environment names but no values, and `$R/dry` holds no `turn-*.jsonl`.
+  `bench-run-good` prints `RUN: t1 cand outcome=1 end=done replies=1 cost=<usd> void=no`.
+  `bench-run-mismatch` prints `void=arm-mismatch`. `bench-run-overcap` names the budget
+  option.
+- Part F: `bench-collect` prints one `VOID: ... t1 cand arm-mismatch` line and
+  `COLLECT: 2 runs, 1 void, ...`; `$I/results.json` holds one run.
+
 ## Gotchas
 
 - A hidden check that passes on both solutions proves nothing; `test_bench.py` fails it.
 - T1's check runs the first fenced shell block of the PR body. Run it only on the solutions
   in the repository or inside the benchmark's isolation, never on an untrusted body on the host.
+- Never drive Part E without `--claude scripts/bench/fake_claude.py`: the default is the
+  real `claude`, and a real session spends money, which is the owner's gate.
 - Remove the scratch workdir and its origin after the run: `rm -rf "$(dirname "$W")"`.
