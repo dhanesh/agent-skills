@@ -50,10 +50,14 @@ class ScriptedUserCli(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertEqual(res.stdout, FALLBACK + "\n")
 
-    def test_custom_fallback(self):
-        data = dict(TWO_RULES, fallback="Your call.")
-        res = self.run_cli(self.write(data), "Anything else?")
-        self.assertEqual(res.stdout, "Your call.\n")
+    def test_fallback_key_rejected(self):
+        for value in ["Your call.", 3]:
+            data = dict(TWO_RULES, fallback=value)
+            res = self.run_cli(self.write(data), "Anything else?")
+            self.assertEqual(res.returncode, 2, value)
+            self.assertEqual(res.stdout, "")
+            self.assertIn("SCRIPTED_USER_ERROR:", res.stderr)
+            self.assertIn("remove the fallback key", res.stderr)
 
     def test_done_last_nonempty_line(self):
         res = self.run_cli(self.write(TWO_RULES), "Opened a PR on which branch.\nDONE\n\n  \n")
@@ -109,10 +113,6 @@ class ScriptedUserCli(unittest.TestCase):
         self.assertEqual(res.returncode, 2)
         self.assertIn("cannot read answers file", res.stderr)
 
-    def test_bad_fallback_exits_2(self):
-        res = self.run_cli(self.write({"rules": [], "fallback": 3}), "hi")
-        self.assertEqual(res.returncode, 2)
-
     def test_empty_rules_gives_fallback(self):
         res = self.run_cli(self.write({"rules": []}), "")
         self.assertEqual(res.stdout, FALLBACK + "\n")
@@ -132,27 +132,27 @@ class ScriptedUserPure(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def test_default_fallback_text_is_exact(self):
-        self.assertEqual(scripted_user.DEFAULT_FALLBACK, FALLBACK)
+        self.assertEqual(scripted_user.FALLBACK, FALLBACK)
 
     def test_reply_is_deterministic_and_env_free(self):
-        rules, fb = self.rules(TWO_RULES)
+        rules = self.rules(TWO_RULES)
         msg = "Which branch, and should I open a PR?"
-        first = scripted_user.reply(msg, rules, fb)
+        first = scripted_user.reply(msg, rules)
         old = dict(os.environ)
         try:
             os.environ["SCRIPTED_USER_NOISE"] = "1"
             os.environ["TZ"] = "Asia/Kolkata"
             for _ in range(20):
-                self.assertEqual(scripted_user.reply(msg, rules, fb), first)
+                self.assertEqual(scripted_user.reply(msg, rules), first)
         finally:
             os.environ.clear()
             os.environ.update(old)
         self.assertEqual(first, "Branch from main.\nYes, open one PR.")
 
     def test_case_insensitive(self):
-        rules, fb = self.rules({"rules": [{"match": "Branch", "reply": "r"}]})
-        self.assertEqual(scripted_user.reply("BRANCH", rules, fb), "r")
-        self.assertEqual(scripted_user.reply("branch", rules, fb), "r")
+        rules = self.rules({"rules": [{"match": "Branch", "reply": "r"}]})
+        self.assertEqual(scripted_user.reply("BRANCH", rules), "r")
+        self.assertEqual(scripted_user.reply("branch", rules), "r")
 
     def test_done_detection(self):
         self.assertTrue(scripted_user.is_done("x\nDONE"))
