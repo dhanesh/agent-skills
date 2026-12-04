@@ -34,7 +34,17 @@ heading, and that the plan prints IDEA: and names the slug in `ideas`. The ontol
 cell, a cell both covered and NA, an INV with no reqs, an undefined term in [covers: ...]
 and a single-value TERM each fail with exactly one FAIL line from the right rule (O3, O3,
 O4, O2, O5) naming the defect (NEGATIVE), and that a spec with no section passes with one
-WARN. Stdlib-only, offline, no repo writes.
+WARN. The pins arm (pins-and-monitor R7) builds scratch git repositories with a fake HOME
+and an empty SPEC_LINT_SKILL_ROOTS and checks that `spec_lint.py --survey` prints the right
+totals (a light-mode survey and an older installed copy's STALE line, counted once, as
+NEGATIVE fixtures), that an escaped pin of the current version fails until the bumping
+requirement's where list names its file, and that a pin listed only in another
+requirement's where list still fails (R2, NEGATIVE); that a recipe pin, quoted or in prose
+with a sentence-ending full stop, gives one PIN-RECIPE line and the lint still passes, while
+a recipe that does not name the skill and a longer dotted version give none (R3,
+NEGATIVE); and that --envelope writes the `critical` list for a spec with a Verify skill
+and no `critical` key for a spec with no gate field (NEGATIVE). It reads the version from
+the copied SKILL.md and pins none. Stdlib-only, offline, no repo writes.
 """
 
 import json
@@ -817,6 +827,255 @@ def ontology_arm():
           "warns=%d" % len(warns))
 
 
+# ── Pins-and-survey arm (pins-and-monitor R7): spec_lint --survey totals, the version-pin
+# rule 5h (an escaped pin, the bumping requirement's where list of R2), recipe pins (a
+# PIN-RECIPE line, the prose form of R3) and the envelope's `critical` list. Every
+# version is built at run time from the copied SKILL.md, so this file pins none.
+PIN_BASE_REQ = ("- R1: The export must include every row. [feature: export-download] "
+                "[proof: the downloaded CSV lists every seeded row] [parallel-safe]")
+PIN_CMD = " [cmd: {python} -m pytest -k rows]"
+PIN_RECIPE = ".claude/skills/x/features/scratch-tool.md"
+PIN_FILE = "scratch/assets/test_pin.py"
+PIN_SKILL_MD = ("---\nname: scratch\ndescription: A scratch skill.\nmetadata:\n"
+                "  author: t\n  version: \"%s\"\n---\n\n# Scratch\n")
+
+
+class PinRepo:
+    """A scratch git repository with a scratch skill at `version`, a fake HOME and an
+    installed-skills directory; spec_lint never sees the real ~/.agents or ~/.claude."""
+
+    def __init__(self, version):
+        self.tmp = tempfile.mkdtemp(prefix="sfp-pins-")
+        self.repo = os.path.join(self.tmp, "repo")
+        self.home = os.path.join(self.tmp, "home")
+        self.inst = os.path.join(self.tmp, "installed")
+        for d in (self.repo, self.home, self.inst):
+            os.makedirs(d)
+        self.env = dict(os.environ, HOME=self.home, GIT_CONFIG_NOSYSTEM="1",
+                        GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
+                        GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid",
+                        PYTHONDONTWRITEBYTECODE="1", SPEC_LINT_SKILL_ROOTS="")
+        self.git("init", "-q")
+        self.git("checkout", "-q", "-b", "main")
+        self.write("scratch/SKILL.md", PIN_SKILL_MD % version)
+        self.write("scratch/assets/tool.py", "print('hello')\n")
+
+    def write(self, rel, text):
+        """Write a file and track it (git add): the rule reads tracked files only."""
+        p = os.path.join(self.repo, rel)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w", encoding="utf-8") as f:
+            f.write(text)
+        self.git("add", rel)
+
+    def git(self, *args):
+        subprocess.run(["git", "-C", self.repo, *args], check=True,
+                       capture_output=True, env=self.env, timeout=60)
+
+    def lint(self, text, *flags):
+        self.write("docs/spec.md", text)
+        return subprocess.run([sys.executable, "-I", os.path.join(ASSETS, "spec_lint.py"),
+                               *flags, os.path.join(self.repo, "docs", "spec.md")],
+                              capture_output=True, text=True, env=self.env, cwd=self.repo,
+                              timeout=60)
+
+    def survey(self, *flags, roots=""):
+        env = dict(self.env, SPEC_LINT_SKILL_ROOTS=roots)
+        return subprocess.run([sys.executable, "-I", os.path.join(ASSETS, "spec_lint.py"),
+                               "--survey", *flags, self.repo],
+                              capture_output=True, text=True, env=env, cwd=self.home,
+                              timeout=60)
+
+    def close(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+
+def _lines(r, prefix):
+    return [ln for ln in r.stdout.splitlines() if ln.startswith(prefix)]
+
+
+def _last(r):
+    """The run's last output line (its LINT_RESULT line), or its stderr tail."""
+    out = r.stdout.strip().splitlines()
+    return out[-1][:110] if out else r.stderr.strip()[-80:]
+
+
+def _bump_spec(target, where):
+    """FULL with R1 bumping the scratch skill to `target` [where: ...]."""
+    text = FULL.replace(PIN_BASE_REQ, PIN_BASE_REQ.replace(
+        "The export must include every row.",
+        "The export must include every row; scratch `SKILL.md` must carry %s and every "
+        "pin of the old version must move with it. [where: %s]" % (target, where)), 1)
+    assert text != FULL, "the bump fixture edit did not apply"
+    return text
+
+
+def _two_req_spec(target, r1_where, r2_where):
+    """A bump spec with a second requirement R2 that has its own where list."""
+    text = _bump_spec(target, r1_where)
+    r2 = ("- R2: The export must name every column. [where: %s] [feature: export-download] "
+          "[proof: the downloaded CSV header lists every column] [parallel-safe]" % r2_where)
+    out = text.replace("\n\n## Acceptance criteria\n", "\n%s\n\n## Acceptance criteria\n" % r2, 1)
+    r1_ac = "- R1: run `python3 -m pytest -k rows`, expect exit 0." + PIN_CMD
+    out = out.replace(r1_ac, r1_ac + "\n- R2: run `python3 -m pytest -k cols`, expect exit 0. "
+                      "[cmd: {python} -m pytest -k cols]", 1)
+    out = out.replace("reqs: R1; confidence: 0.8", "reqs: R1, R2; confidence: 0.8", 1)
+    assert out.count("- R2: ") == 2 and "reqs: R1, R2;" in out, "the R2 fixture edits did not apply"
+    return out
+
+
+def pins_arm():
+    """Outcome checks for R7 of the pins-and-monitor spec, each with a NEGATIVE fixture."""
+    import spec_lint as sl  # noqa: E402  (the copied skill's own module, on sys.path)
+    current = sl.skill_md_version(os.path.join(os.path.dirname(ASSETS), "SKILL.md")) or "0"
+    parts = list(sl._dotted(current) or ()) + [0, 0]
+    target = "%d.%d.0" % (parts[0], parts[1] + 1)
+    older = ".".join("0" for _ in current.split("."))
+    check("pins: the versions come from the copied SKILL.md (target newer than current)",
+          bool(current) and sl._newer(sl._dotted(target), sl._dotted(current))
+          and sl._newer(sl._dotted(current), sl._dotted(older)), "")
+    escaped = 'RE = r\'version:\\s*"%s"\'\n' % current.replace(".", "\\.")
+    quoted = 'The scratch skill carries `version: "%s"`.\n' % current
+    note = ('PIN-RECIPE: %s pins "%s" for scratch; recipes are owner edits: '
+            "ask the owner to update it" % (PIN_RECIPE, current))
+    bump = _bump_spec(target, "scratch/SKILL.md")
+
+    # ── Survey totals (--survey), with the installed-copy STALE line counted once (R4).
+    r = PinRepo(current)
+    try:
+        failing = FULL.replace(PIN_CMD, "", 1)
+        assert failing != FULL, "the survey fixture edit did not apply"
+        r.write("docs/a-pass.md", FULL)
+        r.write("docs/b-fail.md", failing)
+        res = r.survey("--unattended")
+        lines = _lines(res, "SURVEY: ")
+        check("pins: --survey --unattended lists the failing spec's FAIL line and its totals",
+              res.returncode == 0 and len(lines) == 1
+              and lines[0].startswith("SURVEY: docs/b-fail.md: FAIL: ")
+              and res.stdout.splitlines()[-1]
+              == "SURVEY_RESULT: 2 spec(s), 1 with findings, 1 line(s)",
+              _last(res))
+        res = r.survey()
+        check("pins: NEGATIVE: the light-mode survey of the same specs counts no finding",
+              res.returncode == 0 and _lines(res, "SURVEY: ") == []
+              and res.stdout.splitlines()[-1]
+              == "SURVEY_RESULT: 2 spec(s), 0 with findings, 0 line(s)",
+              _last(res))
+        # The STALE check reads the skill from the default branch, so commit it on main.
+        r.git("commit", "-q", "-m", "scratch")
+        os.makedirs(os.path.join(r.inst, "scratch"))
+        with open(os.path.join(r.inst, "scratch", "SKILL.md"), "w", encoding="utf-8") as f:
+            f.write(PIN_SKILL_MD % older)
+        res = r.survey(roots=r.inst)
+        lines = _lines(res, "SURVEY: ")
+        check("pins: NEGATIVE: an older installed copy prints one STALE line for two specs, "
+              "counted once",
+              res.returncode == 0 and len(lines) == 1
+              and lines[0].startswith("SURVEY: docs/a-pass.md: STALE: scratch installed ")
+              and res.stdout.splitlines()[-1]
+              == "SURVEY_RESULT: 2 spec(s), 1 with findings, 1 line(s)",
+              "lines=%d" % len(lines))
+    finally:
+        r.close()
+
+    # ── An escaped pin in a skill file fails; the where list clears it.
+    r = PinRepo(current)
+    try:
+        res = r.lint(bump, "--unattended")
+        check("pins: the bump spec with no pin in the skill lints clean under --unattended",
+              res.returncode == 0 and _lines(res, "FAIL: ") == [], _last(res))
+        r.write(PIN_FILE, escaped)
+        res = r.lint(bump, "--unattended")
+        fails = _lines(res, "FAIL: ")
+        check("pins: NEGATIVE: an escaped pin of the current version in no where list fails "
+              "and names the file",
+              res.returncode == 1 and len(fails) == 1
+              and "R1 bumps scratch/SKILL.md from %s to %s" % (current, target) in fails[0]
+              and PIN_FILE + ";" in fails[0] and "add each to R1's where list" in fails[0],
+              fails[0][:110] if fails else _last(res))
+        res = r.lint(_bump_spec(target, "scratch/SKILL.md, " + PIN_FILE),
+                     "--unattended")
+        check("pins: the escaped pin passes once R1's where list names its file",
+              res.returncode == 0 and _lines(res, "FAIL: ") == [], _last(res))
+    finally:
+        r.close()
+
+    # ── R2: only the bumping requirement's where list clears a pin.
+    r = PinRepo(current)
+    try:
+        r.write(PIN_FILE, 'VERSION = "%s"\n' % current)
+        res = r.lint(_two_req_spec(target, "scratch/SKILL.md", PIN_FILE), "--unattended")
+        fails = _lines(res, "FAIL: ")
+        check("pins: NEGATIVE: a pin listed only in another requirement's where list fails (R2)",
+              res.returncode == 1 and len(fails) == 1 and PIN_FILE + ";" in fails[0]
+              and "add each to R1's where list" in fails[0]
+              and "R2's where list" not in fails[0],
+              fails[0][:110] if fails else _last(res))
+        res = r.lint(_two_req_spec(target, "scratch/SKILL.md, " + PIN_FILE,
+                                   "scratch/assets/tool.py"), "--unattended")
+        check("pins: the same pin passes in the bumping requirement's where list (R2)",
+              res.returncode == 0 and _lines(res, "FAIL: ") == [], _last(res))
+    finally:
+        r.close()
+
+    # ── Recipe pins: a PIN-RECIPE line and no FAIL, quoted or in prose (R3).
+    r = PinRepo(current)
+    try:
+        def recipe(text):
+            r.write(PIN_RECIPE, text)
+            return r.lint(bump, "--unattended")
+
+        res = recipe(quoted)
+        check("pins: a recipe pin gives one PIN-RECIPE line and the lint still passes",
+              res.returncode == 0 and _lines(res, "PIN-RECIPE:") == [note]
+              and _lines(res, "FAIL: ") == [] and "LINT_RESULT: PASS" in res.stdout,
+              _last(res))
+        res = recipe('Some other tool carries "%s".\n' % current)
+        check("pins: NEGATIVE: a recipe that does not name the skill gives no PIN-RECIPE line",
+              res.returncode == 0 and _lines(res, "PIN-RECIPE:") == [], _last(res))
+        res = recipe("The scratch skill carries version %s.\n" % current)
+        check("pins: a prose recipe pin with a sentence-ending full stop gives one PIN-RECIPE "
+              "line (R3)",
+              res.returncode == 0 and _lines(res, "PIN-RECIPE:") == [note]
+              and _lines(res, "FAIL: ") == [], _last(res))
+        res = recipe("The scratch skill carries version %s.1 and 1%s today.\n"
+                     % (current, current))
+        check("pins: NEGATIVE: a longer dotted version in prose gives no PIN-RECIPE line (R3)",
+              res.returncode == 0 and _lines(res, "PIN-RECIPE:") == [], _last(res))
+    finally:
+        r.close()
+
+    # ── The envelope's `critical` list (spec_to_tasks --envelope).
+    def payload(text):
+        root = tempfile.mkdtemp(prefix="sfp-crit-")
+        try:
+            os.makedirs(os.path.join(root, "docs"))
+            path = os.path.join(root, "docs", "spec.md")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text)
+            env = dict(os.environ, HOME=root, SPEC_LINT_SKILL_ROOTS="",
+                       PYTHONDONTWRITEBYTECODE="1")
+            out = subprocess.run([sys.executable, "-I", os.path.join(ASSETS, "spec_to_tasks.py"),
+                                  path, "--envelope", root],
+                                 capture_output=True, text=True, timeout=60, env=env)
+            edir = os.path.join(root, ".skill-contract", "envelopes")
+            if out.returncode != 0 or not os.path.isdir(edir) or len(os.listdir(edir)) != 1:
+                return None
+            with open(os.path.join(edir, os.listdir(edir)[0]), encoding="utf-8") as f:
+                return json.load(f)["predicate"]["payload"]
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+
+    p = payload(FULL)
+    check("pins: --envelope writes critical [\"verification\"] for a spec with a Verify skill",
+          p is not None and p.get("critical") == ["verification"],
+          "critical=%s" % (None if p is None else p.get("critical")))
+    p = payload(build_spec())
+    check("pins: NEGATIVE: a spec that uses no gate field gets no critical key",
+          p is not None and "critical" not in p and "verification" not in p,
+          "keys=%s" % (None if p is None else sorted(p)))
+
+
 def main():
     tmp = tempfile.mkdtemp(prefix="sfp-eval-")
     env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
@@ -1011,6 +1270,7 @@ def main():
         intake_arm()
         idea_arm()
         ontology_arm()
+        pins_arm()
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
