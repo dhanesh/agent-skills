@@ -53,7 +53,10 @@ make contract                   # skill-contract: reference checker vectors + en
 make contract-vendor            # copy the reference checker into every adopting skill
 make playbook PLAYBOOK_FLAGS=--strict   # promote the advisories (PP-5, PP-6, PP-7 unused-declaration) to hard failures; fails a fresh repo2skill scaffold by design
 make ab-validate [BASE=<ref>]   # behavioural A/B vs a baseline commit (see below)
+make ab-validate ONLY=<skill>   # only the checks and rows of one skill: a quick look, not the full gate
 make ab-report [BASE=<ref>]     # the same A/B, plus a per-skill improvement report in docs/ab-reports/
+make ab-monitor-record          # save the A/B WORSE/UNPROVEN rows and spec-survey lines (run start)
+make ab-monitor                 # report only rows and survey lines that are new since then (see below)
 make list-skills
 ```
 
@@ -99,6 +102,23 @@ Two honest limits, both worth respecting:
   suspect the probe before crediting the change — one row in the corpus is labelled
   `NOT a win` precisely because the baseline already handled that case.
 
+### One skill only: `--only <skill>`
+
+A full run takes minutes. `scripts/ab-validate.py --only <skill>` (or
+`make ab-validate ONLY=<skill>`) runs only the check functions that the
+`CHECK_LABELS` constant in the script maps to that skill. It prints only the rows
+labelled with that skill, or with that skill and a bracketed qualifier. Its output
+ends with the usual summary line, then `AB_SUBSET: <skill> (not the full gate)`, then
+`AB_RESULT:`. It is a quick look, not the gate: `make ab-monitor` refuses its output.
+
+- An unknown skill exits 2 with a usage line and the list of valid names.
+- `--only` with `--report-dir` exits 2: a report needs every row.
+- When you add a check function, add its entry to `CHECK_LABELS` with every row label
+  it emits. `scripts/test_ab_only.py` fails when a `row(` label in a function's source
+  is not in its entry. A full run prints
+  `MAP: <check function> emits <label>, which its map entry lacks; add it to the map`
+  for each label a function emits that its entry lacks, and ends with `AB_RESULT: FAIL`.
+
 ### Recording the result: `make ab-report`
 
 `make ab-validate` prints its verdicts and forgets them. `make ab-report` runs the same
@@ -120,6 +140,25 @@ the change. A second run on the same branch and day replaces that report.
 The row label is the first argument of `row(...)`. Use the skill's directory name, so
 that the report can find the row. Put a qualifier in brackets after it when you need one
 (`skill-contract (release)`).
+
+### Watching a run: `make ab-monitor`
+
+A long run merges many changes. `make ab-monitor-record` saves a start state: the
+WORSE and UNPROVEN rows of one ab-validate output, the five counts of its summary line,
+and the `SURVEY:` lines of the spec survey (`spec_lint.py --survey --unattended .`).
+After each merge, `make ab-monitor` compares a new pair of outputs with that state.
+It prints `MONITOR: new <WORSE|UNPROVEN> <label> :: <row name>` for each new row and
+`MONITOR: new survey <line>` for each new survey line. Then it prints
+`MONITOR_RESULT: <n> new (<summary line>)`. A row is keyed by its section label and its
+row name. The counts come from the summary line, not from words in the notes.
+
+- Exit 0: nothing is new. Exit 3: something is new; fix it or ask the owner before the
+  next merge.
+- Exit 2: a usage error, a missing state file, an output with no summary line, or the
+  output of an `--only` run (it has an `AB_SUBSET:` line). Run a full ab-validate.
+- Without `AB_OUTPUT=<file>` the target runs a full ab-validate, which takes minutes.
+  Pass a saved output with `AB_OUTPUT=<file>` and `SURVEY_OUTPUT=<file>`. The state file
+  is `AB_MONITOR_STATE` (default `.skill-contract/runs/ab-monitor-state.json`).
 
 ## Anatomy of a skill
 

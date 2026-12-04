@@ -161,3 +161,23 @@ sections; this file is the cross-spec log.
 - Budget, "Until the stop rule": keep going, checking in only at grants and merges. Each run still needs the owner's yes to its grant, and the owner merges each PR.
 - Scope, "Factory chain": the skills in the README stage table and their docs, with the first-run path (install to first verified PR) as the priority.
 - The owner asked: "use advisor and jev handsomely in the improvement loop". Jev takes every rank, classify and yes/no call, batched (feedback ranking, kind, evidence-matches-verdict), with the reviewer's verbatim report as state; uncertain results go to the advisor. The advisor reviews each spec, each run report, the benchmark design and each stop-rule decision.
+- Model spend for the benchmark (`claude -p` runs) is an owner gate. No paid run starts until the owner agrees a per-session, per-pass and total cap and places the key. The agent never reads or places the key. Asked at the #144 ping and again at the next grant.
+
+## 2026-12-04: replay-and-pins merged to main; next run planned
+
+- The owner merged #144 into `factory/replay-pins-work` (f2855ed) and #145 into `main` (4ca6db9), both with merge commits, so `SINCE_REPLAY_PINS` (cfdad76) is on `main`. spec-first-planning 2.13.0 and factory-conductor 1.9.0 were reinstalled for all 7 agents and match `main`.
+- The owner did not comment on the D5 and R10 reading at either merge. It stays unconfirmed, and the next grant ask repeats it.
+- Benchmark design draft 2, after the advisor's review: `docs/factory/benchmark/2026-12-04-first-run-benchmark-design.md`, with its simulations in `docs/factory/benchmark/sim/`. The primary score is the share of outcome checks passed. A pass is up to 3 looks of 20 runs per arm, with a stratified permutation test (p <= 0.05 per look). Simulated false positives are 6-9%, and a true +20 is found 93% of the time at base 0.50. The pilot reruns the simulation with real variance before the owner freezes the numbers.
+- Next run scope (agent's proposal from a Jev scope call and the advisor's cut, for the owner's yes at the grant): fixes 3, 1, 2, 12, 4 and 9 of the replay-and-pins report, the planner eval checks and the c33 scope sentence. Spec: `docs/factory/2026-12-04-pins-and-monitor-spec.md`.
+- 2026-12-04, grant ask: the owner chose "Yes, grant it" for the pins-and-monitor plan (9 tasks, budget as last run, 81 dispatches derived, monitor pauses on new WORSE/UNPROVEN rows or new survey lines). Grant autonomy-grant-v1-20261204T082528Z-b785d9 expires 2026-12-08 07:00 UTC.
+- The owner chose "Accept the reading" for D5 and R10 of the replay-and-pins run: T10 of #144 counts as proven, and the monitor pauses only on WORSE or UNPROVEN rows that are new since the run started.
+- The owner chose "Spike + pilot" for the benchmark spend. No per-session or total cap was named, so no paid session starts until the owner names both caps and places the key.
+
+## 2026-12-04: pins-and-monitor run finished (PR #146)
+
+- Run `run-20261204T082544Z-3d5169`: 9 of 9 tasks proven and merged. Integration passed at f0b29e5. PR #146 targets `factory/pins-and-monitor-work`. The re-entry timer was uninstalled.
+- A full `make ab-validate` on the merged head prints `6 improved · 111 guards held · 300 landed · 0 unproven · 0 worse` and `AB_RESULT: PASS`.
+- The owner chose "Accept this line" for the survey line "D6 cites `ab-monitor-record`, `ab-monitor` ... with no [checked: <argv>] hint". T5's new Makefile targets turned D6 into a claim about code. The monitor treated that one line as known, and paused on any other. A commit after `finish` adds the `[checked: ...]` hint to D6, and the survey is back to 0 lines.
+- The owner asked to add the Ossie importer to the next-run candidates: read NVIDIA auto-ontology Ossie YAML and import only certified terms into `docs/ontology.md` under `## Proposed`. The owner still promotes each term.
+- Five departures from the granted text, each listed in the PR body with its cost to undo: three A/B rows fixed in T1 (not one); R3 counts a sentence-ending full stop; R4 dedupes `FAIL: STALE:` too; R5's row line carries the section label; T9 edited `scripts/test_ab_only.py` outside its where list.
+- 2026-12-04, after PR #146 opened: for the benchmark spike and pilot (up to 21 sessions), the owner chose "$10/session, $200 total". Every `claude -p` session runs with `--max-budget-usd 10`, and the harness stops when the spend recorded for the spike and pilot reaches $200. The caps for the full passes are set later from the spike's measured cost per session. The owner places the spend-limited key in the environment; the agent never reads or places it.

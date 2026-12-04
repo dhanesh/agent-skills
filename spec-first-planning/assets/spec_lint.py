@@ -55,7 +55,11 @@ references/spec-template.md. This linter enforces the mechanical half of
       version and a spec outside a git repository get no finding. A recipe (a file
       under a `.claude/skills/*/features/` directory) is an owner edit and never
       fails: for each bump, each tracked recipe that holds the current version in
-      either pin form and contains the skill's directory name prints one
+      either pin form or in prose (the plain dotted version with no digit or dot
+      before it and no digit, or dot and digit, after it, so 11.0.0 and 1.0.0.1 are
+      not 1.0.0 but "version 1.0.0." at a sentence end is), and that contains the
+      skill's directory name or sits under `.claude/skills/<skill>/features/` for
+      that same directory name, prints one
       "PIN-RECIPE: <file> pins "<old>" for <skill>; recipes are owner edits: ask
       the owner to update it" line, which is not counted as an issue.
   O1. (ontology, 2.9.0) An optional `## Ontology` section holds the single
@@ -145,9 +149,12 @@ Survey (--survey, a planning tool): `--survey [--converged|--unattended] <root>`
 in the given mode (light when neither flag is given), every tracked Markdown file of the
 git repository at <root> that has each of the headings `## Requirements`,
 `## Acceptance criteria`, `## Required truths` and `## Decisions` exactly once as a whole
-line, in path order. It prints "SURVEY: <path>: <line>" for each FAIL: or STALE: line of
-that spec (<path> relative to the repository top), then
-"SURVEY_RESULT: <s> spec(s), <f> with findings, <n> line(s)". It exits 0 whatever the
+line, in path order. It prints "SURVEY: <path>: <line>" for each FAIL: line of that
+spec and for each STALE: or "FAIL: STALE:" line that no earlier spec printed (<path>
+relative to the repository top; an installed-copy STALE line, with or without the
+--unattended "FAIL: " prefix, is the same for every spec, so it shows once, under the
+first spec), then "SURVEY_RESULT: <s> spec(s), <f> with findings, <n>
+line(s)", where <f> and <n> count only the SURVEY lines printed. It exits 0 whatever the
 lint results are, and 2 when <root> is not in a git repository. Run it on the base and
 the head of a change to a lint rule, and review each new line.
 
@@ -731,6 +738,16 @@ def pin_regex(version):
     return re.compile(r"([\"'])%s\1" % body)
 
 
+def prose_regex(version):
+    """A regex that finds version written in prose: the plain dotted version with no
+    digit or dot before it and no digit, or dot and digit, after it, so 11.2.0 and
+    1.2.0.1 are not 1.2.0, but a full stop that ends a sentence ("version 1.2.0.")
+    still counts. Recipes only (rule 5h): a skill file that names its version in
+    prose is documentation."""
+    body = r"\.".join(re.escape(part) for part in version.split("."))
+    return re.compile(r"(?<![\d.])%s(?!\.?\d)" % body)
+
+
 def _version_bumps(spec):
     """[(requirement number, target version, [skill SKILL.md path, ...])] for each
     requirement that says a skill's SKILL.md must carry a version (rule 5h)."""
@@ -792,8 +809,9 @@ def is_recipe(rel):
 def recipe_pin_notes(spec, path):
     """The recipe-pin notes (--unattended, CLI): for each requirement that bumps a
     skill's version, one PIN-RECIPE note per tracked recipe that holds the current
-    version as a pin (see pin_regex) and contains the skill's directory name. A note is
-    never a FAIL and never counts as an issue."""
+    version as a pin (see pin_regex) or in prose (see prose_regex), and that contains
+    the skill's directory name or sits under `.claude/skills/<skill>/features/` for that
+    directory name. A note is never a FAIL and never counts as an issue."""
     root = _repo_root(path)
     if root is None:
         return []
@@ -806,10 +824,15 @@ def recipe_pin_notes(spec, path):
     notes = []
     for _num, skill_md, current, _target in bumped:
         skill = os.path.basename(os.path.dirname(skill_md)) or os.path.basename(root)
-        pin = pin_regex(current)
+        pin, prose = pin_regex(current), prose_regex(current)
+        own = ".claude/skills/%s/features/" % skill
         for rel in recipes:
             text = _read_text(root, rel)
-            if text is None or skill not in text or not pin.search(text):
+            if text is None:
+                continue
+            if not (rel.startswith(own) or skill in text):
+                continue
+            if not (pin.search(text) or prose.search(text)):
                 continue
             note = ("%s pins \"%s\" for %s; recipes are owner edits: ask the owner to "
                     "update it" % (rel, current, skill))
@@ -823,16 +846,21 @@ def version_pin_issues(spec, path):
     SKILL.md must carry a version newer than the one it holds now, one issue naming the
     requirement, the version and each file under the skill's directory that holds the
     current version as a quoted string (plain or with escaped dots, see pin_regex) and
-    is in no requirement's where list. A recipe (see is_recipe) is never an issue:
+    is not in that requirement's own where list. A file that only another requirement's
+    where list names still counts: the bumping requirement's task moves the version, so
+    its own task must move the pin with it. A recipe (see is_recipe) is never an issue:
     recipe_pin_notes reports it instead."""
     if not _version_bumps(spec):
         return []
     root = _repo_root(path)
     if root is None:
         return []
-    listed = {p for _, text in spec["requirements"] for p in where_paths(text)}
+    where_of = {}
+    for n, text in spec["requirements"]:
+        where_of.setdefault(n, set()).update(where_paths(text))
     issues = []
     for num, skill_md, current, target in _bumped_skills(spec, root):
+        listed = where_of.get(num, set())
         skill_dir = os.path.dirname(skill_md) or "."
         out = _git_out(root, "ls-files", "-c", "-o", "--exclude-standard", "-z",
                        "--", skill_dir)
@@ -2065,7 +2093,8 @@ def is_survey_spec(text):
 
 def survey(root, mode, durable):
     """--survey: lint every tracked spec of the git repository at root, in path order.
-    Prints one SURVEY line per FAIL or STALE line and a SURVEY_RESULT line. Exit 0
+    Prints one SURVEY line per FAIL line, one per distinct STALE or "FAIL: STALE:" line
+    (under the first spec that printed it) and a SURVEY_RESULT line that counts the lines printed. Exit 0
     whatever the lint results are; 2 when root is not in a git repository."""
     top = _git_out(root, "rev-parse", "--show-toplevel") if os.path.isdir(root) else None
     if not top or not top.strip():
@@ -2081,6 +2110,7 @@ def survey(root, mode, durable):
     paths = sorted(f for f in listed.split("\0")
                    if f and f.lower().endswith((".md", ".markdown")))
     specs = with_findings = lines = 0
+    seen_stale = set()  # an installed-copy STALE line is the same for every spec
     for rel in paths:
         full = os.path.join(top, rel)
         try:
@@ -2092,7 +2122,14 @@ def survey(root, mode, durable):
             continue
         specs += 1
         out, _count = lint_text(text, mode, durable, full)
-        found = [ln for ln in out if ln.startswith(("FAIL: ", "STALE: "))]
+        found = []
+        for ln in out:
+            if ln.startswith(("STALE: ", "FAIL: STALE: ")):
+                if ln not in seen_stale:
+                    seen_stale.add(ln)
+                    found.append(ln)
+            elif ln.startswith("FAIL: "):
+                found.append(ln)
         for ln in found:
             print("SURVEY: %s: %s" % (rel, ln))
         if found:
