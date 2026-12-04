@@ -6,8 +6,8 @@ lists the derived features: the declared ones in plan order, then every other fe
 whose anchor the diff touches, sorted, with the evidence gate's rule. They say that it
 exits 2 naming the ref when the head map or the diff cannot be read, and that the
 conductor fills a verifier brief by hand only when it lists the same features as
-`brief verifier` prints. SKILL.md carries 1.10.0, the conductor and the ledger carry the
-same version, and README.md has a 1.10.0 entry.
+`brief verifier` prints. SKILL.md's version is at or above 1.10.0, the conductor and the
+ledger carry the same version, and README.md has a 1.10.0 entry.
 """
 import os
 import re
@@ -20,7 +20,7 @@ import ledger as L  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SKILL_ROOT = os.path.dirname(HERE)
-RELEASE = "1.10.0"
+RELEASE = "1.10.0"  # the release that added the derived features; history, not a pin
 LISTS = "`brief verifier` lists the derived features"
 HAND_FILL = ("The conductor fills a verifier brief by hand only when that brief lists the "
              "same features as `brief verifier` prints")
@@ -82,12 +82,14 @@ class ReadmeMd(unittest.TestCase):
 
 
 class Version(unittest.TestCase):
-    def test_every_pin_is_the_release(self):
+    def test_the_pins_agree_and_reach_the_release(self):
         m = re.search(r'(?m)^  version: "([0-9]+\.[0-9]+\.[0-9]+)"$', read("SKILL.md"))
         self.assertIsNotNone(m, "SKILL.md has no version line")
-        self.assertEqual(m.group(1), RELEASE)
-        self.assertEqual(C.CONDUCTOR_VERSION, RELEASE)
-        self.assertEqual(L.LEDGER_VERSION, RELEASE)
+        v = m.group(1)
+        self.assertEqual(C.CONDUCTOR_VERSION, v)
+        self.assertEqual(L.LEDGER_VERSION, v)
+        self.assertGreaterEqual(tuple(map(int, v.split("."))),
+                                tuple(map(int, RELEASE.split("."))))
 
 
 if __name__ == "__main__":
