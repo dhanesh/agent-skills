@@ -217,6 +217,38 @@ else
   bad "ab-validate.py not found at $AB"
 fi
 
+# ── bench: every hidden check tells the good solution from the bad one ───────
+# The benchmark scores a run by its task's hidden checks. A check that passes on
+# the bad solution, or fails on the good one, scores every run wrong, and nothing
+# else would see it. test_bench.py runs each task's checks on good/ and bad/.
+# The planted case swaps t1's good solution for its bad one: the self-test must
+# then fail and name t1, or it cannot catch the fault it exists for.
+BENCH_TEST="$GATES/../bench/test_bench.py"
+if [ -f "$BENCH_TEST" ]; then
+  st=0; out="$(python3 -I "$BENCH_TEST" 2>&1)" || st=$?
+  if [ "$st" -eq 0 ] && printf '%s\n' "$out" | grep -q '^BENCH_SELFTEST_RESULT: PASS'; then
+    ok "bench hidden checks tell good from bad ($(printf '%s\n' "$out" | sed -n 's/^BENCH_SELFTEST_RESULT: PASS (\(.*\))$/\1/p'))"
+  else
+    printf '%s\n' "$out" | grep -E '^(FAIL|BENCH_SELFTEST_RESULT):|Error' | sed 's/^/  /'
+    bad "bench self-test (exit $st; run python3 scripts/bench/test_bench.py and fix the task it names)"
+  fi
+  d="$WORK/bench-tasks"
+  mkdir -p "$d"
+  cp -R "$GATES/../bench/tasks/t1" "$d/t1"
+  rm -rf "$d/t1/good" "$d/t1/hidden/__pycache__"
+  cp -R "$d/t1/bad" "$d/t1/good"
+  st=0; out="$(python3 -I "$BENCH_TEST" --tasks-dir "$d" 2>&1)" || st=$?
+  if [ "$st" -eq 1 ] && printf '%s\n' "$out" | grep -q '^FAIL: t1 good ' && \
+     printf '%s\n' "$out" | grep -q '^BENCH_SELFTEST_RESULT: FAIL'; then
+    ok "bench self-test fails a t1 whose good solution is the bad one"
+  else
+    printf '%s\n' "$out" | tail -5 | sed 's/^/  /'
+    bad "bench self-test fails a t1 whose good solution is the bad one (expected exit 1 and 'FAIL: t1 good'; got exit $st)"
+  fi
+else
+  bad "bench self-test not found at $BENCH_TEST; restore scripts/bench/test_bench.py"
+fi
+
 # ── A dangling reference in SKILL.md must fail ───────────────────────────────
 d="$(mkskill "dangle")"
 printf '\nSee [detail](references/does-not-exist.md) for more.\n' >> "$d/SKILL.md"

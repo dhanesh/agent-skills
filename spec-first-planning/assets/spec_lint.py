@@ -42,6 +42,17 @@ references/spec-template.md. This linter enforces the mechanical half of
       by its last dotted part, or whole when that part has fewer than 3 characters. A spec
       outside a git repository gets no finding. Run the command with forge.py
       gate-plan --time --cmd and record its exit code.
+      The planned-code note (--unattended, CLI only): a decision with no hint that
+      cites, in backticks, a code-shaped name whose search string (the checked rule's
+      own string and search) no tracked code holds, and that the text of a requirement
+      of the same spec holds as a whole token (no letter, digit, `_` or `-` touches it
+      on either side, and it is not part of a dotted name), prints one
+      "NOTE: <decision id> cites <names>, which no tracked code holds yet and
+      <requirement ids> name; once one is built, the checked rule fails this
+      decision: add a [checked: <argv>] that holds after the merge, or write the
+      names without backticks" line, names in the decision's order and requirement
+      ids in number order. A name never gets both this NOTE and the checked rule's
+      FAIL, and the NOTE is not counted as an issue.
   5h. The version-pin rule (--unattended, CLI only): a requirement whose text says
       `SKILL.md` must carry a version, and whose [where: ...] list names a
       `<skill>/SKILL.md`, bumps that skill when the version is newer (numerically per
@@ -165,8 +176,8 @@ Usage:
 
 Output: one "FAIL: ..." line per issue, one "STALE: ..." line per older installed
 skill outside --unattended, one "PIN-RECIPE: ..." line per recipe pin under
---unattended (advisory; it never fails the lint), one "NOTE: ..." line per copy-tripwire hit or unknown
-installed-skill comparison (advisory; it never fails the lint), one "WARN: ..." line when the spec has
+--unattended (advisory; it never fails the lint), one "NOTE: ..." line per planned-code
+note (--unattended), copy-tripwire hit or unknown installed-skill comparison (advisory; it never fails the lint), one "WARN: ..." line when the spec has
 no ## Ontology section (advisory, every mode), then a final
 "LINT_RESULT: PASS" or "LINT_RESULT: FAIL (n issue(s))" line.
 Exit 0 iff the spec is clean; 1 on lint failures; 2 on a usage error or an
@@ -644,14 +655,62 @@ def tracked_code_hits(path, searches):
     return hits
 
 
-def checked_decision_issues(spec, path):
-    """The checked rule (--unattended, CLI): one issue per decision with no
-    [checked: <argv>] hint that cites, in backticks, a name found in tracked code."""
+def _unchecked_citations(spec, path):
+    """(todo, hits) for the checked rule and the planned-code note: todo is the
+    (decision, cited_names) pairs of each decision with no [checked: <argv>] hint that
+    cites a name, hits the tracked_code_hits() of all their search strings (one git
+    grep pass per search string, shared by both rules)."""
     todo = [(d, cited_names(d)) for d in spec["decisions"] if d["checked"] is None]
     todo = [(d, names) for d, names in todo if names]
     if not todo:
+        return [], {}
+    return todo, tracked_code_hits(path, [s for _, names in todo for _, s in names])
+
+
+def _whole_token_re(name):
+    """A regex for name as a whole token: no letter, digit, `_` or `-` on either side,
+    and not part of a dotted name (no word character and a dot before it, no dot and a
+    word character after it)."""
+    return re.compile(r"(?<![A-Za-z0-9_\-])(?<!\w\.)" + re.escape(name)
+                      + r"(?![A-Za-z0-9_\-])(?!\.\w)")
+
+
+def planned_code_notes(spec, todo, hits):
+    """The planned-code notes (--unattended, CLI): for each decision in todo (see
+    _unchecked_citations), one note when it cites names whose search string is not in
+    hits (so the checked rule does not fail them) and that a requirement's text holds
+    as a whole token. A note is never a FAIL and never counts as an issue."""
+    notes = []
+    for d, names in todo:
+        cited, reqs = [], set()
+        for name, search in names:
+            if search in hits:
+                continue
+            pattern = _whole_token_re(name)
+            nums = {num for num, text in spec["requirements"] if pattern.search(text)}
+            if nums:
+                cited.append(name)
+                reqs |= nums
+        if cited:
+            notes.append(
+                "%s cites %s, which no tracked code holds yet and %s name; once one is "
+                "built, the checked rule fails this decision: add a [checked: <argv>] "
+                "that holds after the merge, or write the names without backticks" % (
+                    d["id"], ", ".join(code(c) for c in cited),
+                    ", ".join("R%d" % n for n in sorted(reqs))))
+    return notes
+
+
+def checked_decision_issues(spec, path, notes=None):
+    """The checked rule (--unattended, CLI): one issue per decision with no
+    [checked: <argv>] hint that cites, in backticks, a name found in tracked code.
+    When notes is a list, the planned-code notes (see planned_code_notes) are appended
+    to it from the same git grep pass."""
+    todo, hits = _unchecked_citations(spec, path)
+    if notes is not None:
+        notes.extend(planned_code_notes(spec, todo, hits))
+    if not todo:
         return []
-    hits = tracked_code_hits(path, [s for _, names in todo for _, s in names])
     issues = []
     for d, names in todo:
         found = [(cited, s) for cited, s in names if s in hits]
@@ -1411,7 +1470,7 @@ def _after_cycle(after):
     return any(color[n] == WHITE and visit(n) for n in after)
 
 
-def lint(text, mode="light", durable=None, path=None):
+def lint(text, mode="light", durable=None, path=None, notes=None):
     """Return the (deterministic, ordered) list of issue strings; [] = clean.
 
     durable is None, or a parse_ontology_file() result: the durable ontology that
@@ -1421,6 +1480,9 @@ def lint(text, mode="light", durable=None, path=None):
     checked rule (5g) and the version-pin rule (5h) against the git repository that holds the spec. Without it
     (the default) no git command runs, so callers that pass only text get the same
     issues as before the rule existed.
+
+    notes is None, or a list: with a path under "unattended", the planned-code notes
+    (advisory, never issues) are appended to it.
 
     mode is one of:
       "light"      -- (default, backward compatible) Constrain + Anchor rules
@@ -1654,7 +1716,7 @@ def lint(text, mode="light", durable=None, path=None):
     if mode == "unattended":
         issues += lint_unattended(spec)
         if path is not None:
-            issues += checked_decision_issues(spec, path)
+            issues += checked_decision_issues(spec, path, notes)
             issues += version_pin_issues(spec, path)
 
     return issues
@@ -2064,7 +2126,8 @@ def lint_text(text, mode, durable, path):
     """The single-spec CLI's report for text: (output lines, issue count). Output lines
     are the FAIL, STALE, PIN-RECIPE (--unattended), NOTE and WARN lines, then the
     LINT_RESULT line. A PIN-RECIPE line is not an issue."""
-    issues = lint(text, mode=mode, durable=durable, path=path)
+    planned = []  # planned-code notes (--unattended): advisory, never counted
+    issues = lint(text, mode=mode, durable=durable, path=path, notes=planned)
     installed = installed_skill_findings(path)
     if mode == "unattended":
         issues += installed["stale"]  # an older installed skill refuses unattended work
@@ -2074,7 +2137,7 @@ def lint_text(text, mode, durable, path):
     else:  # recipe pins: owner edits, never a FAIL and never counted (R3, INV1)
         out += ["PIN-RECIPE: %s" % note
                 for note in recipe_pin_notes(parse_spec(text), path)]
-    out += ["NOTE: %s" % note for note in tripwire_notes(text) + installed["notes"]]
+    out += ["NOTE: %s" % note for note in planned + tripwire_notes(text) + installed["notes"]]
     out += ["WARN: %s" % warn for warn in ontology_warnings(text)]
     if issues:
         out.append("LINT_RESULT: FAIL (%d issue(s), mode=%s)" % (len(issues), mode))

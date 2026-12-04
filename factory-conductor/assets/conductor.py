@@ -40,7 +40,11 @@ Usage:
     python3 conductor.py brief verifier <task> --plan <task-plan envelope> --base <ref>
                                [--head <ref>] [--root <repo>]          # the verifier brief, plan slots
                                                                        #   filled; a celled task's cells
-                                                                       #   listed; needs no run, writes nothing
+                                                                       #   listed; the features slot is the
+                                                                       #   declared ones, then every feature
+                                                                       #   whose anchor the diff from the
+                                                                       #   merge base touches (the gate's
+                                                                       #   rule); needs no run, writes nothing
 
 Gates. `init` validates the task-plan/v1 envelope with the vendored checker (C3-C7,
 fresh subjects, a schedulable plan, and a runnable command on every verify step: a task
@@ -274,7 +278,7 @@ DEFAULT_REPAIRS = 2  # max_repairs_per_task when neither the grant nor --budget 
 TASK_PLAN_KIND = "https://github.com/dhanesh/agent-skills/skill-contract/task-plan/v1"
 RUN_RESULT_KIND = "https://github.com/dhanesh/agent-skills/skill-contract/run-result/v1"
 CONDUCTOR_SKILL = "factory-conductor"
-CONDUCTOR_VERSION = "1.9.0"
+CONDUCTOR_VERSION = "1.10.0"
 # The task-plan/v1 fields this conductor knows (spec-first-planning's task-plan schema
 # properties, plus the top-level `critical` list). An installed conductor cannot read
 # the planner's schema, so the list lives here; docs/skill-contract/task-plan-fields.md
@@ -2737,12 +2741,15 @@ the cell.
 """
 
 
-def fill_verifier_brief(task, sha, verification):
+def fill_verifier_brief(task, sha, verification, features=None):
     """VERIFIER_BRIEF filled from one plan task, its plan's verification block and the
     resolved head sha, in one pass (plan text that names a slot cannot take its place).
-    Only "task <id>" is the task's id: the other <id> slots name a feature."""
+    `features` fills the features slot (brief_features gives it); None lists only the
+    task's declared features. Only "task <id>" is the task's id: the other <id> slots
+    name a feature."""
     v = verification if isinstance(verification, dict) else {}
-    feats = task.get("features") if isinstance(task.get("features"), list) else []
+    feats = features if features is not None else (
+        task.get("features") if isinstance(task.get("features"), list) else [])
     has_tier = "min_tier" in task or "clauses" in task
     clauses = task.get("clauses") if isinstance(task.get("clauses"), list) else []
     values = {"task <id>": "task " + _brief_text(task.get("id")),
@@ -2773,7 +2780,8 @@ def cmd_brief(args):
     """Print the reviewer brief for one task of a plan envelope, filled from the plan,
     with the diff command against --base. Needs no run, takes no lock and writes no file.
     Exit 2 for an unreadable or invalid plan, a stale plan, an unknown task or a base or
-    head ref that git cannot resolve."""
+    head ref that git cannot resolve; for `verifier`, also for a feature map that git
+    cannot read at the head or a diff it cannot read."""
     root = os.path.abspath(args.root)
     if not os.path.isdir(root):
         return _brief_fail("root %s is not a directory" % root)
@@ -2817,8 +2825,20 @@ def cmd_brief(args):
             if why:
                 return _brief_fail("task %s cells: %s" % (args.task, why))
         _, r = _git_ok(root, "rev-parse", "--verify", "%s^{commit}" % args.head)
-        sys.stdout.write(fill_verifier_brief(task, r.stdout.strip(),
-                                             plan["verification"]))
+        sha = r.stdout.strip()
+        skill = plan["verification"].get("skill")
+        if not isinstance(skill, str) or not skill:
+            return _brief_fail("the plan's verification block names no skill")
+        declared = task.get("features") if isinstance(task.get("features"), list) else []
+        feats, err = brief_features(root, skill, args.base, sha, declared)
+        if err:
+            what = ("cannot read %s/features at --head %r (%s)" % (skill, args.head, sha)
+                    if err[0] == "feature-map-unreadable" else
+                    "cannot diff --base %r against --head %r: %s"
+                    % (args.base, args.head, err[1]))
+            return _brief_fail("%s; commit the verify skill's feature map at that ref "
+                               "or pass refs that git can read" % what)
+        sys.stdout.write(fill_verifier_brief(task, sha, plan["verification"], feats))
         return 0
     sys.stdout.write(fill_reviewer_brief(task, root, args.base, args.head,
                                          _brief_constraints(plan)))
@@ -2877,16 +2897,25 @@ def _evidence_root(st):
 
 
 def _blob(st, sha, path):
-    ok, r = _git_ok(st.root, "cat-file", "blob", "%s:%s" % (sha, path))
+    return _blob_at(st.root, sha, path)
+
+
+def _blob_at(root, sha, path):
+    ok, r = _git_ok(root, "cat-file", "blob", "%s:%s" % (sha, path))
     return r.stdout if ok else None
 
 
 def feature_map_at(st, sha):
+    """{feature id: [anchor paths, repo-relative]} for the run's verify skill at sha, or
+    None when git cannot list them (see _feature_map)."""
+    return _feature_map(st.root, st.verification["skill"], sha)
+
+
+def _feature_map(root, skill, sha):
     """{feature id: [anchor paths, repo-relative]} for the verify skill's features/ as
     committed at sha, or None when git cannot list them. Read from the commit, never from
     a working tree, so the map judged is the one that head carries."""
-    skill = st.verification["skill"]
-    ok, r = _git_ok(st.root, "ls-tree", "--name-only", "%s:%s/features" % (sha, skill))
+    ok, r = _git_ok(root, "ls-tree", "--name-only", "%s:%s/features" % (sha, skill))
     if not ok:
         return None
     app = os.path.dirname(os.path.dirname(os.path.dirname(skill)))
@@ -2894,7 +2923,7 @@ def feature_map_at(st, sha):
     for name in r.stdout.split():
         if not name.endswith(".md") or name == "README.md":
             continue
-        text = _blob(st, sha, "%s/features/%s" % (skill, name)) or ""
+        text = _blob_at(root, sha, "%s/features/%s" % (skill, name)) or ""
         fid, anchors = None, []
         for line in text.splitlines():
             if line.startswith("## "):
@@ -2912,27 +2941,28 @@ def feature_map_at(st, sha):
     return out
 
 
-def touched_features(st, t, sha):
-    """(sorted feature ids the task has to prove, unmapped declared ids, (reason, detail)
-    or None). The task declares `features`; the diff adds every feature whose anchor it
-    touches. Anchors come from the map at the merge base AND at the head: the head is the
-    writer's, and a writer who re-anchors a feature away from the files it changed must
-    not shrink its own proof obligation. A map or a diff that cannot be read fails closed."""
-    fmap = feature_map_at(st, sha)
+def _touched(root, skill, base_ref, sha, declared):
+    """(derived feature ids, sorted, unmapped declared ids, (reason, detail) or None): the
+    one rule the evidence gate and `brief verifier` share. A feature is derived when the
+    diff from the merge base of base_ref and sha to sha touches one of its anchors, read
+    from the map at sha AND at that merge base: the head is the writer's, and a writer who
+    re-anchors a feature away from the files it changed must not shrink its own proof
+    obligation. A map that cannot be read at the merge base counts as empty; a map at sha
+    or a diff that cannot be read fails closed."""
+    fmap = _feature_map(root, skill, sha)
     if fmap is None:
         return None, None, ("feature-map-unreadable", "cannot read %s/features at %s"
-                            % (st.verification["skill"], sha))
-    ok, r = _git_ok(st.root, "merge-base", st.run_branch, sha)
+                            % (skill, sha))
+    ok, r = _git_ok(root, "merge-base", base_ref, sha)
     base = r.stdout.strip() if ok else None
     if not base:
         return None, None, ("evidence-diff-unreadable", "no merge base of %s and %s"
-                            % (st.run_branch, sha))
+                            % (base_ref, sha))
     anchors = {f: set(a) for f, a in fmap.items()}
-    for f, a in (feature_map_at(st, base) or {}).items():
+    for f, a in (_feature_map(root, skill, base) or {}).items():
         anchors.setdefault(f, set()).update(a)
-    declared = list(t.get("features") or [])
     unmapped = [f for f in declared if f not in anchors]
-    ok, r = _git_ok(st.root, "diff", "--no-ext-diff", "--no-renames", "--name-only",
+    ok, r = _git_ok(root, "diff", "--no-ext-diff", "--no-renames", "--name-only",
                     base, sha)
     if not ok:
         return None, None, ("evidence-diff-unreadable", "cannot diff %s..%s: %s"
@@ -2940,7 +2970,31 @@ def touched_features(st, t, sha):
     changed = r.stdout.split()
     derived = {f for f, a in anchors.items()
                if any(c == x or c.startswith(x + "/") for c in changed for x in a)}
-    return sorted(set(declared) | derived), unmapped, None
+    return sorted(derived), unmapped, None
+
+
+def touched_features(st, t, sha):
+    """(sorted feature ids the task has to prove, unmapped declared ids, (reason, detail)
+    or None). The task declares `features`; the diff from the merge base of the run branch
+    and sha adds every feature whose anchor it touches (the rule is _touched)."""
+    declared = list(t.get("features") or [])
+    derived, unmapped, err = _touched(st.root, st.verification["skill"], st.run_branch,
+                                      sha, declared)
+    if err:
+        return None, None, err
+    return sorted(set(declared) | set(derived)), unmapped, None
+
+
+def brief_features(root, skill, base_ref, head_sha, declared):
+    """(feature ids for the verifier brief, (reason, detail) or None): the declared ones
+    first, in the plan's order, then the derived ones the gate adds, sorted, because the
+    verifier records the task's proof under the first feature. The set equals the one
+    touched_features gives the gate for the same base and head."""
+    declared = [f for i, f in enumerate(declared) if f not in declared[:i]]
+    derived, _, err = _touched(root, skill, base_ref, head_sha, declared)
+    if err:
+        return None, err
+    return declared + [f for f in derived if f not in declared], None
 
 
 def _inside(path, base):

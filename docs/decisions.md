@@ -181,3 +181,15 @@ sections; this file is the cross-spec log.
 - The owner asked to add the Ossie importer to the next-run candidates: read NVIDIA auto-ontology Ossie YAML and import only certified terms into `docs/ontology.md` under `## Proposed`. The owner still promotes each term.
 - Five departures from the granted text, each listed in the PR body with its cost to undo: three A/B rows fixed in T1 (not one); R3 counts a sentence-ending full stop; R4 dedupes `FAIL: STALE:` too; R5's row line carries the section label; T9 edited `scripts/test_ab_only.py` outside its where list.
 - 2026-12-04, after PR #146 opened: for the benchmark spike and pilot (up to 21 sessions), the owner chose "$10/session, $200 total". Every `claude -p` session runs with `--max-budget-usd 10`, and the harness stops when the spend recorded for the spike and pilot reaches $200. The caps for the full passes are set later from the spike's measured cost per session. The owner places the spend-limited key in the environment; the agent never reads or places it.
+
+## 2026-12-04: bench-and-briefs run, planning
+
+- The owner merged #146 into `factory/pins-and-monitor-work` and #147 into `main`, both with merge commits (f8d0ab3). spec-first-planning 2.14.0 is reinstalled for all 7 agents, and `~/.agents` matches `main`.
+- Spec `docs/factory/2026-12-04-bench-and-briefs-spec.md`: the model-free benchmark harness for task T1, fixes c2, c8 and c3 of the pins-and-monitor report, and three small cleanups. spec-first-planning goes to 2.15.0 and factory-conductor to 1.10.0.
+- The harness is built before the spike, for the parts the spike cannot change. This departs from section 9 of the benchmark design, which puts the spike first. The launcher, the cost parsing, the install smoke and the judge wait for the spike or the pilot.
+- T5 is deferred with T2, T3, T4 and T6 (Jev 0.82): its checks are text rules, and its inputs come from the launcher.
+- The run's monitor is a frozen copy of `scripts/ab_monitor.py` from the run base, because one task changes the monitor.
+- The run needs a `bench-harness` feature entry in the verify skill. Recipes are owner edits, so the owner adds it before the grant, with a stub `scripts/bench/README.md` for its anchor.
+- 2026-12-04 ~18:45 IST: the owner said "commit the bench-harness patch yourself". The agent committed the feature entry, its README line and the stub `scripts/bench/README.md` before the grant. This is an owner-authorised recipe edit, not a run task.
+- 2026-12-04 ~18:55 IST, grant ask: the owner chose "Yes, grant it" for the bench-and-briefs plan (11 tasks, 4 waves, budget as last run, 99 dispatches derived, frozen ab_monitor.py copy as the run monitor). This confirms D12, the eight skills of a staged arm. The Ossie importer stays out of this run.
+- The after-T7 monitor found a new WORSE row, `pp5 :: unreasoned absolutes across SKILL.md`, from one sentence T7 added to spec-first-planning/SKILL.md. The owner chose "T11 rewords it": reword that sentence inside the run as a ruled departure. T10's repair carried it, not T11, because T10's ab-validate recipe needs a passing A/B.

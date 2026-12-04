@@ -1,0 +1,85 @@
+# bench-and-briefs run log
+
+The conductor's step log for run `run-20261204T132552Z-e06a17`, copied from its scratch log. Times are IST.
+
+- 2026-12-04 ~18:22 IST: owner merged #146 (merge commit e7d519e). Opened #147 (factory/pins-and-monitor-work -> main), body notes merge-commit method; six SINCE_PINS_MONITOR rows confirmed by grep.
+- Advisor (plan): draft spec now; grant only after #147 merges and 2.14.0 is reinstalled; avoid backticked planned names in decisions; bench-harness feature is an owner patch; judge deferred.
+- Facts: evidence gate parks only on declared-but-unmapped features; touched paths add features by anchor (prefix). conductor brief verifier fills declared features only (c2 confirmed). NOTE lines are not survey lines.
+- c3 probe: NOTE fires on D6 at ca47e03 in a 4ca6db9 worktree (ab-monitor-record, ab-monitor; token match names R5, R9); 0 lines on 14 tracked specs; 0 missing cited names in any tracked spec.
+- Jev scope (batched, 13 Nouls): R1 .79, R2 .88, R3 .78, R4(T5) .36, R5 .75, R6 .62, R7 .68, R8 .65, R9 .83, R10 .72, R11 .68, R12 .19, defer_t5 .82 -> T5 deferred. Advisor kept the .62-.68 items (joined conditions) and R12 by the repo rule.
+- Advisor review 1: 7 fixes (test_bench in R3, process cell NA, name 8 skills, declare all anchored features, c8 wording, checks on temp copy/timeout/pr.json fields, T5). Applied.
+- Advisor review 2: 5 fixes (recipe in parts with skip rule, R8 exit/proof via state.json, R4 variant/tree/origin/identity, R6 same lookup as checked rule, frozen monitor in D5). Applied. Lint PASS 11 req / 19 AC, forge lint PASS with owner patch.
+- Owner patch (3 files): features/bench-harness.md, its features/README.md line, stub scripts/bench/README.md. Draft in scratchpad.
+- Grant default for "a task merges" must name the frozen ab_monitor.py copy, not pmmonitor.sh.
+- ~18:55 IST owner "Yes, grant it"; grant autonomy-grant-v1-20261204T132530Z-e303ac; base pushed; run-20261204T132552Z-e06a17 init; reentry installed; monitor frozen (bbmon/ab_monitor.py from run base), baseline recording in background.
+- Patch gate run in a scratch worktree was VOID: I removed the worktree mid-run (getcwd failures). Re-running make gate in a scratch worktree.
+- Owner: "commit the bench-harness patch yourself" -> 7d58a1a; cells line a8f8935 (gate-plan finding); gate-plan PASS 0 findings, slowest 21 s.
+- T1, T6 started (owner-later), executors dispatched, owners recorded.
+- T1 DONE 09b5eb9 (11 tests); verify pass; reviewer dispatched. Concern: results field is 'outcome' (alias outcome_share) -> note for T5 README.
+- T1 review pass (Jev evidence .75, extras .65 -> conductor read code: in scope); verifier dispatched, id sent.
+- T6 DONE 1d8624a (13 tests, eval 96/96; real-line probe: one NOTE D6 'R5, R9 name'; survey byte-identical)
+- T1 evidence pass (Part A; B-D skipped as absent). Merge HELD until monitor baseline is recorded.
+- T6 review pass (Jev .70 -> conductor reproduced D6 NOTE + PASS); verifier dispatched, id sent.
+- baseline: 0 bad rows, 0 survey lines, 111 held 306 landed PASS, 15 specs. T1 merged 4d08cf2; after-T1 monitor running.
+- T6 evidence pass; merge waits for after-T1 monitor. T2 started, executor dispatched.
+- T2 DONE 286ae23 (18 tests); verify pass; reviewer dispatched.
+- T2 review FAIL: optional fallback key (my brief note offered it, contradicting R2 and the design's 'same fallback'). Repair 1 to T2 executor. Lesson: conductor notes must not add options the spec fixes; reviewer --base should be the run branch, not the work branch (diff included T1).
+- T2 repair c17a8e5 (fallback key now rejected, 17 tests); verify pass; fresh reviewer dispatched (base = run branch).
+- T2 re-review pass (Jev .54 -> conductor drove 5 behaviours at c17a8e5); verifier dispatched, id sent. NOTE: one cd into T2 worktree drifted cwd; recovered.
+- T2 evidence pass (A, B + bad regex + fallback key). Merge waits for after-T1 monitor.
+- monitor after-T1 4d08cf2: 0 new, PASS. T6 merged.
+- T7 started, executor dispatched. after-T6 monitor running.
+- T7 DONE 07c9dc0. scan-leaks FAIL on spec_lint.py:689 from T6 (merged). Jev fix_in_T7 .56, route C .49 -> advisor: A, resume T7 before verify; departure 1. New rule: make gate-skill at each skill task head before merge; full make gate before finish. Next-run candidate: nothing in the loop runs the gate.
+- T7 repair 5040a7e (rename; gate-skill PASS per executor); verify pass; reviewer dispatched with departure note; conductor gate-skill at 5040a7e running.
+- T7 review pass (Jev .91; conductor gate-skill PASS); verifier dispatched, id sent.
+- monitor after-T6 a1107bb: 0 new PASS. T2 merged.
+- T2 merged 796007d; after-T2 monitor running. T3 started.
+- T7 evidence pass (docs, bcp14, gate-skill PASS, D6 NOTE re-driven). Merge waits for after-T2 monitor.
+- base gate at 6caa6a3 (spec + owner patch + decisions): GATE_RESULT PASS, 0 failures. Owner patch is clean.
+- T3 DONE 1025914 (good 5/5, bad 2/5; fixture 6 tests); verify next. Fixed mkbrief where-string split (friction).
+- T3 review pass (Jev .10 on thin report; conductor checked each clause in code); verifier next.
+- T3 evidence pass (A, B, C, cell recorded). Merge waits.
+- monitor after-T2 796007d: 0 new. T7 merged 466d0b2; after-T7 monitor running.
+- T8 started, executor dispatched (gate-skill required before DONE).
+- after-T7 466d0b2: NEW WORSE pp5 :: unreasoned absolutes across SKILL.md. SLIP: T3 merged (eb5102b) in the same command before reading the monitor result. Reentry uninstalled; asking owner.
+- OWNER ~22:30 IST "T11 rewords it": T11 rewords the SKILL.md PP-5 sentence (departure 2). Monitor state now holds the pp5 WORSE row as known (backup state.before-pp5.json); any other new row still pauses.
+- SLIP: appended to docs/decisions.md in the root tree mid-run; reverted (only my line). Decision goes to docs/decisions.md after finish.
+- T8 DONE 28baf67 (10 new tests; gate-skill PASS per executor).
+- T4 started, executor dispatched. T8 verify pass, reviewer dispatched. after-T3 monitor running.
+- T8 review pass (Jev .51 -> conductor ran 5 conductor suites OK); verifier next. T4 DONE 7269e6f (16 tests).
+- T8 verifier dispatched + id sent. T4 verify pass 7269e6f; reviewer dispatched.
+- T4 review pass (Jev .47/.40 -> advisor: exit 2 for unreadable input not blocking; ruled clarification for PR body). Notes for T5 (check exits, CHECKS_RESULT) and T11 (PP-5 reword + decisions line) written. Advisor: send Jev the hand-back word for word from now on (saved to files).
+- T8 evidence (approved proof a,b + 3 recipes; control at parent prints only a). Merge waits: after-T3 monitor + my gate-skill.
+- T4 evidence (A-D, prepare outside repo, refusal inside). Merge after after-T8 monitor.
+- monitor after-T3 eb5102b: 0 new (1 worse = known pp5 row). T8 waits only for my gate-skill.
+- gate-skill factory-conductor at 28baf67: GATE_RESULT PASS (eval 49/49). T8 merged a4bfe92; after-T8 monitor running.
+- T9 started (run-protocol.md:84 '1.9.0' is history text, not a pin).
+- monitor after-T8 a4bfe92: 0 new. T4 merged 41e7694; after-T4 monitor running.
+- T5 started (gate wiring + README with check-exit notes).
+- T5 DONE bb188d0 (131 self-tests PASS incl. bench + planted case). Concerns: other bench suites ungated; CLAUDE.md gate row -> T11. Friction: bench.py docstring omits exit 2.
+- Jev T5 scope: gate other bench suites 0.21 -> next-run candidate; docstring exit-2 fix 0.23 -> PR body + next run; CLAUDE.md table row 0.52 (uncertain) -> reasoning pass: R11's paragraph itself names the gate run, table row untouched (no scope widening). Notes-T11 updated.
+- T5 review pass (Jev .61 -> advisor pass). T5 derived features = declared only. T9 DONE a57715c,42d182b (out-of-where: test_cells_docs.py assertion, run-protocol.md brief-verifier row; both contradicted T8).
+- T5 evidence (approved proof: planted good=bad -> exit 1 FAIL t1; A-D; factory-status-gate). Merge after after-T4 monitor.
+- monitor after-T4 41e7694: 0 new. T5 merged 9d9274f; after-T5 monitor running.
+- T10 started.
+- T10 DONE dfd16d0 (13+11 tests; was-test fails on old code). Concern: CLAUDE.md MONITOR format not updated.
+- T10 verify pass, reviewer dispatched. Jev 'T11 adds (was) clause to CLAUDE.md:150' = 0.69 (uncertain) -> pending advisor, batch with next call.
+- T9 review pass (Jev per-clause .84-.98, verbatim). T10 review pass pending record. Advisor: T11 adds one CLAUDE.md:150 sentence for (was) line (departure 3); T10 verifier uses base record for old state.
+- T9, T10 verifiers dispatched + ids sent. T11 notes: departure 3 (CLAUDE.md monitor sentence).
+- T9 evidence (approved proof + 3 recipes; two sub-recipes not driven: red-proof finish, contract-changed park).
+- monitor after-T5 9d9274f: 0 new. T9 merged 71f5f12; after-T9 monitor running.
+- T10 evidence REJECT evidence-failed ab-validate (pp5 WORSE row, known). Advisor: record fail; T10 repair carries departure 2 (reword + decisions line), not T11, because T10's recipe needs AB PASS. T11 notes stripped of departure 2. Repair sent to T10 executor.
+- monitor after-T9 71f5f12: 0 new (0 improved · 111 held · 305 landed · 0 unproven · 1 worse, the known pp5 row).
+- after-T9: 0 new. Restored state.before-pp5.json as state.json (pp5 no longer known): after-T10 must show 0 new, 0 worse.
+- T10 repair DONE e2b25ba (SKILL.md 1 sentence + decisions line; executor: PP-5 PASS, bcp14 PASS, gate-skill sfp PASS 96/96, full ab-validate 0 worse AB_RESULT PASS). verify pass; fresh reviewer + my gate-skill sfp running.
+- T10 repair review pass (Jev per-clause .94-.96); fresh verifier dispatched + id sent.
+- my gate-skill spec-first-planning at e2b25ba: GATE_RESULT PASS (96/96).
+- T10 evidence pass (full ab-validate 0 worse AB PASS; R10 proof vs base-written state). T10 merged 9304296; after-T10 monitor (original state) running.
+- T11 started (last task).
+- monitor after-T10 9304296 (original state): 0 new (0 improved · 111 held · 306 landed · 0 unproven · 0 worse).
+- T11 DONE f4c40b7,8854a47 (executor full ab-validate: 4 improved, 0 unproven, 0 worse, AB PASS). verify pass; reviewer dispatched. Concern: sibling row test forces check order (next-run item).
+- T11 review pass (Jev .74-.97 verbatim). Verifier next.
+- T11 evidence pass (4 IMPROVED rows quoted, 0 worse, AB PASS). T11 merged 9628423. ALL 11 merged. after-T11 monitor + full make gate running.
+- monitor after-T11 9628423: 0 new; 4 improved · 111 held · 306 landed · 0 unproven · 0 worse; survey 15 specs 0 lines.
+- full make gate at 9628423: GATE_RESULT PASS, 0 FAIL lines. Running conductor finish.
+- finish: INTEGRATION pass 9628423; PR #148 opened; reentry uninstalled.
