@@ -12857,6 +12857,17 @@ def _ff_lint_shown(m):
     return "exit %d, %s, %d FAIL" % (m["rc"], m["result"], len(m["fails"]))
 
 
+def _ff_gp_shown(m):
+    """One formatter for both arms of the gate-plan --cmd row.
+
+    The arms once used two formats, so a base that already held the change still
+    differed from the head as text and the landed row read WORSE instead of HELD*.
+    """
+    if m["usage"]:
+        return "exit 2, usage error"
+    return "exit %d, %s, %d TIME" % (m["rc"], m["result"], len(m["times"]))
+
+
 def check_feedback_fixes(old, new):
     s = "spec-first-planning"
     fx = feedback_fixes_fixture(new)
@@ -12905,8 +12916,7 @@ def check_feedback_fixes(old, new):
     if not _errored(a, b):
         t, f = b["times"], b["fails"]
         row("verification-skill-forge", "gate-plan --time --cmd times commands with no plan",
-            "exit 2, usage error" if a["usage"] else "exit %d, %s" % (a["rc"], a["result"]),
-            "exit %d, %s, %d TIME" % (b["rc"], b["result"], len(t)),
+            _ff_gp_shown(a), _ff_gp_shown(b),
             a["usage"] == 1 and b["rc"] == 1 and b["result"] == "FAIL" and len(t) == 2
             and t[0].startswith("TIME: - ") and t[0].endswith(" {python} -c pass (exit 0)")
             and t[1].endswith("(stopped at the cap)") and len(f) == 1
@@ -13127,6 +13137,18 @@ _RP_FIELD_URL = ("https://github.com/dhanesh/agent-skills/blob/main/docs/skill-c
                  "task-plan-fields.md")
 
 
+def _rp_survey_shown(m):
+    """One formatter for both arms of the --survey row, so equal trees read HELD*."""
+    if m["usage"]:
+        return "exit 2, usage error"
+    return "exit %d, %d SURVEY" % (m["rc"], len(m["survey"]))
+
+
+def _rp_critical_shown(m):
+    """One formatter for both arms of the critical-list row, so equal trees read HELD*."""
+    return ",".join(m["critical"]) if m["has_key"] else "absent"
+
+
 def check_replay_pins(old, new):
     s = "spec-first-planning"
     fx = replay_pins_fixture(new)
@@ -13134,9 +13156,7 @@ def check_replay_pins(old, new):
         a, b = replay_pins_survey(old, fx), replay_pins_survey(new, fx)
         if not _errored(a, b):
             row(s, "spec_lint --survey lists each spec's FAIL lines with totals",
-                "exit 2, usage error" if a["usage"] else "exit %d, %s" % (a["rc"],
-                                                                          a["survey_result"]),
-                "exit %d, %d SURVEY" % (b["rc"], len(b["survey"])),
+                _rp_survey_shown(a), _rp_survey_shown(b),
                 a["usage"] == 1 and b["rc"] == 0 and len(b["survey"]) == 1
                 and b["survey"][0].startswith("SURVEY: docs/b-fail.md: FAIL: ")
                 and b["survey_result"] == "SURVEY_RESULT: 2 spec(s), 1 with findings, "
@@ -13187,8 +13207,7 @@ def check_replay_pins(old, new):
         a, b = replay_pins_critical(old, fx), replay_pins_critical(new, fx)
         if not _errored(a, b):
             row(s, "spec_to_tasks --envelope writes the plan's critical list",
-                "absent" if not a["has_key"] else str(a["critical"]),
-                "absent" if not b["has_key"] else ",".join(b["critical"]),
+                _rp_critical_shown(a), _rp_critical_shown(b),
                 a["rc"] == 0 and a["envelopes"] == 1 and a["has_key"] == 0
                 and b["rc"] == 0 and b["envelopes"] == 1
                 and b["critical"] == ["tasks[].cells", "verification"],
