@@ -130,8 +130,9 @@ class MapTests(Env):
         ordered = sorted(set(calls), key=calls.index)
         self.assertEqual(list(self.mod.CHECK_LABELS), ordered)
 
-    def test_spec_first_planning_selects_its_eleven_functions(self):
-        self.assertEqual(len(self.mod.checks_for("spec-first-planning")), 11)
+    def test_spec_first_planning_selects_its_twelve_functions(self):
+        # check_pins_monitor (R9) made it twelve.
+        self.assertEqual(len(self.mod.checks_for("spec-first-planning")), 12)
         self.assertEqual(self.mod.checks_for("no-such-skill"), [])
         self.assertIn("check_portability_hooks", self.mod.checks_for(SUBSET))
 

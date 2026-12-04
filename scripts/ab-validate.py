@@ -372,6 +372,8 @@ SINCE_FEEDBACK_FIXES = "522f2af"  # the ontology-chain run's feedback fixes: spe
 # and the recipe prep): the merge of task T5. The run merges with merge commits, so the
 # hash stays the same on the way into main.
 SINCE_REPLAY_PINS = "cfdad76"  # replay-and-pins run: the T1 merge, its first commit off main.
+SINCE_PINS_MONITOR = "ca47e03"  # pins-and-monitor run: its spec commit, the first commit of
+# factory/pins-and-monitor-work off main (4ca6db9). Every change of the run comes after it.
 
 
 def _git_out(*args):
@@ -519,6 +521,8 @@ CHECK_LABELS = {
         "verification-skill-forge"),
     "check_feedback_fixes": ("spec-first-planning", "verification-skill-forge"),
     "check_replay_pins": ("factory-conductor", "spec-first-planning"),
+    "check_pins_monitor": (
+        "scripts (ab-monitor)", "scripts (ab-validate --only)", "spec-first-planning"),
 }
 
 _CURRENT_CHECK = [None]   # the check function whose rows row() is recording
@@ -13404,6 +13408,262 @@ def check_replay_pins(old, new):
             since=SINCE_REPLAY_PINS)
 
 
+# ── the pins-and-monitor run (SINCE_PINS_MONITOR) ───────────────────────────
+# Six changes of docs/factory/2026-12-04-pins-and-monitor-spec.md, each probed in a scratch
+# repository or directory built at run time in a temp dir: the pin rule scoped to the
+# bumping requirement's own where list (R2), prose and own-folder recipe pins (R3), the
+# single installed-copy STALE survey line (R4), scripts/ab_monitor.py (R5) and
+# ab-validate --only (R6). The spec texts come from the candidate tree's tests (read once,
+# so both arms see the same text). Every probe points HOME and SPEC_LINT_SKILL_ROOTS at
+# temp dirs, and none uses the network. No probe runs an A/B: the --only probe asks for a
+# skill no row names, so neither arm gets past its argument check.
+_PM_FIXTURE = r"""
+from test_spec_lint import FULL
+from test_spec_pins import BASE_REQ, bump_req, spec_with
+def swap(text, old, new):
+    assert text.count(old) == 1, old
+    return text.replace(old, new, 1)
+two = spec_with(bump_req("scratch/SKILL.md", "1.3.0"))
+r2 = ("- R2: The export must name every column. [where: scratch/assets/test_pin.py] "
+      "[feature: export-download] [proof: the downloaded CSV header lists every column] "
+      "[parallel-safe]")
+two = swap(two, "\n\n## Acceptance criteria\n", "\n%s\n\n## Acceptance criteria\n" % r2)
+ac = "- R1: run `python3 -m pytest -k rows`, expect exit 0. [cmd: {python} -m pytest -k rows]"
+two = swap(two, ac, ac + "\n- R2: run `python3 -m pytest -k cols`, expect exit 0. "
+           "[cmd: {python} -m pytest -k cols]")
+two = swap(two, "reqs: R1; confidence: 0.8", "reqs: R1, R2; confidence: 0.8")
+print(json.dumps({"full": FULL, "base_req": BASE_REQ, "two_req": two}))
+"""
+
+_PM_PIN_FILE = "scratch/assets/test_pin.py"
+_PM_PROSE_RECIPE = ".claude/skills/x/features/scratch-tool.md"
+_PM_OWN_RECIPE = ".claude/skills/scratch/features/tool.md"
+_PM_SURVEY_STALE = ("SURVEY: docs/a-spec.md: STALE: demo-skill installed 1.0.0 at "
+                    "<tmp>/installed/demo-skill is older than main 2.0.0; reinstall it from "
+                    "the repository")
+
+
+def _pm_recipe_line(rel):
+    return ('PIN-RECIPE: %s pins "1.2.0" for scratch; recipes are owner edits: ask the '
+            "owner to update it" % rel)
+
+
+def pins_monitor_fixture(tree):
+    """FULL, BASE_REQ and a two-requirement bump spec (R2 lists the pin) from `tree`'s
+    tests."""
+    return probe(tree, "spec-first-planning/assets", _PM_FIXTURE)
+
+
+def _pm_bump(tree, spec, extra):
+    files = {"scratch/SKILL.md": _FF_PIN_SKILL_MD % "1.2.0",
+             "scratch/assets/tool.py": "print('hello')\n"}
+    files.update(extra)
+    return _rp_lint(tree, {"files": files, "spec": spec,
+                           "argv": ["--unattended", "<spec>"]})
+
+
+def pins_monitor_other_where(tree, fx):
+    """R1 bumps scratch 1.2.0 to 1.3.0; a test file pins 1.2.0 and only R2 lists it."""
+    return _pm_bump(tree, fx["two_req"], {_PM_PIN_FILE: 'VERSION = "1.2.0"\n'})
+
+
+def pins_monitor_prose(tree, fx):
+    """The R1 bump, with a recipe that names scratch and says 1.2.0 in prose."""
+    return _pm_bump(tree, _rp_bump_spec(fx), {
+        _PM_PROSE_RECIPE: "The scratch skill carries version 1.2.0.\n"})
+
+
+def pins_monitor_own_folder(tree, fx):
+    """The R1 bump, with a recipe in scratch's own folder that never names scratch."""
+    return _pm_bump(tree, _rp_bump_spec(fx), {
+        _PM_OWN_RECIPE: 'The tool carries `version: "1.2.0"`.\n'})
+
+
+def pins_monitor_survey(tree, fx):
+    """--survey over two clean specs, with demo-skill 2.0.0 tracked and 1.0.0 installed."""
+    return _rp_lint(tree, {"files": {"demo-skill/SKILL.md": _RP_DEMO_MD % "2.0.0",
+                                     "docs/a-spec.md": fx["full"],
+                                     "docs/b-spec.md": fx["full"]},
+                           "installed": {"demo-skill/SKILL.md": _RP_DEMO_MD % "1.0.0"},
+                           "argv": ["--survey", "<repo>"]})
+
+
+# ab_monitor.py record, then check, on fixed output files: the check output adds one WORSE
+# row. A tree without the script prints {"present": 0}.
+_PM_MONITOR_PROBE = r"""
+import subprocess, shutil
+script = os.path.join(sys.path[0], "ab_monitor.py")
+if not os.path.isfile(script):
+    print(json.dumps({"present": 0}))
+    raise SystemExit(0)
+tmp = tempfile.mkdtemp(prefix="ab-pm-mon-")
+def write(name, text):
+    path = os.path.join(tmp, name)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+    return path
+tail = "{} improved · 0 guards held · 0 landed (HELD*, proven before this baseline) · " \
+       "0 unproven · {} worse\n"
+base = write("ab-base.txt", "=== demo ===\n  a held row  old=1  new=1  HELD*\n\n"
+             + tail.format(0, 0) + "AB_RESULT: PASS\n")
+head = write("ab-head.txt", "=== demo ===\n  a held row  old=1  new=1  HELD*\n\n"
+             "  a new row  old=1  new=2  WORSE\n\n" + tail.format(0, 1) + "AB_RESULT: FAIL\n")
+survey = write("survey.txt", "SURVEY_RESULT: 0 spec(s), 0 with findings, 0 line(s)\n")
+state = os.path.join(tmp, "state.json")
+env = dict(os.environ, HOME=tmp, SPEC_LINT_SKILL_ROOTS=tmp)
+def run(cmd, ab):
+    return subprocess.run([sys.executable, "-I", script, cmd, state, "--ab-output", ab,
+                           "--survey-output", survey], capture_output=True, text=True,
+                          env=env, cwd=tmp, timeout=60)
+rec, chk = run("record", base), run("check", head)
+shutil.rmtree(tmp, ignore_errors=True)
+lines = chk.stdout.splitlines()
+print(json.dumps({"present": 1, "record_rc": rec.returncode, "check_rc": chk.returncode,
+                  "monitor": [ln for ln in lines if ln.startswith("MONITOR: ")],
+                  "next": len([ln for ln in lines if ln.startswith("MONITOR_NEXT: ")])}))
+"""
+
+# ab-validate.py --only <a skill no row names>, and checks_for() read from the module.
+# The baseline's parser takes the first argument as the base ref and stops at a SKIP; the
+# head refuses the unknown skill with a usage error. Neither runs an A/B.
+_PM_ONLY_PROBE = r"""
+import subprocess, shutil, importlib.util
+script = os.path.join(sys.path[0], "ab-validate.py")
+tmp = tempfile.mkdtemp(prefix="ab-pm-only-")
+env = dict(os.environ, HOME=tmp, SPEC_LINT_SKILL_ROOTS=tmp)
+r = subprocess.run([sys.executable, "-I", script, "--only", "no-such-skill"],
+                   capture_output=True, text=True, env=env, cwd=tmp, timeout=120)
+shutil.rmtree(tmp, ignore_errors=True)
+spec = importlib.util.spec_from_file_location("ab_validate_probe", script)
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+subset = 0
+if hasattr(mod, "checks_for") and hasattr(mod, "CHECK_LABELS"):
+    picked = mod.checks_for("spec-first-planning")
+    subset = int(0 < len(picked) < len(mod.CHECK_LABELS) and all(
+        any(mod.label_matches(lb, "spec-first-planning") for lb in mod.CHECK_LABELS[fn])
+        for fn in picked))
+print(json.dumps({"rc": r.returncode, "usage": int("usage:" in r.stderr),
+                  "names": int("no check function emits rows labelled 'no-such-skill'"
+                               in r.stderr),
+                  "skip": int("AB_RESULT: SKIP" in r.stdout), "subset": subset}))
+"""
+
+
+def pins_monitor_ab_monitor(tree):
+    return probe(tree, "scripts", _PM_MONITOR_PROBE)
+
+
+def pins_monitor_only(tree):
+    return probe(tree, "scripts", _PM_ONLY_PROBE)
+
+
+def _pm_recipe_shown(m):
+    """One formatter for both arms of the two recipe rows, so equal trees read HELD*."""
+    return "%s, %d PIN-RECIPE" % (_ff_lint_shown(m), len(m["recipes"]))
+
+
+def _pm_survey_shown(m):
+    """One formatter for both arms of the STALE survey row."""
+    return "exit %d, %d SURVEY" % (m["rc"], len(m["survey"]))
+
+
+def _pm_monitor_shown(m):
+    """One formatter for both arms of the ab-monitor row."""
+    if not m["present"]:
+        return "absent"
+    return "record exit %d, check exit %d, %d MONITOR" % (
+        m["record_rc"], m["check_rc"], len(m["monitor"]))
+
+
+def _pm_only_shown(m):
+    """One formatter for both arms of the --only row. It shows no check count, so a
+    check added later does not move the landed row."""
+    what = "usage error" if m["usage"] else "SKIP" if m["skip"] else "other"
+    return "exit %d, %s, %s" % (m["rc"], what, "subset" if m["subset"] else "no subset")
+
+
+def check_pins_monitor(old, new):
+    s = "spec-first-planning"
+    fx = pins_monitor_fixture(new)
+    if not _errored(fx):
+        a, b = pins_monitor_other_where(old, fx), pins_monitor_other_where(new, fx)
+        if not _errored(a, b):
+            f = b["fails"]
+            row(s, "spec_lint --unattended FAILs a stale pin that only another "
+                "requirement's where list names",
+                _ff_lint_shown(a), _ff_lint_shown(b),
+                a["rc"] == 0 and a["result"] == "PASS" and not a["fails"] and b["rc"] == 1
+                and b["result"] == "FAIL" and len(f) == 1
+                and "R1 bumps scratch/SKILL.md from 1.2.0 to 1.3.0" in f[0]
+                and _PM_PIN_FILE + ";" in f[0] and "add each to R1's where list" in f[0],
+                "R1 bumps scratch from 1.2.0 to 1.3.0, a test file pins \"1.2.0\", and only "
+                "R2's where list names it. The head fails and asks to add the file to R1's "
+                "where list, as R1's task moves the version; the baseline counts any where "
+                "list and passes",
+                since=SINCE_PINS_MONITOR)
+        a, b = pins_monitor_prose(old, fx), pins_monitor_prose(new, fx)
+        if not _errored(a, b):
+            row(s, "spec_lint --unattended prints PIN-RECIPE for a prose version in a recipe",
+                _pm_recipe_shown(a), _pm_recipe_shown(b),
+                a["rc"] == 0 and a["result"] == "PASS" and a["recipes"] == []
+                and b["rc"] == 0 and b["result"] == "PASS" and not b["fails"]
+                and b["recipes"] == [_pm_recipe_line(_PM_PROSE_RECIPE)],
+                "the R1 bump, with a recipe that names scratch and says \"version 1.2.0.\" "
+                "with no quotes, at a sentence end. The head names the recipe and still "
+                "passes; the baseline sees only quoted pins and says nothing",
+                since=SINCE_PINS_MONITOR)
+        a, b = pins_monitor_own_folder(old, fx), pins_monitor_own_folder(new, fx)
+        if not _errored(a, b):
+            row(s, "spec_lint --unattended prints PIN-RECIPE for a recipe in the skill's "
+                "own folder",
+                _pm_recipe_shown(a), _pm_recipe_shown(b),
+                a["rc"] == 0 and a["result"] == "PASS" and a["recipes"] == []
+                and b["rc"] == 0 and b["result"] == "PASS" and not b["fails"]
+                and b["recipes"] == [_pm_recipe_line(_PM_OWN_RECIPE)],
+                "the R1 bump, with a recipe under .claude/skills/scratch/features/ that pins "
+                "\"1.2.0\" but never names scratch. The head names the recipe from its "
+                "folder and still passes; the baseline needs the name in the text and says "
+                "nothing",
+                since=SINCE_PINS_MONITOR)
+        a, b = pins_monitor_survey(old, fx), pins_monitor_survey(new, fx)
+        if not _errored(a, b):
+            row(s, "spec_lint --survey prints an installed-copy STALE line once",
+                _pm_survey_shown(a), _pm_survey_shown(b),
+                a["rc"] == 0 and len(a["survey"]) == 2 and b["rc"] == 0
+                and b["survey"] == [_PM_SURVEY_STALE]
+                and b["survey_result"] == "SURVEY_RESULT: 2 spec(s), 1 with findings, "
+                "1 line(s)",
+                "two clean specs; demo-skill 2.0.0 is tracked and 1.0.0 is installed. The "
+                "head prints the STALE line once, under the first spec, and counts it once; "
+                "the baseline repeats it for each spec",
+                since=SINCE_PINS_MONITOR)
+    a, b = pins_monitor_ab_monitor(old), pins_monitor_ab_monitor(new)
+    if not _errored(a, b):
+        row("scripts (ab-monitor)", "ab_monitor.py check names a WORSE row that is new "
+            "since record",
+            _pm_monitor_shown(a), _pm_monitor_shown(b),
+            a["present"] == 0 and b["present"] == 1 and b["record_rc"] == 0
+            and b["check_rc"] == 3 and b["monitor"] == ["MONITOR: new WORSE demo :: a new row"]
+            and b["next"] == 1,
+            "record on an output with one HELD* row, then check on one that adds a WORSE "
+            "row. The head prints one MONITOR line that names the row, a MONITOR_NEXT line "
+            "and exits 3; the baseline has no ab_monitor.py",
+            since=SINCE_PINS_MONITOR)
+    a, b = pins_monitor_only(old), pins_monitor_only(new)
+    if not _errored(a, b):
+        row("scripts (ab-validate --only)", "ab-validate --only picks one skill's checks "
+            "and refuses an unknown skill",
+            _pm_only_shown(a), _pm_only_shown(b),
+            a["rc"] == 0 and a["skip"] == 1 and a["subset"] == 0 and b["rc"] == 2
+            and b["usage"] == 1 and b["names"] == 1 and b["subset"] == 1,
+            "--only no-such-skill, and checks_for(spec-first-planning) read from the module. "
+            "The head refuses the unknown skill with a usage error and picks a proper subset "
+            "of checks; the baseline takes --only as the base ref, prints a SKIP and has no "
+            "subset",
+            since=SINCE_PINS_MONITOR)
+
+
 USAGE = "usage: ab-validate.py [BASE_REF] [--report-dir DIR | --only SKILL]"
 
 
@@ -13585,6 +13845,7 @@ def _run(base, explicit, report_dir, only):
         check_ontology_chain(old, REPO)
         check_feedback_fixes(old, REPO)
         check_replay_pins(old, REPO)
+        check_pins_monitor(old, REPO)
         if report_dir:
             # The evals need the baseline tree, so they run before it is removed.
             import ab_report
