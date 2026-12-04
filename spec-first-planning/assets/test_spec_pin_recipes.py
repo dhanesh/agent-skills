@@ -72,7 +72,8 @@ class RecipePinTests(unittest.TestCase):
         self.assertEqual(recipe_lines(r), [])
 
     def test_no_pin_or_not_a_recipe_gives_no_line(self):
-        self.r.write(RECIPE, "The scratch skill carries version 1.0.0 (not quoted).\n")
+        # Neither a pin nor the prose form: a longer dotted version (R3).
+        self.r.write(RECIPE, "The scratch skill carries version 1.0.0.1 (not quoted).\n")
         self.r.write(".claude/skills/x/notes.md", QUOTED)          # not under features/
         self.r.write("docs/features/scratch.md", QUOTED)           # not under .claude/skills
         self.r.write(".claude/skills/x/features/other.md", QUOTED, track=False)  # untracked

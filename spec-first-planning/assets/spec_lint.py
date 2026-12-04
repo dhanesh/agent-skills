@@ -55,7 +55,10 @@ references/spec-template.md. This linter enforces the mechanical half of
       version and a spec outside a git repository get no finding. A recipe (a file
       under a `.claude/skills/*/features/` directory) is an owner edit and never
       fails: for each bump, each tracked recipe that holds the current version in
-      either pin form and contains the skill's directory name prints one
+      either pin form or in prose (the plain dotted version with no digit or dot on
+      either side, so 11.0.0 and 1.0.0.1 are not 1.0.0), and that contains the
+      skill's directory name or sits under `.claude/skills/<skill>/features/` for
+      that same directory name, prints one
       "PIN-RECIPE: <file> pins "<old>" for <skill>; recipes are owner edits: ask
       the owner to update it" line, which is not counted as an issue.
   O1. (ontology, 2.9.0) An optional `## Ontology` section holds the single
@@ -731,6 +734,14 @@ def pin_regex(version):
     return re.compile(r"([\"'])%s\1" % body)
 
 
+def prose_regex(version):
+    """A regex that finds version written in prose: the plain dotted version with no
+    digit or dot on either side, so 11.2.0 and 1.2.0.1 are not 1.2.0. Recipes only
+    (rule 5h): a skill file that names its version in prose is documentation."""
+    body = r"\.".join(re.escape(part) for part in version.split("."))
+    return re.compile(r"(?<![\d.])%s(?![\d.])" % body)
+
+
 def _version_bumps(spec):
     """[(requirement number, target version, [skill SKILL.md path, ...])] for each
     requirement that says a skill's SKILL.md must carry a version (rule 5h)."""
@@ -792,8 +803,9 @@ def is_recipe(rel):
 def recipe_pin_notes(spec, path):
     """The recipe-pin notes (--unattended, CLI): for each requirement that bumps a
     skill's version, one PIN-RECIPE note per tracked recipe that holds the current
-    version as a pin (see pin_regex) and contains the skill's directory name. A note is
-    never a FAIL and never counts as an issue."""
+    version as a pin (see pin_regex) or in prose (see prose_regex), and that contains
+    the skill's directory name or sits under `.claude/skills/<skill>/features/` for that
+    directory name. A note is never a FAIL and never counts as an issue."""
     root = _repo_root(path)
     if root is None:
         return []
@@ -806,10 +818,15 @@ def recipe_pin_notes(spec, path):
     notes = []
     for _num, skill_md, current, _target in bumped:
         skill = os.path.basename(os.path.dirname(skill_md)) or os.path.basename(root)
-        pin = pin_regex(current)
+        pin, prose = pin_regex(current), prose_regex(current)
+        own = ".claude/skills/%s/features/" % skill
         for rel in recipes:
             text = _read_text(root, rel)
-            if text is None or skill not in text or not pin.search(text):
+            if text is None:
+                continue
+            if not (rel.startswith(own) or skill in text):
+                continue
+            if not (pin.search(text) or prose.search(text)):
                 continue
             note = ("%s pins \"%s\" for %s; recipes are owner edits: ask the owner to "
                     "update it" % (rel, current, skill))
