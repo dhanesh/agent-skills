@@ -10,6 +10,7 @@ Run standalone:  cd spec-first-planning/assets && python3 test_spec_survey.py
 """
 
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -26,6 +27,28 @@ CMD = " [cmd: {python} -m pytest -k rows]"
 assert CMD in PASSING
 # Clean in light mode; one FAIL under --unattended (a criterion with no [cmd: ...]).
 FAILING = PASSING.replace(CMD, "", 1)
+SKILL_MD = os.path.join(os.path.dirname(HERE), "SKILL.md")
+SKILL_NAME = os.path.basename(os.path.dirname(HERE))
+
+
+def skill_text():
+    with open(SKILL_MD, encoding="utf-8") as f:
+        return f.read()
+
+
+def skill_version(text):
+    """The metadata.version of a SKILL.md, quoted or not."""
+    m = re.search(r'^\s+version:\s*"?([0-9][0-9.]*)"?\s*$', text, re.M)
+    assert m, "no metadata.version in %s" % SKILL_MD
+    return m.group(1)
+
+
+def older(version):
+    """A version that compares lower than `version`: its last non-zero part minus one."""
+    parts = [int(p) for p in version.split(".")]
+    i = max(i for i, p in enumerate(parts) if p > 0)
+    parts[i] -= 1
+    return ".".join(str(p) for p in parts)
 
 
 class Repo:
@@ -185,6 +208,88 @@ class SurveyTests(unittest.TestCase):
         (line,) = survey_lines(unattended)
         self.assertTrue(line.startswith("SURVEY: docs/spec.md: FAIL: STALE: demo-skill "), line)
         self.assertEqual(unattended.returncode, 0)
+
+    def _real_skill_with_older_copy(self):
+        """Commit this skill's real SKILL.md and install a copy one step older."""
+        text = skill_text()
+        current = skill_version(text)
+        self.r.write("%s/SKILL.md" % SKILL_NAME, text)
+        inst = os.path.join(self.r.inst, SKILL_NAME)
+        os.makedirs(inst)
+        stale = text.replace(current, older(current))
+        self.assertNotEqual(skill_version(stale), current)
+        with open(os.path.join(inst, "SKILL.md"), "w", encoding="utf-8") as f:
+            f.write(stale)
+        return current
+
+    def test_stale_line_printed_once_for_two_specs(self):
+        current = self._real_skill_with_older_copy()
+        self.r.write("docs/a-spec.md", PASSING)
+        self.r.write("docs/b-spec.md", PASSING)
+        res = self.r.survey("--survey", roots=self.r.inst)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        (line,) = survey_lines(res)
+        self.assertTrue(line.startswith("SURVEY: docs/a-spec.md: STALE: %s installed %s "
+                                        % (SKILL_NAME, older(current))), line)
+        self.assertIn(current, line)
+        self.assertEqual(result_line(res),
+                         "SURVEY_RESULT: 2 spec(s), 1 with findings, 1 line(s)")
+
+    def test_unattended_fail_stale_line_printed_once_for_two_specs(self):
+        current = self._real_skill_with_older_copy()
+        self.r.write("docs/a-spec.md", PASSING)
+        self.r.write("docs/b-spec.md", PASSING)
+        res = self.r.survey("--survey", "--unattended", roots=self.r.inst)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        (line,) = survey_lines(res)
+        self.assertTrue(line.startswith("SURVEY: docs/a-spec.md: FAIL: STALE: %s installed %s "
+                                        % (SKILL_NAME, older(current))), line)
+        self.assertEqual(result_line(res),
+                         "SURVEY_RESULT: 2 spec(s), 1 with findings, 1 line(s)")
+
+    def test_unattended_own_fail_lines_kept_beside_one_stale_line(self):
+        self._real_skill_with_older_copy()
+        self.r.write("docs/a-spec.md", PASSING)
+        self.r.write("docs/b-spec.md", FAILING)
+        res = self.r.survey("--survey", "--unattended", roots=self.r.inst)
+        lines = survey_lines(res)
+        self.assertEqual(len([ln for ln in lines if ": FAIL: STALE: " in ln]), 1, res.stdout)
+        own = [ln for ln in lines if ln.startswith("SURVEY: docs/b-spec.md: FAIL: ")
+               and ": FAIL: STALE: " not in ln]
+        self.assertEqual(len(own), 1, res.stdout)
+        self.assertIn("[cmd: ...]", own[0])
+        self.assertEqual(result_line(res),
+                         "SURVEY_RESULT: 2 spec(s), 2 with findings, 2 line(s)")
+
+    def test_fail_lines_of_every_spec_still_printed_beside_one_stale_line(self):
+        self._real_skill_with_older_copy()
+        self.r.write("docs/a-spec.md", PASSING)
+        bad = PASSING.replace("- R1: The export must include every row.",
+                              "- R1: The export includes every row.")
+        self.assertNotEqual(bad, PASSING)
+        self.r.write("docs/b-spec.md", bad)
+        res = self.r.survey("--survey", roots=self.r.inst)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        lines = survey_lines(res)
+        stale = [ln for ln in lines if ": STALE: " in ln]
+        fails = [ln for ln in lines if ln.startswith("SURVEY: docs/b-spec.md: FAIL: ")]
+        self.assertEqual(len(stale), 1, res.stdout)
+        self.assertTrue(stale[0].startswith("SURVEY: docs/a-spec.md: STALE: "), stale[0])
+        self.assertTrue(fails, res.stdout)
+        self.assertEqual(len(lines), 1 + len(fails), res.stdout)
+        self.assertEqual(result_line(res),
+                         "SURVEY_RESULT: 2 spec(s), 2 with findings, %d line(s)" % len(lines))
+
+    def test_same_fail_line_in_two_specs_is_printed_for_each(self):
+        self.r.write("docs/a-fail.md", FAILING)
+        self.r.write("docs/b-fail.md", FAILING)
+        res = self.r.survey("--survey", "--unattended")
+        lines = survey_lines(res)
+        self.assertEqual([ln.split(": ", 2)[2] for ln in lines][0],
+                         [ln.split(": ", 2)[2] for ln in lines][1])
+        self.assertEqual([ln.split(": ")[1] for ln in lines], ["docs/a-fail.md", "docs/b-fail.md"])
+        self.assertEqual(result_line(res),
+                         "SURVEY_RESULT: 2 spec(s), 2 with findings, 2 line(s)")
 
     def test_outside_git_exits_2(self):
         plain = os.path.join(self._tmp.name, "plain")
