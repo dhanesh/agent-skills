@@ -3,6 +3,7 @@
 - id: bench-harness
 - proven: no
 - anchors: scripts/bench
+- cells: CheckKind.outcome x t1
 
 ## What it is
 
