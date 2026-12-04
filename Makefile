@@ -12,7 +12,7 @@ SKILLS := $(patsubst %/SKILL.md,%,$(wildcard */SKILL.md))
 # as skills are added; it only has to be a floor, not an exact count.
 MIN_SKILLS ?= 15
 
-.PHONY: gate gate-selftest validate scan-leaks dry-run playbook ste test test-integration eval frontmatter readme factory-status bcp14 skill-graph skill-graph-check ab-validate ab-report contract contract-vendor list-skills clean $(addprefix gate-,$(SKILLS))
+.PHONY: gate gate-selftest validate scan-leaks dry-run playbook ste test test-integration eval frontmatter readme factory-status bcp14 skill-graph skill-graph-check ab-validate ab-report ab-monitor-record ab-monitor contract contract-vendor list-skills clean $(addprefix gate-,$(SKILLS))
 
 list-skills:
 	@printf '%s\n' $(SKILLS)
@@ -222,6 +222,19 @@ ab-validate: clean
 AB_REPORT_DIR ?= docs/ab-reports
 ab-report: clean
 	@python3 scripts/ab-validate.py $(BASE) --report-dir $(AB_REPORT_DIR)
+
+# Run monitor: save the WORSE/UNPROVEN rows, the summary counts and the spec-survey
+# lines once (ab-monitor-record), then report only what is new (ab-monitor; exit 3
+# when anything is new). Without AB_OUTPUT it runs a full ab-validate (minutes).
+#   make ab-monitor-record [AB_MONITOR_STATE=<file>] [AB_OUTPUT=<file>] [SURVEY_OUTPUT=<file>]
+#   make ab-monitor        [AB_MONITOR_STATE=<file>] [AB_OUTPUT=<file>] [SURVEY_OUTPUT=<file>]
+AB_MONITOR_STATE ?= .skill-contract/runs/ab-monitor-state.json
+AB_MONITOR_ARGS = $(if $(AB_OUTPUT),--ab-output $(AB_OUTPUT)) $(if $(SURVEY_OUTPUT),--survey-output $(SURVEY_OUTPUT))
+ab-monitor-record: clean
+	@mkdir -p $(dir $(AB_MONITOR_STATE))
+	@python3 scripts/ab_monitor.py record $(AB_MONITOR_STATE) $(AB_MONITOR_ARGS)
+ab-monitor: clean
+	@python3 scripts/ab_monitor.py check $(AB_MONITOR_STATE) $(AB_MONITOR_ARGS)
 
 # skill-contract (docs/skill-contract/SPEC.md): the reference checker's
 # conformance vectors and the end-to-end handoff proof. Also runs in `gate`.
