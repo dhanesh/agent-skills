@@ -163,6 +163,47 @@ class Monitor(unittest.TestCase):
                                       "--survey-output", bad_sv)
         self.assertEqual(rc, 2, err)
 
+    def test_a_row_whose_mark_changed_is_new_with_its_old_mark(self):
+        row = ("growth-review", "a flaky claim")
+        a0, s0 = self.record(ab=ab_output(extra_rows=[row + ("UNPROVEN",)],
+                                          unproven=1, worse=1))
+        a1 = self.write("ab1.txt", ab_output(extra_rows=[row + ("WORSE",)], worse=2))
+        rc, out, _ = self.run_monitor("check", self.state, "--ab-output", a1,
+                                      "--survey-output", s0)
+        self.assertEqual(rc, 3, out)
+        monitor = [ln for ln in out.splitlines() if ln.startswith("MONITOR: ")]
+        self.assertEqual(monitor, [
+            "MONITOR: new WORSE growth-review :: a flaky claim (was UNPROVEN)"])
+        self.assertIn("MONITOR_RESULT: 1 new (", out)
+        self.assertIn("MONITOR_NEXT: ", out)
+
+    def test_same_row_same_mark_is_not_new(self):
+        row = ("growth-review", "a flaky claim", "UNPROVEN")
+        a0, s0 = self.record(ab=ab_output(extra_rows=[row], unproven=1, worse=1))
+        rc, out, _ = self.run_monitor("check", self.state, "--ab-output", a0,
+                                      "--survey-output", s0)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("MONITOR_RESULT: 0 new (", out)
+        self.assertNotIn("MONITOR: ", out)
+
+    def test_a_state_file_from_before_marks_still_reads(self):
+        # Rows of two items: the shape of a state written before the mark was kept.
+        a0 = self.write("ab0.txt", ab_output(
+            extra_rows=[("growth-review", "a flaky claim", "UNPROVEN")],
+            unproven=1, worse=1))
+        s0 = self.write("sv0.txt", survey_output())
+        with open(self.state, "w", encoding="utf-8") as fh:
+            json.dump({"rows": [["spec-first-planning", "an old regression"],
+                                ["growth-review", "a flaky claim"]],
+                       "counts": {}, "summary": "",
+                       "survey": ["docs/a-spec.md: FAIL: R1 has no proof"]}, fh)
+        rc, out, err = self.run_monitor("check", self.state, "--ab-output", a0,
+                                        "--survey-output", s0)
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("MONITOR_RESULT: 0 new (", out)
+        self.assertNotIn("MONITOR: ", out)
+        self.assertNotIn("(was ", out)
+
     def test_usage_errors_exit_2(self):
         a = self.write("ab.txt", ab_output())
         for args in ([], ["record"], ["watch", self.state], ["check", "--ab-output", a],
