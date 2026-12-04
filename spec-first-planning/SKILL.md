@@ -200,8 +200,9 @@ otherwise stop and tell the user that this skill needs Python 3.10 or newer.
    - **The planned-code note** (`--unattended`, the CLI only). A decision with no
      `[checked: <argv>]` hint that cites, in backticks, a code-shaped name that no tracked
      code holds yet, and that a requirement of the same spec names as a whole token, is a
-     claim about code the plan will build. It prints one line, which is never a FAIL and
-     never a survey line: `NOTE: <decision id> cites <names>, which no tracked code holds
+     claim about code the plan will build. It prints one line, which is not a FAIL and
+     not a survey line, because it warns about a later merge and not about a defect in
+     the spec now: `NOTE: <decision id> cites <names>, which no tracked code holds
      yet and <requirement ids> name; once one is built, the checked rule fails this
      decision: add a [checked: <argv>] that holds after the merge, or write the names
      without backticks`. The note uses the checked rule's search, so a name gets the note
