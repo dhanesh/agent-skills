@@ -191,3 +191,4 @@ sections; this file is the cross-spec log.
 - The run's monitor is a frozen copy of `scripts/ab_monitor.py` from the run base, because one task changes the monitor.
 - The run needs a `bench-harness` feature entry in the verify skill. Recipes are owner edits, so the owner adds it before the grant, with a stub `scripts/bench/README.md` for its anchor.
 - 2026-12-04 ~18:45 IST: the owner said "commit the bench-harness patch yourself". The agent committed the feature entry, its README line and the stub `scripts/bench/README.md` before the grant. This is an owner-authorised recipe edit, not a run task.
+- 2026-12-04 ~18:55 IST, grant ask: the owner chose "Yes, grant it" for the bench-and-briefs plan (11 tasks, 4 waves, budget as last run, 99 dispatches derived, frozen ab_monitor.py copy as the run monitor). This confirms D12, the eight skills of a staged arm. The Ossie importer stays out of this run.
