@@ -5,7 +5,8 @@ PR #148. The full step log is in `2026-12-04-bench-and-briefs-run-log.md`.
 
 ## Result
 
-- 11 of 11 tasks proven and merged. 39 of 99 dispatches. Two repairs (T2 and T10).
+- 11 of 11 tasks proven and merged. 39 of 99 dispatches: 11 executors, 3 repairs (T2, T7
+  and T10), 13 reviewers and 12 verifiers.
 - Integration passed at 9628423.
 - A full `make gate` on the merged head: `GATE_RESULT: PASS`.
 - A full `make ab-validate` on the merged head:
@@ -50,9 +51,12 @@ PR #148. The full step log is in `2026-12-04-bench-and-briefs-run-log.md`.
 3. **A task added a sentence that the playbook check marks WORSE** (T7). The sentence
    "never a FAIL and never a survey line" gave no reason (PP-5). The monitor caught it after
    the merge, and the run paused. The owner chose "T11 rewords it".
-4. **That ruling put the plan in a deadlock** (T10). T10's verify recipe needs a full A/B
-   with `AB_RESULT: PASS`, and T11 comes after T10. The verifier rightly failed T10. On the
-   advisor's ruling, T10's repair carried the reword (departure 2), and T11 did not.
+4. **The conductor's recommendation put the plan in a deadlock** (T10). I recommended
+   "T11 rewords it" without reading T10's verify recipe, which needs a full A/B with
+   `AB_RESULT: PASS`. T11 comes after T10, so the verifier rightly failed T10. On the
+   advisor's ruling, T10's repair carried the reword (departure 2), and T11 did not. This
+   repeats a finding of the last run: the same recipe failed its T1 for a row that another
+   task owned.
 5. **Two sequencing slips by the conductor.**
    - T3 merged in the same command that printed the after-T7 monitor result, before the
      conductor read it. T3 touches only `scripts/bench/`, so it could not cause the row.
@@ -62,7 +66,12 @@ PR #148. The full step log is in `2026-12-04-bench-and-briefs-run-log.md`.
    a row scored 0.47 to 0.61. After the advisor's advice, the conductor asked one Noul per
    clause, with the reviewer's report word for word. Those scored 0.74 to 0.98. Earlier,
    for T8 and T4, the conductor sent a shortened report, which the owner's rule does not
-   allow.
+   allow. Not every uncertain or negative score went to the advisor:
+   - T1, T6, T2 and T8 were mid-band, and I settled each one by reading the code or by
+     driving it myself.
+   - T3 scored 0.10, a clear no on a thin report, and I passed it on my own clause check.
+
+   The owner's rule sends those to the advisor.
 7. **Docs outside a task's where list went stale** (T9, T10). T8 changed what
    `brief verifier` does, so a docs test and the `run-protocol.md` row became false. T10
    added the `(was <old mark>)` line, so CLAUDE.md became wrong. Both were fixed inside
@@ -76,7 +85,7 @@ PR #148. The full step log is in `2026-12-04-bench-and-briefs-run-log.md`.
 | 2 | Owner: "T11 rewords it" | T10's repair reworded the PP-5 sentence in `spec-first-planning/SKILL.md` and added the `docs/decisions.md` line | Advisor (T10's recipe needs a passing A/B) | Revert one sentence |
 | 3 | R11: one CLAUDE.md paragraph | Also one sentence on the `(was <old mark>)` line | Advisor, after Jev 0.69 | Remove one sentence |
 | 4 | T9's where list | T9 also corrected `references/run-protocol.md` and one assertion in `test_cells_docs.py` | Reviewer, Jev 0.94 | Revert both (they would be false) |
-| 5 | R4: `check` exits 0 or 1 | `check` exits 2 when the solution folder or the task cannot be read | Advisor (house exit convention) | Map 2 to 1 |
+| 5 | R4: `check` exits 0 when every check passes and 1 otherwise | `check` exits 2 when the solution folder cannot be read (R4 already gives exit 2 for an unknown task) | Advisor (house exit convention) | Map 2 to 1 |
 
 ## Next-run candidates
 
@@ -93,7 +102,9 @@ PR #148. The full step log is in `2026-12-04-bench-and-briefs-run-log.md`.
 6. `scripts/test_ab_pins_monitor_rows.py` fixes the order of A/B checks. Each new campaign
    has to work around it. Relax it.
 7. The NOTE text says "and R1 name;" for one requirement. Make it "names" for one.
-8. From earlier runs, still open: the pin lint misses a pin that stays old after a bump;
+8. The derived-count test in `test_ab_only.py` copies the filter that `checks_for` uses, so
+   it is close to a tautology (the T10 reviewer's caveat). Count from the map another way.
+9. From earlier runs, still open: the pin lint misses a pin that stays old after a bump;
    the spec-hints recipe lacks a `--survey` step.
 
 ## The benchmark

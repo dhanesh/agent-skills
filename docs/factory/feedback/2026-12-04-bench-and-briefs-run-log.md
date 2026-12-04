@@ -69,14 +69,14 @@ The conductor's step log for run `run-20261204T132552Z-e06a17`, copied from its 
 - T9 evidence (approved proof + 3 recipes; two sub-recipes not driven: red-proof finish, contract-changed park).
 - monitor after-T5 9d9274f: 0 new. T9 merged 71f5f12; after-T9 monitor running.
 - T10 evidence REJECT evidence-failed ab-validate (pp5 WORSE row, known). Advisor: record fail; T10 repair carries departure 2 (reword + decisions line), not T11, because T10's recipe needs AB PASS. T11 notes stripped of departure 2. Repair sent to T10 executor.
-- monitor after-T9 71f5f12 (see output).
+- monitor after-T9 71f5f12: 0 new (0 improved · 111 held · 305 landed · 0 unproven · 1 worse, the known pp5 row).
 - after-T9: 0 new. Restored state.before-pp5.json as state.json (pp5 no longer known): after-T10 must show 0 new, 0 worse.
 - T10 repair DONE e2b25ba (SKILL.md 1 sentence + decisions line; executor: PP-5 PASS, bcp14 PASS, gate-skill sfp PASS 96/96, full ab-validate 0 worse AB_RESULT PASS). verify pass; fresh reviewer + my gate-skill sfp running.
 - T10 repair review pass (Jev per-clause .94-.96); fresh verifier dispatched + id sent.
 - my gate-skill spec-first-planning at e2b25ba: GATE_RESULT PASS (96/96).
 - T10 evidence pass (full ab-validate 0 worse AB PASS; R10 proof vs base-written state). T10 merged 9304296; after-T10 monitor (original state) running.
 - T11 started (last task).
-- monitor after-T10 9304296 (original state): see output.
+- monitor after-T10 9304296 (original state): 0 new (0 improved · 111 held · 306 landed · 0 unproven · 0 worse).
 - T11 DONE f4c40b7,8854a47 (executor full ab-validate: 4 improved, 0 unproven, 0 worse, AB PASS). verify pass; reviewer dispatched. Concern: sibling row test forces check order (next-run item).
 - T11 review pass (Jev .74-.97 verbatim). Verifier next.
 - T11 evidence pass (4 IMPROVED rows quoted, 0 worse, AB PASS). T11 merged 9628423. ALL 11 merged. after-T11 monitor + full make gate running.
