@@ -161,3 +161,11 @@ sections; this file is the cross-spec log.
 - Budget, "Until the stop rule": keep going, checking in only at grants and merges. Each run still needs the owner's yes to its grant, and the owner merges each PR.
 - Scope, "Factory chain": the skills in the README stage table and their docs, with the first-run path (install to first verified PR) as the priority.
 - The owner asked: "use advisor and jev handsomely in the improvement loop". Jev takes every rank, classify and yes/no call, batched (feedback ranking, kind, evidence-matches-verdict), with the reviewer's verbatim report as state; uncertain results go to the advisor. The advisor reviews each spec, each run report, the benchmark design and each stop-rule decision.
+- Model spend for the benchmark (`claude -p` runs) is an owner gate. No paid run starts until the owner agrees a per-session, per-pass and total cap and places the key. The agent never reads or places the key. Asked at the #144 ping and again at the next grant.
+
+## 2026-12-04: replay-and-pins merged to main; next run planned
+
+- The owner merged #144 into `factory/replay-pins-work` (f2855ed) and #145 into `main` (4ca6db9), both with merge commits, so `SINCE_REPLAY_PINS` (cfdad76) is on `main`. spec-first-planning 2.13.0 and factory-conductor 1.9.0 were reinstalled for all 7 agents and match `main`.
+- The owner did not comment on the D5 and R10 reading at either merge. It stays unconfirmed, and the next grant ask repeats it.
+- Benchmark design draft 2, after the advisor's review: `docs/factory/benchmark/2026-12-04-first-run-benchmark-design.md`, with its simulations in `docs/factory/benchmark/sim/`. The primary score is the share of outcome checks passed. A pass is up to 3 looks of 20 runs per arm, with a stratified permutation test (p <= 0.05 per look). Simulated false positives are 6-9%, and a true +20 is found 93% of the time at base 0.50. The pilot reruns the simulation with real variance before the owner freezes the numbers.
+- Next run scope (agent's proposal from a Jev scope call and the advisor's cut, for the owner's yes at the grant): fixes 3, 1, 2, 12, 4 and 9 of the replay-and-pins report, the planner eval checks and the c33 scope sentence. Spec: `docs/factory/2026-12-04-pins-and-monitor-spec.md`.
