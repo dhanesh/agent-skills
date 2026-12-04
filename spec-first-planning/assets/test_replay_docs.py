@@ -4,7 +4,7 @@ README.md, references/spec-format.md and references/unattended.md each describe
 `--survey` and the replay rule, the escaped pin form, the PIN-RECIPE line, the
 default-branch order, the `critical` list and the field registry, and say to give every
 decision that claims something about code a `[checked: <argv>]` command, with or without
-backticks. SKILL.md and SKILL_VERSION carry 2.13.0, and the behaviour the docs describe
+backticks. SKILL.md and SKILL_VERSION carry the current version, and the behaviour the docs describe
 matches the code. Stdlib-only, offline, deterministic: nothing here reads installed
 skills, and nothing runs the CLI.
 
@@ -23,7 +23,7 @@ import installed_check  # noqa: E402
 import spec_lint  # noqa: E402
 import spec_to_tasks  # noqa: E402
 
-VERSION = "2.13.0"
+VERSION = "2.14.0"
 DOCS = (("SKILL.md",), ("README.md",), ("references", "spec-format.md"),
         ("references", "unattended.md"))
 REGISTRY_URL = ("https://github.com/dhanesh/agent-skills/blob/main/docs/skill-contract/"

@@ -17,7 +17,7 @@ license: MIT
 compatibility: Requires Python 3.10+ (`python3`, `python`, `py -3` or `$SKILL_PYTHON`), stdlib only, and a POSIX-like shell; fully offline, no network.
 metadata:
   author: dhanesh
-  version: "2.13.0"
+  version: "2.14.0"
   skill-contract: "1"
   tags: "planning,spec,requirements,acceptance-criteria,task-decomposition,verification,coverage"
 ---
@@ -190,8 +190,9 @@ otherwise stop and tell the user that this skill needs Python 3.10 or newer.
      about existing code. End it with `[checked: <argv>]` after its `(source: ...)`: the
      command that shows the claim holds, under the same rule as `[cmd: ...]`. Without one
      the decision fails, and the FAIL line names the decision and the cited names.
-     The lint sees only backticked names, so you MUST give every decision that claims
-     something about code a `[checked: <argv>]` command, with or without backticks,
+     The lint sees only backticked names, so under `--unattended` you MUST give every
+     decision that claims something about code a `[checked: <argv>]` command, with or
+     without backticks,
      because a claim about code that nobody ran can send a whole run down a wrong path.
      Give the argv a pathspec (`-- <file>`, as in
      `[checked: git grep -n -F -e "REFS = (" -- <skill>/assets/installed_check.py]`), so
@@ -200,20 +201,30 @@ otherwise stop and tell the user that this skill needs Python 3.10 or newer.
      carries a newer version bumps that skill. Each file under the skill's directory that
      still holds the current version as a quoted string, plain (`"1.4.0"`) or in the
      escaped pin form with each dot written as `\.` or `\\.` (`"1\.4\.0"`, as a regex
-     pin in a test writes it), and is in no requirement's `[where: ...]` list, fails, so
-     the bump moves every pin. Add each named file to the requirement's where list. A
+     pin in a test writes it), and is not in the bumping requirement's own `[where: ...]`
+     list, fails, so the bump moves every pin. Another requirement's where list does not
+     count: the bumping requirement's task moves the version, so its own task moves the
+     pin (from 2.14.0; the FAIL text still says the files "are in no requirement's
+     [where: ...] list"). Add each named file to the bumping requirement's where list. A
      recipe under `.claude/skills/*/features/` never fails: each tracked recipe that holds
-     the current version in either pin form and names the skill prints
+     the current version in either pin form or in prose, and that names the skill or sits
+     in the skill's own folder `.claude/skills/<skill>/features/`, prints
      `PIN-RECIPE: <file> pins "<old>" for <skill>; recipes are owner edits: ask the owner
-     to update it`. Recipes are owner edits, so do not edit the recipe; give the owner the
-     line.
+     to update it`. A prose version is the plain dotted version with no digit or dot
+     before it and no digit, or dot and digit, after it: "carries version 1.8.1." at a
+     sentence end counts, but "11.8.1" and "1.8.1.1" are not 1.8.1. Recipes are owner
+     edits, so do not edit the recipe; give the owner the line.
 
    **Replay a lint rule over every tracked spec.** A new or changed lint rule can fail
    specs that passed before. `python3 "$SKILL_DIR/assets/spec_lint.py" --survey
    [--converged|--unattended] <repo-root>` lints every tracked Markdown file that has each of
    `## Requirements`, `## Acceptance criteria`, `## Required truths` and `## Decisions` exactly
-   once, prints `SURVEY: <path>: <line>` for each `FAIL:` or `STALE:` line, then
-   `SURVEY_RESULT: <s> spec(s), <f> with findings, <n> line(s)`, and exits 0 whatever the lint
+   once, prints `SURVEY: <path>: <line>` for each `FAIL:` line of each spec, then
+   `SURVEY_RESULT: <s> spec(s), <f> with findings, <n> line(s)`. An installed-copy stale
+   line is the same for every spec, so the survey prints each distinct one, plain `STALE:`
+   or the `--unattended` form `FAIL: STALE:`, once, under the first spec that printed it,
+   and counts it once; a later spec whose only finding is that shared stale line (under
+   `--unattended` too) does not count in "with findings". The survey exits 0 whatever the lint
    results are (2 when the root is not in a git repository). The replay rule: a requirement
    that adds or changes a lint rule carries an acceptance criterion that compares the survey
    on the base and on the head, and you review each new line before the rule goes into a
