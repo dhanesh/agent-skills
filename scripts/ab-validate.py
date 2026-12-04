@@ -18,7 +18,13 @@ masquerade as a win, and a "fix" that changes no measurement is not a fix.
 
 Usage:
     python3 scripts/ab-validate.py [BASE_REF]     # default: the ref in BASE_DEFAULT
-    make ab-validate BASE=<ref>
+    python3 scripts/ab-validate.py [BASE_REF] --only <skill>   # one skill's rows
+    make ab-validate BASE=<ref> [ONLY=<skill>]
+
+`--only <skill>` runs only the check functions that CHECK_LABELS maps to that
+skill and prints only rows labelled with it (or with a bracketed qualifier after
+it). It is a quick look, NOT the full gate: its output ends with
+`AB_SUBSET: <skill> (not the full gate)`, and ab_monitor.py refuses it.
 
 stdlib only, offline, deterministic. Each arm runs in its own subprocess so two
 versions of the same module name can never collide in one interpreter. Requires git
@@ -396,6 +402,168 @@ ROWS = []
 # double crash used to be reported as a guard holding.
 PROBE_ERRORS = []
 
+# Which row labels each check function emits. `--only <skill>` runs the functions
+# whose entry holds that skill or "<skill> (<qualifier>)", and a full run fails
+# with a MAP: line for any label a function emits that its entry lacks. Add an
+# entry for every new check function: scripts/test_ab_only.py fails when a
+# function's source holds a row label its entry lacks, or a check_* function has
+# no entry. The order is the order main() calls them in.
+CHECK_LABELS = {
+    "check_world_model": ("world-model-ledger",),
+    "check_hygiene": ("context-hygiene-kit",),
+    "check_okf": ("feynman-walkthrough", "okf-site-kit (consumer)"),
+    "check_loops": ("crafting-self-prompting-loops",),
+    "check_mockstar": ("mockstar-mock",),
+    "check_audit_guardrails": ("gates",),
+    "check_autopsy": ("bug-autopsy",),
+    "check_grounding": ("base-in-reality",),
+    "check_gardener": ("knowledge-gardener",),
+    "check_spec_planning": ("spec-first-planning",),
+    "check_clean_code": ("clean-code",),
+    "check_starlight": ("starlight-handbook-kit",),
+    "check_test_safety_net": ("test-safety-net",),
+    "check_test_safety_net_ranker": ("test-safety-net",),
+    "check_test_safety_net_guard": ("test-safety-net",),
+    "check_test_safety_net_round6": ("test-safety-net",),
+    "check_test_safety_net_round7": ("test-safety-net",),
+    "check_test_safety_net_node": ("test-safety-net",),
+    "check_test_safety_net_node_triage": ("test-safety-net",),
+    "check_test_safety_net_node_precise": ("test-safety-net",),
+    "check_test_safety_net_node_guard": ("test-safety-net",),
+    "check_test_safety_net_node_wired": ("test-safety-net",),
+    "check_test_safety_net_node_fixround_1": ("test-safety-net",),
+    "check_test_safety_net_node_fixround_2": ("test-safety-net",),
+    "check_test_safety_net_go": ("test-safety-net",),
+    "check_test_safety_net_go_review2": ("test-safety-net",),
+    "check_test_safety_net_rust": ("test-safety-net",),
+    "check_test_safety_net_rust_v0": ("test-safety-net",),
+    "check_test_safety_net_rust_r11": ("test-safety-net",),
+    "check_skill_contract": ("skill-contract",),
+    "check_test_safety_net_node_ffi": ("test-safety-net",),
+    "check_bcp14": ("bcp14",),
+    "check_bcp14_registry": ("bcp14",),
+    "check_pp5_reasons": ("pp5",),
+    "check_factory_trust_bir": ("base-in-reality",),
+    "check_factory_trust_vi": ("verifier-installer",),
+    "check_factory_trust_ba": ("bug-autopsy",),
+    "check_autonomy_grant": ("skill-contract",),
+    "check_factory_conductor": ("factory-conductor",),
+    "check_factory_conductor_q3": ("factory-conductor",),
+    "check_factory_conductor_q3_review": ("factory-conductor",),
+    "check_factory_conductor_reentry": ("factory-conductor",),
+    "check_evidence_gate": ("factory-conductor",),
+    "check_verification_forge": ("verification-skill-forge",),
+    "check_runtime_proof_planning": ("spec-first-planning",),
+    "check_factory_trial_fixes": ("factory-conductor",),
+    "check_release_conductor": ("release-conductor",),
+    "check_release_checker": ("skill-contract (release)",),
+    "check_ops_intake": ("ops-intake", "spec-first-planning"),
+    "check_intake_feedback": ("ops-intake",),
+    "check_idea_validation": ("idea-validation", "spec-first-planning"),
+    "check_spend_metering": ("factory-conductor",),
+    "check_spend_review": ("factory-conductor",),
+    "check_factory_hardening": ("idea-validation", "ops-intake"),
+    "check_growth_review": ("growth-review",),
+    "check_idea_names": ("idea-validation",),
+    "check_money_ledger": ("factory-conductor",),
+    "check_spend_request": ("factory-conductor",),
+    "check_agent_names": ("growth-review", "idea-validation"),
+    "check_portability_resolver": ("skill-contract",),
+    "check_portability_hooks": (
+        "context-hygiene-kit", "tmux-agent-herdr-lite", "world-model-ledger"),
+    "check_portability_rule": ("portability",),
+    "check_py_gate_glued": ("gates",),
+    "check_migration_judge": ("ai-migration-operating-model",),
+    "check_loops_long_run": ("crafting-self-prompting-loops",),
+    "check_mockstar_encoding": ("mockstar-mock",),
+    "check_tsn_pytest_reporter": ("test-safety-net",),
+    "check_forge_port_stable": ("verification-skill-forge",),
+    "check_proof_tier_gate": ("factory-conductor", "spec-first-planning"),
+    "check_proof_tier_trust": ("factory-conductor", "verification-skill-forge"),
+    "check_spec_hint_brackets": ("spec-first-planning",),
+    "check_forge_recorder_names": ("verification-skill-forge",),
+    "check_af_spec_first_planning": ("spec-first-planning",),
+    "check_af_ops_intake": ("ops-intake",),
+    "check_af_growth_review": ("growth-review",),
+    "check_af_factory_conductor": ("factory-conductor",),
+    "check_af_verifier_installer": ("verifier-installer",),
+    "check_af_factory_pipeline": ("factory-pipeline",),
+    "check_af_incident_watch": ("incident-watch",),
+    "check_run4_factory_pipeline": ("factory-pipeline (incident-probe)",),
+    "check_run4_factory_conductor": (
+        "factory-conductor (pr-cmd allowlist)", "factory-conductor (pr-number)",
+        "factory-conductor (skill-shadow)"),
+    "check_run4_ops_intake": ("ops-intake",),
+    "check_run5_feynman": (
+        "feynman-walkthrough (fingerprint)", "feynman-walkthrough (git-safe)"),
+    "check_run5_gardener": (
+        "knowledge-gardener (fingerprint)", "knowledge-gardener (git-safe)"),
+    "check_run5_jev": ("jev-agent-setup", "jev-agent-setup (images)"),
+    "check_run5_hygiene": ("context-hygiene-kit (isolation)",),
+    "check_run5_world_model": ("world-model-ledger (isolation)",),
+    "check_run5_tmux": (
+        "tmux-agent-herdr-lite (argv)", "tmux-agent-herdr-lite (isolation)"),
+    "check_run5_okf_site": (
+        "okf-site-kit (assets)", "okf-site-kit (escaping)", "okf-site-kit (links)"),
+    "check_okf_md_symlink": ("okf-site-kit (pages)",),
+    "check_run5_loops": ("crafting-self-prompting-loops (checkpoint gate)",),
+    "check_run5_test_safety_net": ("test-safety-net (precise opt-in)",),
+    "check_run5_fixture_moves": (
+        "ops-intake (fixture hygiene)", "security-posture-audit (fixtures)"),
+    "check_ontology_step_spf": ("spec-first-planning (ontology step)",),
+    "check_ontology_step_autopsy": ("bug-autopsy (ontology step)",),
+    "check_ontology_step_pipeline": ("factory-pipeline (ontology step)",),
+    "check_gate_plan": ("verification-skill-forge (gate plan)",),
+    "check_ontology_chain": (
+        "factory-conductor", "spec-first-planning", "spec-first-planning (grant ontology)",
+        "verification-skill-forge"),
+    "check_feedback_fixes": ("spec-first-planning", "verification-skill-forge"),
+    "check_replay_pins": ("factory-conductor", "spec-first-planning"),
+}
+
+_CURRENT_CHECK = [None]   # the check function whose rows row() is recording
+
+
+def label_matches(label, skill):
+    """True if a row label is `skill`, or `skill` with a bracketed qualifier."""
+    return label == skill or label.startswith(skill + " (")
+
+
+def checks_for(skill):
+    """The check functions whose map entry names `skill`, in CHECK_LABELS order."""
+    return [fn for fn, labels in CHECK_LABELS.items()
+            if any(label_matches(lb, skill) for lb in labels)]
+
+
+def known_skills():
+    """Every skill or repo-wide name a row label carries, qualifier dropped."""
+    return sorted({lb.split(" (", 1)[0].strip()
+                   for labels in CHECK_LABELS.values() for lb in labels})
+
+
+def map_gaps(rows, labels_map=None):
+    """[(check function, label)] for each row label its map entry lacks, once each."""
+    labels_map = CHECK_LABELS if labels_map is None else labels_map
+    gaps = []
+    for r in rows:
+        key = (r.get("check"), r["skill"])
+        if key[0] and key[1] not in labels_map.get(key[0], ()) and key not in gaps:
+            gaps.append(key)
+    return gaps
+
+
+def _tracked(name, fn, selected):
+    """Wrap a check function: record its name on each row; skip it when not selected."""
+    def run(*a, **kw):
+        if selected is not None and name not in selected:
+            return None
+        _CURRENT_CHECK[0] = name
+        try:
+            return fn(*a, **kw)
+        finally:
+            _CURRENT_CHECK[0] = None
+    return run
+
 
 def _errored(*vals):
     """True if any probe result is an error dict.
@@ -422,7 +590,7 @@ def row(skill, dimension, old, new, ok, note="", kind="delta", since=None):
     """
     ROWS.append({"skill": skill, "dimension": dimension, "old": old, "new": new,
                  "ok": ok, "note": note, "kind": kind, "since": since,
-                 "moved": str(old) != str(new)})
+                 "moved": str(old) != str(new), "check": _CURRENT_CHECK[0]})
 
 
 def classify_row(r, base):
@@ -13236,21 +13404,45 @@ def check_replay_pins(old, new):
             since=SINCE_REPLAY_PINS)
 
 
+USAGE = "usage: ab-validate.py [BASE_REF] [--report-dir DIR | --only SKILL]"
+
+
+def _take_opt(args, flag):
+    """Remove `flag VALUE` from args; return VALUE, None if absent, or False if bare."""
+    if flag not in args:
+        return None
+    i = args.index(flag)
+    if i + 1 >= len(args) or args[i + 1].startswith("--"):
+        return False
+    value = args[i + 1]
+    del args[i:i + 2]
+    return value
+
+
 def main():
     if "--self-test" in sys.argv[1:]:
         return self_test()
+    # Usage errors come before every SKIP path, so a typo never reads as a skip.
+    args = sys.argv[1:]
+    report_dir = _take_opt(args, "--report-dir")
+    only = _take_opt(args, "--only")
+    if report_dir is False or only is False or len(args) > 1 \
+            or any(a.startswith("--") for a in args):
+        print(USAGE, file=sys.stderr)
+        return 2
+    if only is not None and report_dir is not None:
+        print(USAGE, file=sys.stderr)
+        print("ab-validate: --only cannot write a report: a report needs every row. "
+              "Drop --only, or drop --report-dir", file=sys.stderr)
+        return 2
+    if only is not None and not checks_for(only):
+        print(USAGE, file=sys.stderr)
+        print("ab-validate: no check function emits rows labelled %r; pass one of: %s"
+              % (only, ", ".join(known_skills())), file=sys.stderr)
+        return 2
     if shutil.which("git") is None:
         print("AB_RESULT: SKIP (git not available)")
         return 0
-    args = sys.argv[1:]
-    report_dir = None
-    if "--report-dir" in args:
-        i = args.index("--report-dir")
-        if i + 1 >= len(args):
-            print("usage: ab-validate.py [BASE_REF] [--report-dir DIR]", file=sys.stderr)
-            return 2
-        report_dir = args[i + 1]
-        del args[i:i + 2]
     explicit = bool(args)
     base = args[0] if args else default_base()
     if not base:
@@ -13263,6 +13455,20 @@ def main():
               f"shallow checkout? fetch it, or pass another ref)")
         return 0
 
+    # Every check_* function records its name on its rows; under --only the
+    # functions whose map entry lacks the skill do not run at all.
+    selected = set(checks_for(only)) if only is not None else None
+    originals = {n: f for n, f in globals().items()
+                 if n.startswith("check_") and callable(f)}
+    for n, f in originals.items():
+        globals()[n] = _tracked(n, f, selected)
+    try:
+        return _run(base, explicit, report_dir, only)
+    finally:
+        globals().update(originals)
+
+
+def _run(base, explicit, report_dir, only):
     tmp = tempfile.mkdtemp(prefix="ab-validate-")
     old = os.path.join(tmp, "baseline")
     r = subprocess.run(["git", "-C", REPO, "worktree", "add", "--detach", old, base],
@@ -13390,9 +13596,11 @@ def main():
                        capture_output=True)
         shutil.rmtree(tmp, ignore_errors=True)
 
-    width = max(len(r["dimension"]) for r in ROWS)
+    shown = ROWS if only is None else [r for r in ROWS if label_matches(r["skill"], only)]
+    subset = "AB_SUBSET: %s (not the full gate)" % only if only is not None else None
+    width = max([len(r["dimension"]) for r in shown] or [0])
     current = None
-    for r in ROWS:
+    for r in shown:
         if r["skill"] != current:
             current = r["skill"]
             print("=== %s ===" % current)
@@ -13409,10 +13617,13 @@ def main():
             print("  %s/%s: %s" % (os.path.basename(tree.rstrip("/")), subdir,
                                    err.splitlines()[-1][:120] if err else "(no output)"))
         print("\n%d probe(s) crashed — no dimension can be classified from a run\n"
-              "that did not measure anything.\nAB_RESULT: FAIL" % len(PROBE_ERRORS))
+              "that did not measure anything." % len(PROBE_ERRORS))
+        if subset:
+            print(subset)
+        print("AB_RESULT: FAIL")
         return 1
 
-    marks = [classify_row(r, base)[0] for r in ROWS]
+    marks = [classify_row(r, base)[0] for r in shown]
     worse = marks.count("WORSE")
     improved = marks.count("IMPROVED")
     held = marks.count("HELD")
@@ -13421,10 +13632,14 @@ def main():
     print("%d improved · %d guards held · %d landed (HELD*, proven before this "
           "baseline) · %d unproven · %d worse"
           % (improved, held, landed, unproven, worse))
-    ok = not worse and not unproven
+    gaps = map_gaps(ROWS)
+    for fn, label in gaps:
+        print("MAP: %s emits %s, which its map entry lacks; add it to the map"
+              % (fn, label))
+    ok = not worse and not unproven and not gaps
     if report_dir:
         import ab_report
-        rows = [dict(r, mark=m) for r, m in zip(ROWS, marks)]
+        rows = [dict(r, mark=m) for r, m in zip(shown, marks)]
         meta = {"branch": _git_out("rev-parse", "--abbrev-ref", "HEAD") or "detached",
                 "head": _git_out("rev-parse", "--short", "HEAD") or "?",
                 "base": short, "base_subject": subject[:60],
@@ -13439,6 +13654,8 @@ def main():
             print("AB_SKILL: %s %s (improved=%d rows=%d eval %s -> %s)"
                   % (s, v["verdict"], v["improved"], v["rows"], v["eval"][0],
                      v["eval"][1]))
+    if subset:
+        print(subset)
     print("AB_RESULT: %s" % ("PASS" if ok else "FAIL"))
     return 0 if ok else 1
 

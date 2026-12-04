@@ -53,6 +53,7 @@ make contract                   # skill-contract: reference checker vectors + en
 make contract-vendor            # copy the reference checker into every adopting skill
 make playbook PLAYBOOK_FLAGS=--strict   # promote the advisories (PP-5, PP-6, PP-7 unused-declaration) to hard failures; fails a fresh repo2skill scaffold by design
 make ab-validate [BASE=<ref>]   # behavioural A/B vs a baseline commit (see below)
+make ab-validate ONLY=<skill>   # only the checks and rows of one skill: a quick look, not the full gate
 make ab-report [BASE=<ref>]     # the same A/B, plus a per-skill improvement report in docs/ab-reports/
 make ab-monitor-record          # save the A/B WORSE/UNPROVEN rows and spec-survey lines (run start)
 make ab-monitor                 # report only rows and survey lines that are new since then (see below)
@@ -100,6 +101,23 @@ Two honest limits, both worth respecting:
 - A fixture only proves what it actually exercises. When a probe shows no delta,
   suspect the probe before crediting the change — one row in the corpus is labelled
   `NOT a win` precisely because the baseline already handled that case.
+
+### One skill only: `--only <skill>`
+
+A full run takes minutes. `scripts/ab-validate.py --only <skill>` (or
+`make ab-validate ONLY=<skill>`) runs only the check functions that the
+`CHECK_LABELS` constant in the script maps to that skill. It prints only the rows
+labelled with that skill, or with that skill and a bracketed qualifier. Its output
+ends with the usual summary line, then `AB_SUBSET: <skill> (not the full gate)`, then
+`AB_RESULT:`. It is a quick look, not the gate: `make ab-monitor` refuses its output.
+
+- An unknown skill exits 2 with a usage line and the list of valid names.
+- `--only` with `--report-dir` exits 2: a report needs every row.
+- When you add a check function, add its entry to `CHECK_LABELS` with every row label
+  it emits. `scripts/test_ab_only.py` fails when a `row(` label in a function's source
+  is not in its entry. A full run prints
+  `MAP: <check function> emits <label>, which its map entry lacks; add it to the map`
+  for each label a function emits that its entry lacks, and ends with `AB_RESULT: FAIL`.
 
 ### Recording the result: `make ab-report`
 
