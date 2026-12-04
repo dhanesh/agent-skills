@@ -686,8 +686,8 @@ def planned_code_notes(spec, todo, hits):
         for name, search in names:
             if search in hits:
                 continue
-            token = _whole_token_re(name)
-            nums = {num for num, text in spec["requirements"] if token.search(text)}
+            pattern = _whole_token_re(name)
+            nums = {num for num, text in spec["requirements"] if pattern.search(text)}
             if nums:
                 cited.append(name)
                 reqs |= nums
