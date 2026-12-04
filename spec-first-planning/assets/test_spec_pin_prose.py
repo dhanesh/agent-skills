@@ -98,6 +98,18 @@ class ProseRecipeTests(unittest.TestCase):
         self.assertPass(r)
         self.assertEqual(recipe_lines(r), [])
 
+    def test_sentence_end_full_stop_counts_beside_longer_versions(self):
+        # A full stop that ends a sentence still counts; a longer version does not.
+        end = ".claude/skills/scratch/features/end.md"
+        self.r.write(end, "This tool carries version %s.\n" % self.v)
+        self.r.write(".claude/skills/scratch/features/lead.md",
+                     "This tool carries version 1%s.\n" % self.v)
+        self.r.write(".claude/skills/scratch/features/tail.md",
+                     "This tool carries version %s.1\n" % self.v)
+        r = self.lint()
+        self.assertPass(r)
+        self.assertEqual(recipe_lines(r), [self.note(end)])
+
     def test_prose_on_word_and_quote_boundaries(self):
         for i, text in enumerate(["v%s" % self.v, "(%s)" % self.v, "`%s`" % self.v]):
             rel = ".claude/skills/scratch/features/w%d.md" % i
@@ -137,6 +149,8 @@ class ProseRecipeTests(unittest.TestCase):
         self.assertTrue(rx.search("at %s now" % self.v))
         self.assertFalse(rx.search("at 1%s now" % self.v))
         self.assertFalse(rx.search("at %s.4 now" % self.v))
+        self.assertTrue(rx.search("at %s." % self.v))
+        self.assertTrue(rx.search("at %s. Next" % self.v))
         self.assertFalse(rx.search("at %s now" % self.v.replace(".", "x")))
 
 

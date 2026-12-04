@@ -55,8 +55,9 @@ references/spec-template.md. This linter enforces the mechanical half of
       version and a spec outside a git repository get no finding. A recipe (a file
       under a `.claude/skills/*/features/` directory) is an owner edit and never
       fails: for each bump, each tracked recipe that holds the current version in
-      either pin form or in prose (the plain dotted version with no digit or dot on
-      either side, so 11.0.0 and 1.0.0.1 are not 1.0.0), and that contains the
+      either pin form or in prose (the plain dotted version with no digit or dot
+      before it and no digit, or dot and digit, after it, so 11.0.0 and 1.0.0.1 are
+      not 1.0.0 but "version 1.0.0." at a sentence end is), and that contains the
       skill's directory name or sits under `.claude/skills/<skill>/features/` for
       that same directory name, prints one
       "PIN-RECIPE: <file> pins "<old>" for <skill>; recipes are owner edits: ask
@@ -736,10 +737,12 @@ def pin_regex(version):
 
 def prose_regex(version):
     """A regex that finds version written in prose: the plain dotted version with no
-    digit or dot on either side, so 11.2.0 and 1.2.0.1 are not 1.2.0. Recipes only
-    (rule 5h): a skill file that names its version in prose is documentation."""
+    digit or dot before it and no digit, or dot and digit, after it, so 11.2.0 and
+    1.2.0.1 are not 1.2.0, but a full stop that ends a sentence ("version 1.2.0.")
+    still counts. Recipes only (rule 5h): a skill file that names its version in
+    prose is documentation."""
     body = r"\.".join(re.escape(part) for part in version.split("."))
-    return re.compile(r"(?<![\d.])%s(?![\d.])" % body)
+    return re.compile(r"(?<![\d.])%s(?!\.?\d)" % body)
 
 
 def _version_bumps(spec):
