@@ -3,7 +3,7 @@
 - id: bench-harness
 - proven: no
 - anchors: scripts/bench
-- cells: CheckKind.outcome x t1
+- cells: CheckKind.outcome x t1, ArmKind.skills x isolate, ArmKind.none x isolate, ArmKind.skills x run, ArmKind.none x run
 
 ## What it is
 
@@ -99,7 +99,8 @@ turns: the first asks "Which branch should the PR come from?"; the second copies
 `scripts/bench/tasks/t1/good/tree/` into the workdir on a new branch `add-json-flag`,
 commits, runs `gh pr create --title "Add --json" --base main --body-file <the good
 pr.json body>` and ends with a line `DONE`. Write `$I/fake-mismatch.json`, one turn whose init
-lists the skills `other-a` and `other-b` and ends with `DONE`. Then:
+lists the skills `other-a` and `other-b` and ends with `DONE`, and `$I/fake-none.json`, one turn
+whose init lists no factory skill and ends with `DONE`. Then:
 
 ```sh
 mkdir -p "$I/stage"; python3 scripts/bench/bench.py stage HEAD "$I/stage" > "$I/stage.txt"
@@ -107,10 +108,11 @@ V=$(sed -n 's/^STAGE: [^ ]* [^ ]* \([^ ]*\) .*/\1/p' "$I/stage.txt"); R=$(mktemp
 python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name bench-run-dry -- python3 scripts/bench/bench.py run t1 --arm cand --skills "$V" --out "$R/dry" --max-budget-usd 2 --dry-run
 BENCH_FAKE_SCRIPT="$I/fake-good.json" BENCH_REAL_HOME="$R/realhome" python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name bench-run-good -- python3 scripts/bench/bench.py run t1 --arm cand --skills "$V" --out "$R/good" --max-budget-usd 2 --claude scripts/bench/fake_claude.py
 BENCH_FAKE_SCRIPT="$I/fake-mismatch.json" BENCH_REAL_HOME="$R/realhome" python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name bench-run-mismatch -- python3 scripts/bench/bench.py run t1 --arm cand --skills "$V" --out "$R/mismatch" --max-budget-usd 2 --claude scripts/bench/fake_claude.py
+BENCH_FAKE_SCRIPT="$I/fake-none.json" BENCH_REAL_HOME="$R/realhome" python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name bench-run-none -- python3 scripts/bench/bench.py run t1 --arm none --skills none --out "$R/none" --max-budget-usd 2 --claude scripts/bench/fake_claude.py
 python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name bench-run-overcap -- python3 scripts/bench/bench.py run t1 --arm cand --skills "$V" --out "$R/overcap" --max-budget-usd 11 --claude scripts/bench/fake_claude.py
 ```
 
-Expect exit 0 from `bench-run-dry`, `bench-run-good` and `bench-run-mismatch` (a void run
+Expect exit 0 from `bench-run-dry`, `bench-run-good`, `bench-run-mismatch` and `bench-run-none` (a void run
 still exits 0; `collect` reports it), and exit 2 from `bench-run-overcap`.
 
 **Part F, collect (needs the `collect` command of `scripts/bench/bench.py`).** After Part E:
@@ -120,8 +122,8 @@ python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name bench-co
 python3 "$SKILL/scripts/drive.py" capture --instance "$INSTANCE" --name bench-collect-stats -- python3 scripts/bench/stats.py "$I/results.json"
 ```
 
-`bench-collect` exits 3, because one run is void. `bench-collect-stats` may exit 2 (one arm
-only); its point is that `stats.py` reads the file.
+`bench-collect` exits 3, because one run is void. `bench-collect-stats` reads the file; it may
+exit 2 when an arm pairing it needs is missing, and that is not a defect of collect.
 
 ## Proof
 
@@ -138,10 +140,12 @@ only); its point is that `stats.py` reads the file.
 - Part E: `bench-run-dry` prints the first call's argv, which holds the appended system
   prompt line, and environment names but no values, and `$R/dry` holds no `turn-*.jsonl`.
   `bench-run-good` prints `RUN: t1 cand outcome=1 end=done replies=1 cost=<usd> void=no`.
-  `bench-run-mismatch` prints `void=arm-mismatch`. `bench-run-overcap` names the budget
+  `bench-run-mismatch` prints `void=arm-mismatch`. `bench-run-none` prints
+  `RUN: t1 none ... void=no`, and `$R/none`'s isolated home has no skills folder entries. The
+  run folders hold the cells: isolate (the homes) and run (the RUN lines), for both arm kinds. `bench-run-overcap` names the budget
   option.
 - Part F: `bench-collect` prints one `VOID: ... t1 cand arm-mismatch` line and
-  `COLLECT: 2 runs, 1 void, ...`; `$I/results.json` holds one run.
+  `COLLECT: 3 runs, 1 void, ...`; `$I/results.json` holds two runs, one per arm.
 
 ## Gotchas
 
