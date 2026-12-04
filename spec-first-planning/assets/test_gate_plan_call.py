@@ -19,7 +19,7 @@ SKILL = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import spec_to_tasks  # noqa: E402
 
-VERSION = "2.13.0"
+VERSION = "2.14.0"
 NOT_INSTALLED = "gate-plan not run: verification-skill-forge is not installed"
 
 

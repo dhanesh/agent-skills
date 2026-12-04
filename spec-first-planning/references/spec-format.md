@@ -406,8 +406,9 @@ Record the exit code next to the decision in the grant summary. A non-zero
 exit means the claim does not hold: correct the decision and its command.
 
 The rule finds only backticked names, but a claim without backticks ("the
-check reads only two refs") can be wrong too. Give every decision that claims
-something about code a `[checked: <argv>]` command, with or without backticks.
+check reads only two refs") can be wrong too. Under `--unattended`, give every
+decision that claims something about code a `[checked: <argv>]` command, with
+or without backticks.
 Give the argv a pathspec (`-- <file>`), so that it cannot match the spec's
 own text, for example
 `[checked: git grep -n -F -e "REFS = (" -- spec-first-planning/assets/installed_check.py]`.
@@ -417,25 +418,37 @@ that the skill's `SKILL.md` carries a version, its `[where: ...]` list names
 that `<skill>/SKILL.md`, and the version is newer, number by number, than the
 `metadata.version` that the SKILL.md holds now. Each file under the skill's
 directory (tracked, or untracked and not ignored; binary files are skipped)
-that holds the current version as a pin, and is in no requirement's where
-list, fails. A pin is a quoted string that holds the version, plain
+that holds the current version as a pin, and is not in the bumping
+requirement's own where list, fails. This is the bumping-requirement pin rule
+(2.14.0): a file that only another requirement's where list names still
+fails, because the bumping requirement's task moves the version, so its own
+task must move the pin. A pin is a quoted string that holds the version, plain
 (`"1.4.0"` or `'1.4.0'`) or in the escaped pin form, with each dot written as
 `\.` or `\\.` (`"1\.4\.0"` or `'1\\.4\\.0'`), as a regex pin in a test
 writes it (2.13.0). Digits on either side inside the quotes do not match, so
 `"11.4.0"` is not a pin of 1.4.0. The FAIL line names the requirement, both
-versions and each file. Add each file to the where list, so that the task
-moves the pin with the version. A version that is not newer, a SKILL.md with
+versions and each file; its text still says the files "are in no
+requirement's [where: ...] list". Add each file to the bumping requirement's
+where list, so that its task moves the pin with the version. A version that is not newer, a SKILL.md with
 no version and a spec outside a git repository get no finding.
 
 **Recipe pins (2.13.0).** A recipe is a file under a
 `.claude/skills/*/features/` directory. A recipe is an owner edit, so it never
 fails the version-pin rule. For each bump, each tracked recipe that holds the
-current version in either pin form and contains the skill's directory name
-prints one line:
+current version in either pin form or in prose, and that contains the skill's
+directory name or sits under `.claude/skills/<skill>/features/` for that same
+directory name (the own-folder recipe, 2.14.0), prints one line:
 
 ```
 PIN-RECIPE: <file> pins "<old>" for <skill>; recipes are owner edits: ask the owner to update it
 ```
+
+A prose version (2.14.0) is the plain dotted version with no digit or dot
+before it and no digit, or dot and digit, after it (the regex
+`(?<![\d.])<v>(?!\.?\d)`). A full stop that ends a sentence still counts:
+"carries version 1.8.1." gives the line. "11.8.1" and "1.8.1.1" are not
+1.8.1. A skill file that names its version in prose is documentation, so the
+prose form applies to recipes only.
 
 The line is not a FAIL, and the lint can still pass. Do not edit the recipe:
 give the line to the owner.
@@ -505,8 +518,15 @@ SURVEY: <path>: <line>
 SURVEY_RESULT: <s> spec(s), <f> with findings, <n> line(s)
 ```
 
-One `SURVEY:` line for each `FAIL:` or `STALE:` line of a spec (`<path>` is
-relative to the repository top), then the `SURVEY_RESULT:` line. It exits 0
+One `SURVEY:` line for each `FAIL:` line of a spec (`<path>` is relative to
+the repository top), then the `SURVEY_RESULT:` line.
+
+**The single STALE survey line (2.14.0).** An installed-copy stale line is the
+same for every spec. The survey prints each distinct one, plain `STALE:` or
+the `--unattended` form `FAIL: STALE:`, once, under the first spec that
+printed it, and counts it once. `<f>` and `<n>` count only the `SURVEY:`
+lines printed, so a later spec whose only finding is the shared stale line,
+under `--unattended` too, no longer counts in "with findings". It exits 0
 whatever the lint results are, and 2 when `<root>` is not in a git
 repository. The survey is a planning tool. It is not part of `make gate`.
 

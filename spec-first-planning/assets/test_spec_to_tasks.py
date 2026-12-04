@@ -343,7 +343,7 @@ class TestEnvelope(unittest.TestCase):
             self.assertIn('version: "%s"' % spec_to_tasks.SKILL_VERSION, f.read())
 
     def test_skill_version_is_2_13_0(self):
-        self.assertEqual(spec_to_tasks.SKILL_VERSION, "2.13.0")
+        self.assertEqual(spec_to_tasks.SKILL_VERSION, "2.14.0")
 
 
 # C1: GOOD with a [cmd: ...] hint on R1's criterion and on one of R2's two.
