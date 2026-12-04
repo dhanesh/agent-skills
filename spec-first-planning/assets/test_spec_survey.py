@@ -235,6 +235,32 @@ class SurveyTests(unittest.TestCase):
         self.assertEqual(result_line(res),
                          "SURVEY_RESULT: 2 spec(s), 1 with findings, 1 line(s)")
 
+    def test_unattended_fail_stale_line_printed_once_for_two_specs(self):
+        current = self._real_skill_with_older_copy()
+        self.r.write("docs/a-spec.md", PASSING)
+        self.r.write("docs/b-spec.md", PASSING)
+        res = self.r.survey("--survey", "--unattended", roots=self.r.inst)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        (line,) = survey_lines(res)
+        self.assertTrue(line.startswith("SURVEY: docs/a-spec.md: FAIL: STALE: %s installed %s "
+                                        % (SKILL_NAME, older(current))), line)
+        self.assertEqual(result_line(res),
+                         "SURVEY_RESULT: 2 spec(s), 1 with findings, 1 line(s)")
+
+    def test_unattended_own_fail_lines_kept_beside_one_stale_line(self):
+        self._real_skill_with_older_copy()
+        self.r.write("docs/a-spec.md", PASSING)
+        self.r.write("docs/b-spec.md", FAILING)
+        res = self.r.survey("--survey", "--unattended", roots=self.r.inst)
+        lines = survey_lines(res)
+        self.assertEqual(len([ln for ln in lines if ": FAIL: STALE: " in ln]), 1, res.stdout)
+        own = [ln for ln in lines if ln.startswith("SURVEY: docs/b-spec.md: FAIL: ")
+               and ": FAIL: STALE: " not in ln]
+        self.assertEqual(len(own), 1, res.stdout)
+        self.assertIn("[cmd: ...]", own[0])
+        self.assertEqual(result_line(res),
+                         "SURVEY_RESULT: 2 spec(s), 2 with findings, 2 line(s)")
+
     def test_fail_lines_of_every_spec_still_printed_beside_one_stale_line(self):
         self._real_skill_with_older_copy()
         self.r.write("docs/a-spec.md", PASSING)

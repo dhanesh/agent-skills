@@ -150,9 +150,10 @@ in the given mode (light when neither flag is given), every tracked Markdown fil
 git repository at <root> that has each of the headings `## Requirements`,
 `## Acceptance criteria`, `## Required truths` and `## Decisions` exactly once as a whole
 line, in path order. It prints "SURVEY: <path>: <line>" for each FAIL: line of that
-spec and for each STALE: line that no earlier spec printed (<path> relative to the
-repository top; an installed-copy STALE line is the same for every spec, so it shows
-once, under the first spec), then "SURVEY_RESULT: <s> spec(s), <f> with findings, <n>
+spec and for each STALE: or "FAIL: STALE:" line that no earlier spec printed (<path>
+relative to the repository top; an installed-copy STALE line, with or without the
+--unattended "FAIL: " prefix, is the same for every spec, so it shows once, under the
+first spec), then "SURVEY_RESULT: <s> spec(s), <f> with findings, <n>
 line(s)", where <f> and <n> count only the SURVEY lines printed. It exits 0 whatever the
 lint results are, and 2 when <root> is not in a git repository. Run it on the base and
 the head of a change to a lint rule, and review each new line.
@@ -2092,8 +2093,8 @@ def is_survey_spec(text):
 
 def survey(root, mode, durable):
     """--survey: lint every tracked spec of the git repository at root, in path order.
-    Prints one SURVEY line per FAIL line, one per distinct STALE line (under the first
-    spec that printed it) and a SURVEY_RESULT line that counts the lines printed. Exit 0
+    Prints one SURVEY line per FAIL line, one per distinct STALE or "FAIL: STALE:" line
+    (under the first spec that printed it) and a SURVEY_RESULT line that counts the lines printed. Exit 0
     whatever the lint results are; 2 when root is not in a git repository."""
     top = _git_out(root, "rev-parse", "--show-toplevel") if os.path.isdir(root) else None
     if not top or not top.strip():
@@ -2123,10 +2124,11 @@ def survey(root, mode, durable):
         out, _count = lint_text(text, mode, durable, full)
         found = []
         for ln in out:
-            if ln.startswith("FAIL: "):
-                found.append(ln)
-            elif ln.startswith("STALE: ") and ln not in seen_stale:
-                seen_stale.add(ln)
+            if ln.startswith(("STALE: ", "FAIL: STALE: ")):
+                if ln not in seen_stale:
+                    seen_stale.add(ln)
+                    found.append(ln)
+            elif ln.startswith("FAIL: "):
                 found.append(ln)
         for ln in found:
             print("SURVEY: %s: %s" % (rel, ln))
