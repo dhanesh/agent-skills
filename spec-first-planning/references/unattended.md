@@ -84,11 +84,34 @@ The unattended lint also fails three more things (`references/spec-format.md` ha
 rules):
 
 - a `STALE:` line from the staleness check: an installed copy of a skill is older than
-  the default branch;
+  the default branch. The default branch is the target of `origin/HEAD` when it exists,
+  then the first of `origin/main`, `main`, `origin/master` and `master` that resolves;
+  the `STALE:` line names the ref it used;
 - a decision that cites, in backticks, a code-shaped name from tracked code and has no
   `[checked: <argv>]` hint after its source (the checked rule);
-- a version bump that leaves a quoted pin of the old version in a file that no
-  requirement's `[where: ...]` list names (the version-pin check).
+- a version bump that leaves a pin of the old version in a file that no requirement's
+  `[where: ...]` list names (the version-pin check). A pin is the quoted version, plain
+  (`"1.4.0"`) or in the escaped pin form with each dot written as `\.` or `\\.`
+  (`"1\.4\.0"`).
+
+The checked rule sees only backticked names. Give every decision that claims something
+about code a `[checked: <argv>]` command, with or without backticks, and give the argv a
+pathspec (`-- <file>`) so that it cannot match the spec's own text.
+
+A version bump also prints one `PIN-RECIPE: <file> pins "<old>" for <skill>; recipes are
+owner edits: ask the owner to update it` line for each tracked recipe under
+`.claude/skills/*/features/` that holds the old version in either pin form and names the
+skill. The line is not a FAIL, and a grant can still be written. Do not edit the recipe,
+because recipes are owner edits: put the line in the grant summary for the owner.
+
+**Replay a lint rule first.** A new or changed lint rule can fail specs that passed
+before, and in an unattended run that failure becomes an owner gate. Before a lint rule
+goes into a spec, run `spec_lint.py --survey --unattended <repo-root>` (it prints
+`SURVEY: <path>: <line>` per finding and a `SURVEY_RESULT:` line, and exits 0) on the base
+and on the head. The replay rule: a requirement that adds or changes a lint rule carries
+an acceptance criterion that compares the survey on the base and on the head, and the
+planner reviews each new line. Run the survey before a release of the planner and after each change to a lint
+rule. `references/spec-format.md` has the details.
 
 The linter checks structure and traceability. It does not judge whether the reasoning
 is any good. A spec can pass with weak constraints or a lazy pre-mortem, so the loop is
@@ -252,8 +275,18 @@ says:
   changes, the grant stops covering anything until a new one is written.
 - **Stale installed skills.** `write_grant.py` runs the unattended lint, so it refuses
   a grant with the `STALE:` line when an installed copy of a skill that the repository
-  holds is older than the default branch (`origin/main`, else `main`). Reinstall the
-  skill and run `write_grant.py` again. An unknown comparison refuses nothing.
+  holds is older than the default branch (the target of `origin/HEAD`, else the first of
+  `origin/main`, `main`, `origin/master` and `master`). Reinstall the skill and run
+  `write_grant.py` again. An unknown comparison refuses nothing.
+- **Gate fields the conductor must know.** When the plan uses a gate field
+  (`verification`, `tasks[].cells`, `tasks[].min_tier` or `tasks[].clauses`), the plan
+  payload carries a sorted `critical` list of those paths. factory-conductor 1.9.0 and
+  later refuse a plan whose `critical` list names a field that they do not know, so an
+  unattended run cannot merge without its gate. Every other unknown field is a WARN. Both
+  lines link the field registry,
+  https://github.com/dhanesh/agent-skills/blob/main/docs/skill-contract/task-plan-fields.md,
+  and say to reinstall factory-conductor. An older conductor ignores the list, so install
+  factory-conductor 1.9.0 or later before a plan with a `critical` list runs unattended.
 
 ## The grant summary
 

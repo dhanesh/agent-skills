@@ -127,3 +127,37 @@ sections; this file is the cross-spec log.
 - The run finished with 9 of 9 tasks merged and integration passing at c039dd8. PR #142 targets `factory/feedback-fixes-work`. Merging stays with the owner.
 - For the owner after the run: `features/conductor-evidence-gate.md` still pins factory-conductor 1.8.0. Staged recipe steps still say "Before R<n>". See the feedback report, fix 8.
 - 2026-12-03: the owner reported "#142 merged" (f14fe03). Next steps: `make ab-report`, then the PR from `factory/feedback-fixes-work` to `main`, which the owner merges.
+
+## 2026-12-03: #143 merged; reinstalled from main
+
+- The owner reported "#143 merged" (merge commit 560418e). `main` now holds spec-first-planning 2.12.0, verification-skill-forge 1.4.0 and factory-conductor 1.8.1.
+- The agent reinstalled the three skills from `main` with every agent they already had (Claude Code, Codex, Gemini CLI, GitHub Copilot, Hermes Agent, Kiro CLI, Zed). Each `~/.agents` copy matches `main`, and each `~/.claude/skills` entry is still a symlink.
+- The new staleness check prints no `STALE:` line after the reinstall.
+- Still open for the owner: the recipe edits (feedback report, fix 8) and an optional revoke of grant autonomy-grant-v1-20261203T143638Z-e73948 (it expires 2026-12-07).
+
+## 2026-12-04: next run, feedback fixes 1-3 (replay and pins)
+
+- The owner asked to "plan fixes 1-3 as the next run, unattended and monitored for feedback on improvements vs regressions". The fixes come from `docs/factory/feedback/2026-12-03-feedback-fixes-run.md`.
+- Fix 1, "Tool + guidance": add `spec_lint.py --survey`, which lints every tracked spec and prints each FAIL line with totals. The planner docs say that a requirement which adds or changes a lint rule compares the survey on base and head.
+- Fix 2, "All 9 factory specs": add a `[checked: ...]` hint to the 21 flagged decisions, so every tracked factory spec passes `--unattended`.
+- Fix 3, "Non-failing note": the pin check also matches escaped pins. A stale pin in a `.claude/skills/*/features/` recipe prints a non-failing `PIN-RECIPE:` line for an owner edit.
+- Monitoring, "Check + pause on regress": after each merge the conductor runs `make ab-validate` and the spec survey and logs both. A WORSE row or a new survey FAIL pauses the run and asks the owner.
+- Agent's proposal: fix 2 goes in an attended prep commit, as D3 did last run. Its hints change the expected results of 4 `spec-hints` recipe steps, and recipes are owner edits.
+- Owner, after a coupling question: "add both fixes to this run". (1) The staleness check reads the default branch from `origin/HEAD` before `main`. (2) The conductor reports plan fields it does not know.
+- Owner, "Registry + critical list": a task-plan field registry doc that links to GitHub. The conductor WARNs on an unknown task field with the registry link and an update command. The planner writes a `critical` list of gate fields, and the conductor refuses an unknown critical field.
+- 2026-12-04: the owner applied the recipe patch (5265274) and answered "yes, ping me when the PR is open" to the grant summary. Grant autonomy-grant-v1-20261203T190313Z-626f0c expires 2026-12-08 05:30 UTC.
+
+## 2026-12-04: replay, pin and plan-field run finished (PR #144)
+
+- Run `run-20261203T190346Z-c50ecb`: 10 of 10 tasks proven and merged, 30 of 90 dispatches, no repairs. Integration passed at b9728e4. PR #144 targets `factory/replay-pins-work`. The re-entry timer was uninstalled.
+- D5 reading used for the monitor: pause only on a WORSE or UNPROVEN row that is new against the run-start baseline. The row "gate-plan --time --cmd times commands with no plan" was WORSE before the run (a format defect), so it did not pause the run. This reading still waits for the owner's confirmation.
+- R10's proof text says "AB_RESULT: PASS". That cannot hold while the older WORSE row stays. T10 was recorded as a pass on the reading above (6 IMPROVED, 0 UNPROVEN, no other WORSE). The owner decides at merge. The feedback report ranks the format fix third.
+- Feedback: `docs/factory/feedback/2026-12-04-replay-and-pins-run.md` and its log.
+
+## 2026-12-04: continuous improvement loop
+
+- The owner asked: "run a continuous improvement loop until we have enough evidence that there has been significant improvement across all software factory skills and documentation. make someone using the skills in this repo a 10x engineer from the first run".
+- Stop rule, "Benchmark bar + plateau": build a first-run benchmark (a fresh agent, fixed tasks on a scratch project, a blinded judge, the skills from `main` against the previous release). Stop when the skills beat the baseline by an agreed margin on interventions and verified outcomes, and two runs in a row add no measurable gain.
+- Budget, "Until the stop rule": keep going, checking in only at grants and merges. Each run still needs the owner's yes to its grant, and the owner merges each PR.
+- Scope, "Factory chain": the skills in the README stage table and their docs, with the first-run path (install to first verified PR) as the priority.
+- The owner asked: "use advisor and jev handsomely in the improvement loop". Jev takes every rank, classify and yes/no call, batched (feedback ranking, kind, evidence-matches-verdict), with the reviewer's verbatim report as state; uncertain results go to the advisor. The advisor reviews each spec, each run report, the benchmark design and each stop-rule decision.

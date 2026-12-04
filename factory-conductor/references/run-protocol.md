@@ -47,7 +47,7 @@ An exit 3 does not always mean the run stopped. Read the lines: `STOP:` means it
 ### init
 
 Checks, in order: the `--budget` JSON; the envelope (skill-contract C3–C7, fresh subjects, the
-`task-plan/v1` kind); a schedulable plan (no `depends_on` cycle, no unknown or duplicate task
+`task-plan/v1` kind); the plan's field names (see "Unknown plan fields" below); a schedulable plan (no `depends_on` cycle, no unknown or duplicate task
 id, no two ids that differ only in case); at least one verify step per task and a command on
 every step (a null or empty one prints `FAIL: task <id> verify step <n> has no command`, exit
 2; spec-first-planning writes the command from a criterion's `[cmd: …]` hint); every verify
@@ -59,6 +59,29 @@ grant's `branch_pattern` and must not exist yet, checks it out in the root, and 
 directory. When `refs/remotes/origin/<base>` is absent it prints a stderr `warning:`: the
 default PR's `--base` is the base branch, which the conductor never pushes, so push it first
 (`git push -u origin <base>`).
+
+**Unknown plan fields.** Right after the envelope check, before any other plan check,
+`init` compares each top-level key of the plan and each task key with `KNOWN_PLAN_FIELDS`
+in `conductor.py`. A field path is the key's name at the top level (`verification`) and
+`tasks[].<name>` for a task key (`tasks[].cells`). It does not look deeper than a task key.
+The field registry, [`docs/skill-contract/task-plan-fields.md`](https://github.com/dhanesh/agent-skills/blob/main/docs/skill-contract/task-plan-fields.md),
+lists every known path, says what it does and marks the four gate fields: `verification`,
+`tasks[].cells`, `tasks[].min_tier` and `tasks[].clauses`. A test in each skill keeps the
+registry and the code the same. The plan's `critical` key, which spec-first-planning writes,
+lists the gate fields that the plan uses. A plan that uses none has no `critical` key.
+
+| Case | stderr line | Result |
+|---|---|---|
+| a path that is not known and that `critical` does not name; one line for each distinct path, however many tasks carry it | `WARN: plan field <path> is unknown to factory-conductor <version>; see https://github.com/dhanesh/agent-skills/blob/main/docs/skill-contract/task-plan-fields.md and reinstall factory-conductor from https://github.com/dhanesh/agent-skills` | the run starts; the conductor ignores the field. Tell the user, and reinstall factory-conductor before the next run |
+| a path in `critical` that is not known, even when no field of the plan sits at that path | `FAIL: plan field <path> is critical and unknown to factory-conductor <version>; see https://github.com/dhanesh/agent-skills/blob/main/docs/skill-contract/task-plan-fields.md and reinstall factory-conductor from https://github.com/dhanesh/agent-skills` | exit 2 |
+| `critical` is not a list of strings (`[]` is accepted) | `FAIL: plan field critical …, got <value>; fix the plan or rewrite it with spec_to_tasks.py --envelope` | exit 2 |
+
+`<version>` is the conductor's own version. After the `FAIL:` lines, stderr has one
+``invalid plan: a field the plan marks critical is unknown to this conductor, or `critical` is not a list of strings; see the lines above``
+summary line. A refusal exits 2, with no run directory and no branch. Reinstall
+factory-conductor from https://github.com/dhanesh/agent-skills (or rewrite the plan, for the
+third case), then run `init` again. A plan with no `critical` key and only known fields gets
+the same `init` result as before 1.9.0.
 
 **Proof-tier fields.** A task can carry `min_tier` and `clauses`. `init` checks them after it
 reads the plan's tasks and before it checks the verify commands and the grant. It refuses

@@ -3,9 +3,14 @@
 
 spec_lint.py calls check() for a spec that sits in a git repository. For each
 installed skill whose frontmatter name matches a top-level skill directory of the
-default branch (`origin/main`, else `main`, read with `git show`, never the
-work tree), it compares the frontmatter `metadata.version` numerically per dotted
+default branch (read with `git show`, never the work tree), it compares the frontmatter `metadata.version` numerically per dotted
 part, so 2.10.0 is newer than 2.9.0.
+
+The default branch is the target of `refs/remotes/origin/HEAD` when that symbolic ref
+exists and resolves to a commit, else the first of `origin/main`, `main`,
+`origin/master` and `master` that resolves. It is read with local git only
+(`git symbolic-ref`), never `git remote set-head` or a fetch. Each STALE line names
+the ref that was used.
 
 Installed skills are read only from the user and plugin roots of
 contract_check.skill_roots, or from the directories in SPEC_LINT_SKILL_ROOTS (split
@@ -31,7 +36,8 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 ENV_ROOTS = "SPEC_LINT_SKILL_ROOTS"
-REFS = ("origin/main", "main")
+ORIGIN_HEAD = "refs/remotes/origin/HEAD"
+REFS = ("origin/main", "main", "origin/master", "master")
 _VERSION = re.compile(r"^\d+(\.\d+)*$")
 
 
@@ -73,10 +79,31 @@ def repo_root(path):
     return out.decode("utf-8", "replace").strip() or None
 
 
+def _is_commit(repo, ref):
+    return _git(repo, "rev-parse", "--verify", "--quiet", ref + "^{commit}") is not None
+
+
+def origin_head(repo):
+    """The short name of the branch that refs/remotes/origin/HEAD points at
+    ('origin/trunk'), or None when that symbolic ref does not exist. Local git only."""
+    out = _git(repo, "symbolic-ref", "--quiet", ORIGIN_HEAD)
+    if not out:
+        return None
+    target = out.decode("utf-8", "replace").strip()
+    prefix = "refs/remotes/"
+    if not target.startswith(prefix) or len(target) == len(prefix):
+        return None
+    return target[len(prefix):]
+
+
 def default_ref(repo):
-    """'origin/main' if it resolves to a commit, else 'main', else None."""
+    """The default-branch ref to compare with: the target of origin/HEAD when it
+    resolves to a commit, else the first of REFS that does, else None."""
+    head = origin_head(repo)
+    if head is not None and _is_commit(repo, head):
+        return head
     for ref in REFS:
-        if _git(repo, "rev-parse", "--verify", "--quiet", ref + "^{commit}") is not None:
+        if _is_commit(repo, ref):
             return ref
     return None
 
@@ -136,9 +163,9 @@ def check(spec_path, env=None, home=None):
     ref = default_ref(repo)
     if ref is None:
         result["notes"].append(
-            "installed-skill check skipped: %s has no 'origin/main' or 'main' ref, so no "
-            "installed skill can be compared; fetch or create the default branch to turn "
-            "it on" % repo)
+            "installed-skill check skipped: %s has no origin/HEAD, 'origin/main', 'main', "
+            "'origin/master' or 'master' ref, so no installed skill can be compared; fetch "
+            "or create the default branch to turn it on" % repo)
         return result
     roots = installed_roots(env, home, repo)
     if not roots:
