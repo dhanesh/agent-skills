@@ -49,6 +49,8 @@ flowchart LR
 
 An arrow from A to B means A sends work or data to B. `==>` contract envelope, `-->` required, `--o` handoff (you start the next skill), `-.->` optional (only when installed). The map of all skills is in the [root README](../README.md#how-the-skills-fit-together).
 <!-- skill-graph:end -->
+**1.10.0.** `conductor brief verifier` lists the derived features. It fills the features slot with the task's declared features in plan order, then every other feature whose anchor the diff touches, sorted. The diff runs from the merge base of `--base` and the head to the head, and the anchors come from the feature map at the head and at that merge base, with the same rule as the evidence gate. So the brief names every feature that the gate checks. It exits 2 naming the ref when git cannot read the feature map at the head or the diff. The conductor fills a verifier brief by hand only when that brief lists the same features as `brief verifier` prints.
+
 **1.9.0.** `init` checks the plan's field names before any other plan check. For each field that it does not know, it prints `WARN: plan field <path> is unknown to factory-conductor <version>; ...` with a link to the [field registry](../docs/skill-contract/task-plan-fields.md) and a hint to reinstall the skill, and the run starts. The plan's new `critical` list names the gate fields that the plan uses (`verification`, `tasks[].cells`, `tasks[].min_tier`, `tasks[].clauses`). When `critical` names a field that the conductor does not know, `init` refuses the plan: `FAIL: plan field <path> is critical and unknown to factory-conductor <version>; ...`, exit 2, with no run directory and no branch. A plan with no `critical` key and only known fields starts as before. To fix either line, read the registry, reinstall factory-conductor and run `init` again.
 
 **1.8.1.** The docs now say what `init` reports for a malformed plan. It reports the first problem of each bad field: one `cells` line for each bad task, however many of its cells are bad, and one line for each bad tier field. A tier problem stops `init` before it checks cells. `references/run-protocol.md` shows the lines for an example plan. The behaviour did not change.
@@ -182,7 +184,8 @@ every command are in `references/ledger.md`. A project without the budget file s
   the skill), a task merges only after `conductor evidence` passes its verified head: a
   verifier other than the owner recorded at `start` drove the running app and recorded
   `.verify/<instance>/<feature>/<sha>/evidence.json` for every touched feature (declared,
-  plus every feature whose source anchor the diff touches), bound to that exact commit,
+  plus every feature whose source anchor the diff touches; `conductor brief verifier` lists
+  these derived features in the brief), bound to that exact commit,
   with intact artifacts and a green doctor. Stale-SHA, forged-SHA, writer-verified,
   doctor-red, unmapped-feature and missing-artifact evidence is rejected, `merge` re-reads
   the records and re-checks the grant, and a commit after the verdict forces a new proof.
