@@ -13137,6 +13137,18 @@ _RP_FIELD_URL = ("https://github.com/dhanesh/agent-skills/blob/main/docs/skill-c
                  "task-plan-fields.md")
 
 
+def _rp_survey_shown(m):
+    """One formatter for both arms of the --survey row, so equal trees read HELD*."""
+    if m["usage"]:
+        return "exit 2, usage error"
+    return "exit %d, %d SURVEY" % (m["rc"], len(m["survey"]))
+
+
+def _rp_critical_shown(m):
+    """One formatter for both arms of the critical-list row, so equal trees read HELD*."""
+    return ",".join(m["critical"]) if m["has_key"] else "absent"
+
+
 def check_replay_pins(old, new):
     s = "spec-first-planning"
     fx = replay_pins_fixture(new)
@@ -13144,9 +13156,7 @@ def check_replay_pins(old, new):
         a, b = replay_pins_survey(old, fx), replay_pins_survey(new, fx)
         if not _errored(a, b):
             row(s, "spec_lint --survey lists each spec's FAIL lines with totals",
-                "exit 2, usage error" if a["usage"] else "exit %d, %s" % (a["rc"],
-                                                                          a["survey_result"]),
-                "exit %d, %d SURVEY" % (b["rc"], len(b["survey"])),
+                _rp_survey_shown(a), _rp_survey_shown(b),
                 a["usage"] == 1 and b["rc"] == 0 and len(b["survey"]) == 1
                 and b["survey"][0].startswith("SURVEY: docs/b-fail.md: FAIL: ")
                 and b["survey_result"] == "SURVEY_RESULT: 2 spec(s), 1 with findings, "
@@ -13197,8 +13207,7 @@ def check_replay_pins(old, new):
         a, b = replay_pins_critical(old, fx), replay_pins_critical(new, fx)
         if not _errored(a, b):
             row(s, "spec_to_tasks --envelope writes the plan's critical list",
-                "absent" if not a["has_key"] else str(a["critical"]),
-                "absent" if not b["has_key"] else ",".join(b["critical"]),
+                _rp_critical_shown(a), _rp_critical_shown(b),
                 a["rc"] == 0 and a["envelopes"] == 1 and a["has_key"] == 0
                 and b["rc"] == 0 and b["envelopes"] == 1
                 and b["critical"] == ["tasks[].cells", "verification"],
