@@ -210,8 +210,9 @@ ste:
 # baseline commit present in the clone, and SKIPs cleanly when that is unavailable.
 #   make ab-validate                 # against the default baseline in the script
 #   make ab-validate BASE=<git-ref>  # against any other ref
+#   make ab-validate ONLY=<skill>    # only that skill's checks and rows; NOT the full gate
 ab-validate: clean
-	@python3 scripts/ab-validate.py $(BASE)
+	@python3 scripts/ab-validate.py $(BASE) $(if $(ONLY),--only $(ONLY))
 
 # The same A/B run, plus a per-skill improvement report for the skills this branch
 # changes: every A/B row that names the skill, its outcome eval on both arms, and a
