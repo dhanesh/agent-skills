@@ -72,10 +72,41 @@ collect  Reads every `run.json` under <runs folder> (spec R6), sorted by path. I
          from 0 to 1 (nothing is written then), and exit 2 naming the folder for a runs
          folder that does not exist or holds no run.json.
 
-Exit 2 with a usage line for an unknown command, task or ref, or a bad run option (the
-message names the option); exit 2 naming the skill when
-one of the eight skills is missing at the ref; exit 2 naming the path for a workdir inside
-this work tree or a workdir that is not empty.
+Exit codes, per command (every exit 2 prints `bench.py: error: <what; what to do>` on
+stderr, plus the usage line for a usage error):
+
+(any)    2 with the usage line for a missing or unknown command or a bad argument.
+stage    0 after it prints the STAGE line. 2 with the usage line for an unknown ref or a
+         `--variant` that is not 6 lowercase hex; 2 naming the skill when one of the eight
+         skills is missing at the ref; 2 when the variant folder exists or `git archive`
+         fails.
+prepare  0 after it prints the PREPARE line. 2 with the usage line for an unknown task;
+         2 naming the path for a workdir inside this work tree, a workdir that is not
+         empty, or an origin that exists and is not empty; 2 when the task has no fixture/
+         or a git command fails; 2 after LEAK lines when a hidden, good or bad file is in
+         the workdir.
+check    The exit code of the task's hidden/checks.py, passed through: 0 when every check
+         passes, 1 when a check fails (also a traceback in checks.py, with no
+         CHECKS_RESULT line), 2 for a solution folder with no `tree/` or no `pr.json`.
+         bench.py itself exits 2 with the usage line for an unknown task, and 2 when the
+         task has no hidden/checks.py. A runner reads the score from the CHECKS_RESULT
+         line and never scores an exit 2 as a pass.
+run      0 once run.json is written, void or not, and 0 for `--dry-run`. 2, naming the
+         option, for a missing or bad option: a budget that is missing, not above 0 or
+         above MAX_BUDGET_USD, a `--turn-timeout` not above 0, a bad `--arm`, an empty
+         `--model`, a `--skills` that is not a folder or none, a `--claude` program that
+         is not found, not a file or not executable, or a `--out` that is not empty or is
+         inside this work tree or the real home's `.claude` or `.agents` folder; with the
+         usage line for an unknown task. 2 also, before the session starts, for a task
+         file with no prompt, allowed_tools or valid gate_floor, a task with no
+         answers.json, an isolated home or shims folder that cannot be made, a prepare
+         that fails, or a session input that the driver refuses (session.SessionError).
+         When neither HOME nor BENCH_REAL_HOME is set, isolate.real_home raises
+         isolate.IsolateError, which run does not catch: a traceback and exit 1.
+collect  0 when no run is void. 3 when any run is void (the results file is still
+         written, without the void runs). 2 naming the file for a bad run.json, naming
+         the folder for a runs folder that is missing, cannot be listed or holds no
+         run.json, and naming the path for a results file that cannot be written.
 """
 import argparse
 import hashlib

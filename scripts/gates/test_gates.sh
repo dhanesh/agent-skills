@@ -227,7 +227,7 @@ BENCH_TEST="$GATES/../bench/test_bench.py"
 if [ -f "$BENCH_TEST" ]; then
   st=0; out="$(python3 -I "$BENCH_TEST" 2>&1)" || st=$?
   if [ "$st" -eq 0 ] && printf '%s\n' "$out" | grep -q '^BENCH_SELFTEST_RESULT: PASS'; then
-    ok "bench hidden checks tell good from bad ($(printf '%s\n' "$out" | sed -n 's/^BENCH_SELFTEST_RESULT: PASS (\(.*\))$/\1/p'))"
+    ok "bench test_bench.py: hidden checks tell good from bad ($(printf '%s\n' "$out" | sed -n 's/^BENCH_SELFTEST_RESULT: PASS (\(.*\))$/\1/p'))"
   else
     printf '%s\n' "$out" | grep -E '^(FAIL|BENCH_SELFTEST_RESULT):|Error' | sed 's/^/  /'
     bad "bench self-test (exit $st; run python3 scripts/bench/test_bench.py and fix the task it names)"
@@ -248,6 +248,29 @@ if [ -f "$BENCH_TEST" ]; then
 else
   bad "bench self-test not found at $BENCH_TEST; restore scripts/bench/test_bench.py"
 fi
+
+# ── bench: every unit suite of the harness passes ────────────────────────────
+# The statistic, the scripted user, the bench.py commands, the fake claude, the
+# gh shim, the session driver, the isolation helpers, the run command and the
+# collect command each have a stdlib suite. A suite that no gate runs can rot
+# unseen (spec R7), so each one runs here and a failure names its suite. Every
+# suite is offline: the launcher suites use fake_claude.py, never the real
+# claude, and point HOME and BENCH_REAL_HOME at scratch folders.
+BENCH_DIR="$GATES/../bench"
+for suite in test_stats.py test_scripted_user.py test_bench_cli.py test_fake_claude.py \
+             test_gh_shim.py test_session.py test_isolate.py test_launch.py test_collect.py; do
+  if [ ! -f "$BENCH_DIR/$suite" ]; then
+    bad "bench $suite not found at $BENCH_DIR/$suite; restore scripts/bench/$suite"
+    continue
+  fi
+  st=0; out="$(python3 -I "$BENCH_DIR/$suite" 2>&1)" || st=$?
+  if [ "$st" -eq 0 ] && printf '%s\n' "$out" | grep -q '^OK'; then
+    ok "bench $suite ($(printf '%s\n' "$out" | sed -n 's/^Ran \([0-9]*\) tests\{0,1\}.*/\1/p') tests)"
+  else
+    printf '%s\n' "$out" | grep -E '^(FAIL|ERROR):|Error|^FAILED' | head -20 | sed 's/^/  /'
+    bad "bench $suite (exit $st; run python3 scripts/bench/$suite and fix the test it names)"
+  fi
+done
 
 # ── A dangling reference in SKILL.md must fail ───────────────────────────────
 d="$(mkskill "dangle")"
