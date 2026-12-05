@@ -148,18 +148,58 @@ class Collect(unittest.TestCase):
         with open(self.results, encoding="utf-8") as fh:
             self.assertEqual(json.load(fh), [])
 
-    def test_nested_and_unrecorded_folders(self):
-        # A folder with no run.json (a dry run, a refused run) is not a record; a run.json
-        # inside a run folder's work tree is not read; a deeper run folder is.
+    def test_nested_void_run_is_counted(self):
+        # `bench.py run --out runs/r1/r2` is accepted after r1 has finished, so a run
+        # folder can hold another one: its void run must not be dropped (B3).
+        self.write("r1", record(arm="cand", outcome=1, cost=0.5))
+        inner = self.write(os.path.join("r1", "r2"),
+                           record(arm="base", outcome=None, void="session-error", cost=0.2))
+        self.write("r3", record(arm="base", outcome=0, cost=0.1))
+        proc = self.collect()
+        self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+        self.assertEqual(VOID_RE.findall(proc.stdout), [(inner, "t1", "base", "session-error")])
+        self.assertIn("VOID_BY_ARM: base=1, cand=0", proc.stdout)
+        self.assertIn("COLLECT: 3 runs, 1 void, cost=0.8 over 3 records with cost",
+                      proc.stdout)
+        with open(self.results, encoding="utf-8") as fh:
+            self.assertEqual(len(json.load(fh)), 2)
+
+    def test_run_own_folders_and_unrecorded_folders(self):
+        # A folder with no run.json (a dry run, a refused run) is not a record. A run.json
+        # inside the folders that `bench.py run` makes in a run folder (an agent can write
+        # one in its workdir) is not read; a run folder deeper in a batch folder is.
         os.makedirs(os.path.join(self.runs, "dry", "session"))
         folder = self.write("good", record(arm="cand"))
-        os.makedirs(os.path.join(folder, "work"))
-        with open(os.path.join(folder, "work", "run.json"), "w", encoding="utf-8") as fh:
+        for name in bench.RUN_OWN_FOLDERS:
+            os.makedirs(os.path.join(folder, name, "deep"))
+            for sub in ("", "deep"):
+                with open(os.path.join(folder, name, sub, "run.json"), "w",
+                          encoding="utf-8") as fh:
+                    json.dump(record(arm="stray", void="session-error"), fh)
+        os.makedirs(os.path.join(folder, ".git"))
+        with open(os.path.join(folder, ".git", "run.json"), "w", encoding="utf-8") as fh:
             fh.write("not json")
         self.write(os.path.join("batch", "r1"), record(arm="base", outcome=0))
         proc = self.collect()
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("COLLECT: 2 runs, 0 void", proc.stdout)
+        self.assertNotIn("stray", proc.stdout)
+
+    def test_bad_cost_exit_2(self):
+        for name, raw in (("nan", "NaN"), ("inf", "Infinity"), ("neg", "-0.5"),
+                          ("str", '"0.5"'), ("bool", "true")):
+            with self.subTest(cost=name):
+                shutil.rmtree(self.runs)
+                data = json.dumps(record(), indent=2).replace('"cost_usd": 0.5',
+                                                              '"cost_usd": %s' % raw)
+                self.assertIn(raw, data)
+                path = os.path.join(self.write(name, None, raw=data), "run.json")
+                proc = self.collect()
+                self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+                self.assertIn(path, proc.stderr)
+                self.assertIn("cost_usd", proc.stderr)
+                self.assertNotIn("COLLECT:", proc.stdout)
+                self.assertFalse(os.path.exists(self.results))
 
     def test_unreadable_record_exit_2_names_file(self):
         self.write("a-good", record())

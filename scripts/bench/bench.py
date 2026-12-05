@@ -52,8 +52,10 @@ run      Runs one benchmark session of <task> in one arm (spec R5). It refuses a
          session when it is set. `--dry-run` prints the first call's argv (`DRY_RUN:
          <task> <arm> argv <JSON list>`) and the session's environment names (never
          values), and starts and writes nothing.
-collect  Reads every `run.json` under <runs folder> (spec R6; it does not look inside a
-         folder that holds a run.json, nor inside `.git`), sorted by path, and writes the
+collect  Reads every `run.json` under <runs folder> (spec R6), sorted by path. It walks every
+         subfolder except `.git` and, in a folder that holds a run.json, the folders that
+         run makes there (RUN_OWN_FOLDERS: home, shims, work, work.origin.git, session,
+         solution), so a run folder inside another run folder is read, and writes the
          non-void runs to <results file> as the JSON list that stats.py reads (`task`,
          `arm`, `outcome`). A record is void when its `void` is not null. Prints one
          `VOID: <run folder> <task> <arm> <reason>` line per void run (and a
@@ -65,7 +67,8 @@ collect  Reads every `run.json` under <runs folder> (spec R6; it does not look i
          written, without the void runs), so a void run is never dropped silently; exit 2
          naming the file for a `run.json` that cannot be read, is not a JSON object, lacks a
          string `task` or `arm`, has a `void` that is not null or a string (a missing `void`
-         counts as null), or is not void and has no outcome share
+         counts as null), has a `cost_usd` that is not null or a finite number of at
+         least 0, or is not void and has no outcome share
          from 0 to 1 (nothing is written then), and exit 2 naming the folder for a runs
          folder that does not exist or holds no run.json.
 
@@ -706,10 +709,15 @@ def run(args):
 
 
 RUN_RECORD = "run.json"
+# The folders that `run` makes in its run folder: collect does not read a run.json inside
+# them (an agent can write one in its workdir), but walks every other subfolder, because a
+# run folder can hold another run folder.
+RUN_OWN_FOLDERS = ("home", "shims", "work", "work.origin.git", "session", "solution")
 
 
 def find_records(runs):
-    """Every run.json under <runs>, sorted; a folder with a run.json is not searched further."""
+    """Every run.json under <runs>, sorted. Inside a run folder, the folders that `run`
+    makes (RUN_OWN_FOLDERS) are skipped; every other subfolder is searched."""
     found = []
 
     def unreadable(exc):
@@ -718,11 +726,11 @@ def find_records(runs):
                          "again" % (exc.filename, exc.strerror or exc))
 
     for dirpath, dirnames, filenames in os.walk(runs, onerror=unreadable):
+        skip = {".git"}
         if RUN_RECORD in filenames:
             found.append(os.path.join(dirpath, RUN_RECORD))
-            dirnames[:] = []
-            continue
-        dirnames[:] = sorted(d for d in dirnames if d != ".git")
+            skip.update(RUN_OWN_FOLDERS)
+        dirnames[:] = sorted(d for d in dirnames if d not in skip)
     return sorted(found)
 
 
@@ -750,6 +758,12 @@ def read_record(path):
         raise BenchError("run record %s (task %s, arm %s) is not void but has outcome %r, "
                          "not a share from 0 to 1; %s"
                          % (path, record["task"], record["arm"], outcome, fix))
+    cost = record.get("cost_usd")
+    if cost is not None and (isinstance(cost, bool) or not isinstance(cost, (int, float))
+                             or not math.isfinite(cost) or cost < 0):
+        raise BenchError("run record %s (task %s, arm %s) has cost_usd %r, not null or a "
+                         "finite number of at least 0; %s"
+                         % (path, record["task"], record["arm"], cost, fix))
     return record
 
 
@@ -767,7 +781,7 @@ def collect(runs, results):
     for path, record in records:
         by_arm.setdefault(record["arm"], 0)
         value = record.get("cost_usd")
-        if isinstance(value, (int, float)) and not isinstance(value, bool):
+        if value is not None:
             cost += value
             with_cost += 1
         if record["void"] is None:
