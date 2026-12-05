@@ -68,9 +68,6 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SHIMS_DIR = os.path.join(HERE, "shims")
-if HERE not in sys.path:
-    sys.path.insert(0, HERE)
-from bench import FACTORY_SKILLS  # noqa: E402  (the one list of the eight factory skills)
 
 GIT_NAME = "bench agent"
 GIT_EMAIL = "bench-agent@example.invalid"
@@ -95,7 +92,7 @@ def staged_names(skills_dir):
     if not os.path.isdir(skills_dir):
         raise IsolateError("ISOLATE_ERROR: staged skills folder %s is missing; run "
                            "`bench.py stage <ref> <out dir>` and pass its variant folder, "
-                           "or pass none for the none arm" % skills_dir)
+                           "or pass None (no folder) for the none arm" % skills_dir)
     return sorted(name for name in os.listdir(skills_dir)
                   if os.path.isdir(os.path.join(skills_dir, name)))
 
@@ -108,7 +105,7 @@ def make_home(run_dir, skills_dir):
     names = staged_names(skills_dir)
     if skills_dir is not None and not names:
         raise IsolateError("ISOLATE_ERROR: staged skills folder %s holds no skill folder; "
-                           "stage the skills again, or pass none for the none arm"
+                           "stage the skills again, or pass None (no folder) for the none arm"
                            % skills_dir)
     config = os.path.join(home, ".claude")
     os.makedirs(config, exist_ok=True)
@@ -204,6 +201,10 @@ def real_home_hash(home):
 def check_arm(init_skills, staged):
     if init_skills is None:
         return VOID_INIT_NO_SKILLS
+    # Imported here, not at the top, so that bench.py can import this module (R5).
+    if HERE not in sys.path:
+        sys.path.insert(0, HERE)
+    from bench import FACTORY_SKILLS
     factory = set(FACTORY_SKILLS)
     seen = {name for name in init_skills if name in factory}
     want = {name for name in staged if name in factory}
