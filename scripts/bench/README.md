@@ -93,8 +93,11 @@ last non-empty line of the result text is `DONE`, the session is done. Otherwise
 scripted user replies, and the driver resumes the same session with the reply. The
 module docstring gives the full list of rules.
 
-Every flag and event key that the spike must confirm is in one constant:
-`CLAUDE_FLAGS` in `session.py`. The spike changes that constant, not the code.
+The spike-dependent facts are in one constant: `CLAUDE_FLAGS` in `session.py`. The
+spike changes that constant, not the code. Some event keys are not in the constant:
+`session.py` reads `type`, `subtype`, `result` and `is_error` directly, and
+`salvage_session` in `bench.py` reads the init and result keys directly. When the spike
+finds another key, change these places too.
 
 ### `isolate.py` — the isolated home
 
@@ -145,8 +148,8 @@ self-test must fail on that copy and name `t1`.
 - `test_collect.py` tests `bench.py collect`.
 
 Run each one with `python3 scripts/bench/<file>`. Each one is offline and deterministic.
-Each one points HOME at a scratch folder, so no suite reads or writes the real
-`~/.claude` or `~/.agents`.
+No suite reads or writes the real `~/.claude` or `~/.agents`. The suites that run
+`git`, a `bench.py` command or the fake `claude` point HOME at a scratch folder.
 
 `scripts/gates/test_gates.sh` runs these nine suites and `test_bench.py`, so `make gate`
 (and `make gate-selftest`) runs all ten. Each suite prints its own line:
@@ -310,8 +313,9 @@ When a run has more than one reason, the first one in this order wins:
 3. `real-home-changed`.
 4. `check-error`.
 
-The command prints a `RUN_VOID:` line on stderr for each void run. The line names the task,
-the arm and the reason, and says what to do.
+For each void run, the command prints a line on stderr that names the reason and says
+what to do: `ARM_VOID: <arm> <reason>: ...` for an arm-check reason, and
+`RUN_VOID: <task> <arm> <reason>: ...` for the other reasons.
 
 ### The dry run
 
@@ -368,8 +372,9 @@ python3 scripts/bench/stats.py results.json --candidate candidate --baseline bas
 ## Spike checks
 
 The spike is the first real session. It spends money, so the owner starts it. Every fact
-that the spike must confirm is in the `CLAUDE_FLAGS` constant in `session.py`. Correct
-that constant when a fact is different. Do these checks on the first real session:
+that the spike must confirm is in the `CLAUDE_FLAGS` constant in `session.py`, except
+the event keys that item 13 names. Correct that constant when a fact is different. Do
+these checks on the first real session:
 
 1. Before the spike, set the model in the `DEFAULT_MODEL` constant in `bench.py` (now
    `opus`).
@@ -388,8 +393,9 @@ that constant when a fact is different. Do these checks on the first real sessio
 11. Find how a call that reaches its budget ends. The driver matches the word `budget` in
     the result subtype (`budget_subtype_word`).
 12. Find if the result event of a budget end has a cost.
-13. Find the event keys that the driver reads: the result text (`result`) and the skill
-    list (`skills`).
+13. Find the event keys that the driver reads: the result text (`result`), the skill
+    list (`skills`), the event type and subtype (`type`, `subtype`) and the error mark
+    (`is_error`). Only some of them are in `CLAUDE_FLAGS` (see `session.py` above).
 14. Find if a tool list joined with commas in one argument (`tool_joiner`) is read
     correctly.
 15. Find if a prompt or a reply that starts with `-` is read as an option.

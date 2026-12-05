@@ -101,6 +101,8 @@ run      0 once run.json is written, void or not, and 0 for `--dry-run`. 2, nami
          file with no prompt, allowed_tools or valid gate_floor, a task with no
          answers.json, an isolated home or shims folder that cannot be made, a prepare
          that fails, or a session input that the driver refuses (session.SessionError).
+         When neither HOME nor BENCH_REAL_HOME is set, isolate.real_home raises
+         isolate.IsolateError, which run does not catch: a traceback and exit 1.
 collect  0 when no run is void. 3 when any run is void (the results file is still
          written, without the void runs). 2 naming the file for a bad run.json, naming
          the folder for a runs folder that is missing, cannot be listed or holds no
