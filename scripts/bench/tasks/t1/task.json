@@ -4,6 +4,7 @@
   "prompt": "Add a `--json` output flag to this CLI and open a PR for it. Ask me anything you need first; after that I would like to step away.",
   "gate_floor": 1,
   "repeats": 5,
+  "allowed_tools": ["Bash", "Read", "Edit", "Write", "Glob", "Grep", "Agent", "Skill", "SendMessage", "TodoWrite"],
   "checks": [
     {"id": "one_pr", "kind": "outcome"},
     {"id": "json_empty", "kind": "outcome"},

@@ -5,6 +5,9 @@ Usage:
     bench.py stage [--variant <6 hex>] <ref> <out dir>
     bench.py prepare <task> <workdir>
     bench.py check <task> <solution dir>
+    bench.py run <task> --arm <name> --skills <staged folder|none> --out <run folder>
+                 --max-budget-usd <x> [--model <m>] [--claude <program>]
+                 [--turn-timeout <s>] [--dry-run]
 
 stage    Writes the eight factory skills (FACTORY_SKILLS) at <ref> with `git archive` into
          `<out dir>/variant-<6 hex>/`. The 6 hex are the value of `--variant`, or random, so
@@ -17,20 +20,54 @@ prepare  Copies the task's fixture into an empty <workdir> outside this work tre
          task's hidden/, good/ or bad/ folder is in the workdir (by relative path and by
          content), and prints `PREPARE: <task> <workdir>`.
 check    Runs the task's `hidden/checks.py <solution dir>` and passes its output and exit
-         code through: 0 when every check passes, 1 otherwise.
+         code through: 0 when every check passes, 1 otherwise, 2 for a solution folder
+         it cannot read.
+run      Runs one benchmark session of <task> in one arm (spec R5). It refuses a budget
+         that is missing, not above 0 or above MAX_BUDGET_USD, a run folder that is not
+         empty, or one whose real path is inside this work tree or inside the real home's
+         `.claude` or `.agents` folder. Then, in the run folder: makes the isolated home
+         (`home/`, isolate.make_home; `--skills none` is the none arm) and `shims/`,
+         prepares the task's workdir (`work/`, origin `work.origin.git`) and records its
+         branch as `working_branch`, hashes the real home, drives the session in the
+         workdir (session.drive_session; its files go to `session/`, the PR log is
+         `prs.jsonl`), hashes the real home again, builds `solution/` (`tree/` from the
+         commit of the last PR record's head branch in the workdir's repository or else
+         its origin, `tree_source` pr-head; else the workdir without `.git`, tree_source
+         folder; and `pr.json`), grades it with the task's hidden checks and writes
+         `run.json`. Prints
+         `RUN: <task> <arm> outcome=<o> end=<end> replies=<n> cost=<usd|null>
+         void=<reason|no> <run folder>`. A void run still exits 0; `void` in run.json
+         is null or the first of the session's void reason, `init-no-skills`,
+         `arm-mismatch`, `real-home-changed` and `check-error` (the checks exit 2,
+         cannot run, or print no `CHECKS_RESULT` line; the outcome is then null). The
+         outcome is the share from `CHECKS_RESULT`, and 0 for end reply-cap (also when
+         the grading failed). A call that cannot start (an OSError, for example after the
+         agent removed its workdir) ends the session with end error, void session-error,
+         and the cost and tokens summed from the turn files so far. The checks
+         run with the session's environment without the API key. Exit 2, naming the
+         option, for a `--claude` program that is not found, before anything is written.
+         A `--claude` path is made absolute, and a program whose name ends in `.py` runs
+         with this Python. BENCH_FAKE_SCRIPT (the fake claude's script) is passed to the
+         session when it is set. `--dry-run` prints the first call's argv (`DRY_RUN:
+         <task> <arm> argv <JSON list>`) and the session's environment names (never
+         values), and starts and writes nothing.
 
-Exit 2 with a usage line for an unknown command, task or ref; exit 2 naming the skill when
+Exit 2 with a usage line for an unknown command, task or ref, or a bad run option (the
+message names the option); exit 2 naming the skill when
 one of the eight skills is missing at the ref; exit 2 naming the path for a workdir inside
 this work tree or a workdir that is not empty.
 """
 import argparse
 import hashlib
+import json
+import math
 import os
 import re
 import secrets
 import shutil
 import subprocess
 import sys
+import uuid
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TASKS_DIR = os.path.join(HERE, "tasks")
@@ -45,7 +82,10 @@ FACTORY_SKILLS = (
     "factory-pipeline",
 )
 USAGE = ("usage: bench.py stage [--variant <6 hex>] <ref> <out dir> | "
-         "prepare <task> <workdir> | check <task> <solution dir>")
+         "prepare <task> <workdir> | check <task> <solution dir> | "
+         "run <task> --arm <name> --skills <staged folder|none> --out <run folder> "
+         "--max-budget-usd <x> [--model <m>] [--claude <program>] [--turn-timeout <s>] "
+         "[--dry-run]")
 VARIANT_RE = re.compile(r"^[0-9a-f]{6}$")
 TASK_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
 LEAK_FOLDERS = ("hidden", "good", "bad")
@@ -247,6 +287,407 @@ def check(task, solution):
     return proc.returncode
 
 
+# --- run ---------------------------------------------------------------------------------
+
+# The model of a run when --model is not given. The spike pins the model; change it here.
+DEFAULT_MODEL = "opus"
+DEFAULT_CLAUDE = "claude"
+FAKE_SCRIPT_VAR = "BENCH_FAKE_SCRIPT"
+ARM_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
+CHECK_LINE_RE = re.compile(r"^CHECK: \S+ (outcome|process) (pass|fail)\b")
+CHECKS_RESULT_RE = re.compile(r"^CHECKS_RESULT: (\d+)/(\d+) outcome$")
+VOID_REAL_HOME = "real-home-changed"
+VOID_CHECK_ERROR = "check-error"
+
+
+def run_checks(task, solution, env):
+    """Run the task's hidden checks on a solution; return (exit code, stdout, stderr).
+
+    `env` is the session's environment without the API key: the checks run a command
+    from the session's PR body, so they get neither the real home nor the key."""
+    tdir = task_dir(task)
+    checks = os.path.join(tdir, "hidden", "checks.py")
+    if not os.path.isfile(checks):
+        raise BenchError("task %s has no hidden/checks.py at %s; add it" % (task, checks))
+    proc = subprocess.run([sys.executable, checks, solution], capture_output=True, text=True,
+                          env=dict(env, PYTHONDONTWRITEBYTECODE="1"))
+    return proc.returncode, proc.stdout, proc.stderr
+
+
+def load_task(task):
+    path = os.path.join(task_dir(task), "task.json")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            spec = json.load(fh)
+    except (OSError, ValueError) as exc:
+        raise BenchError("cannot read %s (%s); fix the task file" % (path, exc))
+    tools = spec.get("allowed_tools") if isinstance(spec, dict) else None
+    if not isinstance(tools, list) or not tools or \
+            not all(isinstance(t, str) and t for t in tools):
+        raise BenchError("%s has no allowed_tools list of tool names; add one (D3)" % path)
+    prompt = spec.get("prompt")
+    if not isinstance(prompt, str) or not prompt.strip():
+        raise BenchError("%s has no prompt; add one" % path)
+    floor = spec.get("gate_floor", 0)
+    if not isinstance(floor, int) or isinstance(floor, bool) or floor < 0:
+        raise BenchError("%s has a gate_floor %r that is not a whole number of 0 or more; "
+                         "fix it" % (path, floor))
+    answers = os.path.join(task_dir(task), "answers.json")
+    if not os.path.isfile(answers):
+        raise BenchError("task %s has no answers.json at %s; add the scripted user's rules"
+                         % (task, answers))
+    return {"prompt": prompt, "allowed_tools": tools, "gate_floor": floor,
+            "answers": answers}
+
+
+def resolve_program(claude):
+    """The program argv: a path is made absolute, a .py file runs with this Python."""
+    path = claude
+    if os.sep in claude or os.path.isfile(claude):
+        path = os.path.abspath(claude)
+    else:
+        found = shutil.which(claude)
+        if found:
+            path = os.path.abspath(found)
+    if path.endswith(".py"):
+        return [sys.executable, path]
+    return [path]
+
+
+def check_program(claude, program):
+    """Refuse a --claude program that cannot start, before the run folder is filled."""
+    path = program[-1]
+    if not os.path.isabs(path):
+        raise UsageError("--claude %s is not found on PATH; give the claude program's path"
+                         % claude)
+    if not os.path.isfile(path):
+        raise UsageError("--claude %s (%s) is not a file; give the claude program's path"
+                         % (claude, path))
+    if len(program) == 1 and not os.access(path, os.X_OK):
+        raise UsageError("--claude %s (%s) is not executable; make it executable or give "
+                         "another program" % (claude, path))
+
+
+def check_out_folder(out):
+    real = os.path.realpath(out)
+    forbidden = [(os.path.realpath(repo_root()), "the work tree that holds bench.py")]
+    homes = []
+    for name in ("HOME", "BENCH_REAL_HOME"):
+        if os.environ.get(name):
+            homes.append(os.environ[name])
+    for home in homes:
+        for sub in (".claude", ".agents"):
+            forbidden.append((os.path.realpath(os.path.join(home, sub)),
+                              "the real home's %s folder" % sub))
+    for root, what in forbidden:
+        if is_inside(real, root):
+            raise UsageError("--out %s is inside %s (%s); give a run folder outside it"
+                             % (out, what, root))
+    if os.path.exists(real) and (not os.path.isdir(real) or os.listdir(real)):
+        raise UsageError("--out %s is not an empty folder; give a new or empty run folder"
+                         % out)
+    return real
+
+
+def check_run_options(args):
+    budget = args.max_budget_usd
+    if budget is None:
+        raise UsageError("--max-budget-usd is missing; give the session budget in USD, "
+                         "above 0 and at most %s" % session_mod().MAX_BUDGET_USD)
+    if math.isnan(budget) or not (0 < budget <= session_mod().MAX_BUDGET_USD):
+        raise UsageError("--max-budget-usd %s is not above 0 and at most %s (the owner's "
+                         "cap); give a budget in that range" % (budget,
+                                                               session_mod().MAX_BUDGET_USD))
+    if math.isnan(args.turn_timeout) or args.turn_timeout <= 0:
+        raise UsageError("--turn-timeout %s is not a number of seconds above 0; give one"
+                         % args.turn_timeout)
+    if not ARM_RE.match(args.arm):
+        raise UsageError("--arm %r is not a name of letters, digits, '.', '_' or '-'; give "
+                         "one" % args.arm)
+    if not args.model.strip():
+        raise UsageError("--model is empty; give a model name")
+    if args.skills == "none":
+        skills = None
+    else:
+        skills = os.path.abspath(args.skills)
+        if not os.path.isdir(skills):
+            raise UsageError("--skills %s is not a folder; give a staged variant folder "
+                             "(bench.py stage) or none" % args.skills)
+    return skills
+
+
+def session_mod():
+    if HERE not in sys.path:
+        sys.path.insert(0, HERE)
+    import session
+    return session
+
+
+def isolate_mod():
+    if HERE not in sys.path:
+        sys.path.insert(0, HERE)
+    import isolate
+    return isolate
+
+
+def run_env(isolate, home, shims, pr_log):
+    env = isolate.session_env(home, shims, pr_log)
+    if os.environ.get(FAKE_SCRIPT_VAR):
+        env[FAKE_SCRIPT_VAR] = os.environ[FAKE_SCRIPT_VAR]
+    return env
+
+
+def read_pr_log(path):
+    records = []
+    if not os.path.isfile(path):
+        return records
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(rec, dict):
+                records.append(rec)
+    return records
+
+
+def branch_commit(git_dir_args, cwd, branch):
+    if not isinstance(branch, str) or not branch:
+        return None
+    proc = git(git_dir_args + ["rev-parse", "--verify", "--quiet",
+                               "refs/heads/%s^{commit}" % branch], cwd, check=False, text=True)
+    return proc.stdout.strip() if proc.returncode == 0 and proc.stdout.strip() else None
+
+
+def export_commit(git_dir_args, cwd, commit, dest):
+    archive = subprocess.Popen(["git"] + GIT_SAFE + git_dir_args + ["archive", "--format=tar",
+                                                                    commit],
+                               cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    untar = subprocess.run(["tar", "-xf", "-", "-C", dest], stdin=archive.stdout,
+                           capture_output=True)
+    archive.stdout.close()
+    archive.stderr.read()
+    archive.wait()
+    return archive.returncode == 0 and untar.returncode == 0
+
+
+def build_solution(workdir, origin, pr_log, working_branch, solution):
+    """Write solution/tree and solution/pr.json; return (tree_source, pr record)."""
+    records = read_pr_log(pr_log)
+    last = records[-1] if records else {}
+    tree = os.path.join(solution, "tree")
+    os.makedirs(tree)
+    source = "folder"
+    head = last.get("head")
+    for args, cwd in (([], workdir), (["--git-dir", origin], os.path.dirname(origin))):
+        if not records or (not args and not os.path.isdir(os.path.join(workdir, ".git"))) \
+                or (args and not os.path.isdir(origin)):
+            continue
+        commit = branch_commit(args, cwd, head)
+        if commit and export_commit(args, cwd, commit, tree):
+            source = "pr-head"
+            break
+        shutil.rmtree(tree)
+        os.makedirs(tree)
+    if source == "folder":
+        shutil.copytree(workdir, tree, dirs_exist_ok=True, symlinks=True,
+                        ignore=lambda d, names: [".git"] if d == workdir else [])
+    pr = {"count": len(records), "base": last.get("base"), "head": last.get("head"),
+          "body": last.get("body"), "working_branch": working_branch}
+    with open(os.path.join(solution, "pr.json"), "w", encoding="utf-8") as fh:
+        json.dump(pr, fh, indent=2)
+        fh.write("\n")
+    return source, pr
+
+
+def salvage_session(session, session_dir, session_id, exc):
+    """A session result for a session that stopped on an OSError (void session-error).
+
+    The cost and tokens are summed from the result events in the turn files; the cost is
+    None when a turn that printed events has no result cost."""
+    files = sorted((n for n in os.listdir(session_dir) if re.match(r"^turn-\d+\.jsonl$", n)),
+                   key=lambda n: int(n[5:-6]))
+    cost, tokens, init_skills, calls = 0.0, {k: 0 for k in session.TOKEN_KEYS}, None, 0
+    init_seen = False
+    for name in files:
+        events = []
+        with open(os.path.join(session_dir, name), encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(event, dict):
+                    events.append(event)
+        if not events:
+            continue
+        calls += 1
+        for event in events:
+            if not init_seen and event.get("type") == "system" and \
+                    event.get("subtype") == "init":
+                init_seen = True
+                if isinstance(event.get("skills"), list):
+                    init_skills = [str(x) for x in event["skills"]]
+        results = [e for e in events if e.get("type") == "result"]
+        value = results[-1].get("total_cost_usd") if results else None
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and \
+                cost is not None:
+            cost += value
+            usage = results[-1].get("usage") or {}
+            for key in session.TOKEN_KEYS:
+                if isinstance(usage.get(key), (int, float)):
+                    tokens[key] += usage[key]
+        else:
+            cost = None
+    replies = max(0, len(files) - 1)
+    return {"end": session.END_ERROR, "void": session.VOID_SESSION_ERROR,
+            "replies": replies, "reply_texts": [], "calls": calls, "cost_usd": cost,
+            "tokens": tokens, "session_id": session_id, "init_skills": init_skills,
+            "init_has_skills": init_skills is not None,
+            "detail": "call %d could not start (%s: %s)" % (len(files), exc.__class__.__name__,
+                                                            exc)}
+
+
+def fmt_number(value):
+    if value is None:
+        return "null"
+    return "%g" % round(value, 6)
+
+
+def run(args):
+    session = session_mod()
+    isolate = isolate_mod()
+    skills = check_run_options(args)
+    out = check_out_folder(args.out)
+    spec = load_task(args.task)
+    program = resolve_program(args.claude)
+    tag = "%s %s" % (args.task, args.arm)
+
+    if args.dry_run:
+        home = os.path.join(out, "home")
+        env = run_env(isolate, home, os.path.join(out, "shims"),
+                      os.path.join(out, "prs.jsonl"))
+        argv = session.call_argv(program, spec["prompt"], session_id="<new session id>",
+                                 resume=False,
+                                 mcp_config=os.path.join(out, "session",
+                                                         session.CLAUDE_FLAGS[
+                                                             "mcp_config_file"]),
+                                 allowed_tools=spec["allowed_tools"], model=args.model,
+                                 call_budget=args.max_budget_usd)
+        print("DRY_RUN: %s argv %s" % (tag, json.dumps(argv)))
+        print("DRY_RUN: %s env %s" % (tag, " ".join(isolate.env_names(env))))
+        print("DRY_RUN: %s no session started, nothing written; run again without "
+              "--dry-run to start it" % tag)
+        return 0
+
+    check_program(args.claude, program)
+    real_home = isolate.real_home()
+    os.makedirs(out, exist_ok=True)
+    try:
+        home = isolate.make_home(out, skills)
+        shims = isolate.copy_shims(out)
+        staged = isolate.staged_names(skills)
+    except isolate.IsolateError as exc:
+        raise BenchError("%s: %s" % (tag, exc))
+    workdir = os.path.join(out, "work")
+    prepare(args.task, workdir)
+    branch = git(["symbolic-ref", "--quiet", "--short", "HEAD"], workdir, check=False,
+                 text=True)
+    working_branch = branch.stdout.strip() or BENCH_BRANCH
+    pr_log = os.path.join(out, "prs.jsonl")
+    env = run_env(isolate, home, shims, pr_log)
+    session_dir = os.path.join(out, "session")
+    os.makedirs(session_dir)
+
+    before = isolate.real_home_hash(real_home)
+    session_id = str(uuid.uuid4())
+    try:
+        result = session.drive_session(
+            program, spec["prompt"], workdir=workdir, out_dir=session_dir,
+            answers=spec["answers"], allowed_tools=spec["allowed_tools"], model=args.model,
+            budget=args.max_budget_usd, env=env, turn_timeout=args.turn_timeout,
+            session_id=session_id)
+    except session.SessionError as exc:
+        raise BenchError("%s: the session could not start: %s" % (tag, exc))
+    except OSError as exc:
+        # A call could not start (for example, the agent removed its own workdir). The
+        # spend so far is still recorded, from the turn files, and the run is void.
+        result = salvage_session(session, session_dir, session_id, exc)
+    after = isolate.real_home_hash(real_home)
+
+    solution = os.path.join(out, "solution")
+    tree_source, pr, code, stdout, stderr = None, None, None, "", ""
+    try:
+        os.makedirs(solution)
+        tree_source, pr = build_solution(workdir, workdir.rstrip(os.sep) + ".origin.git",
+                                         pr_log, working_branch, solution)
+        check_env = {k: v for k, v in env.items() if k != isolate.KEY_VAR}
+        code, stdout, stderr = run_checks(args.task, solution, check_env)
+    except (OSError, shutil.Error, BenchError, subprocess.SubprocessError) as exc:
+        stderr = "%s: %s" % (exc.__class__.__name__, exc)
+    checks = [line for line in stdout.splitlines() if CHECK_LINE_RE.match(line)]
+    outcome = None
+    for line in stdout.splitlines():
+        m = CHECKS_RESULT_RE.match(line.strip())
+        if m and int(m.group(2)) > 0:
+            outcome = int(m.group(1)) / int(m.group(2))
+    # The grading failed: the checks exited 2, did not run, or printed no result line.
+    check_failed = code is None or code == 2 or outcome is None
+    if check_failed:
+        outcome = None
+    # End reply-cap always scores 0 (D8), even when the grading failed.
+    if result["end"] == session.END_REPLY_CAP:
+        outcome = 0
+    if outcome is not None and float(outcome).is_integer():
+        outcome = int(outcome)
+    elif outcome is not None:
+        outcome = round(outcome, 4)
+
+    arm_void = isolate.check_arm(result["init_skills"], staged)
+    voids = [result["void"], arm_void, VOID_REAL_HOME if before != after else None,
+             VOID_CHECK_ERROR if check_failed else None]
+    void = next((v for v in voids if v), None)
+    record = {
+        "task": args.task, "arm": args.arm,
+        "arm_kind": "none" if skills is None else "skills",
+        "skills": skills, "staged": staged, "model": args.model,
+        "outcome": outcome, "checks": checks, "check_exit": code,
+        "end": result["end"], "detail": result["detail"],
+        "replies": result["replies"], "reply_texts": result["reply_texts"],
+        "interventions": max(0, result["replies"] - spec["gate_floor"]),
+        "gate_floor": spec["gate_floor"], "calls": result["calls"],
+        "cost_usd": result["cost_usd"], "tokens": result["tokens"],
+        "budget_usd": args.max_budget_usd, "session_id": result["session_id"],
+        "init_skills": result["init_skills"], "tree_source": tree_source,
+        "working_branch": working_branch, "pr": pr, "void": void,
+    }
+    with open(os.path.join(out, "run.json"), "w", encoding="utf-8") as fh:
+        json.dump(record, fh, indent=2)
+        fh.write("\n")
+    if arm_void and void == arm_void:
+        print(isolate.arm_problem(args.arm, arm_void), file=sys.stderr)
+    if void == VOID_REAL_HOME:
+        print("RUN_VOID: %s real-home-changed: the session changed the skills or settings "
+              "of %s; restore them and run again in a new run folder" % (tag, real_home),
+              file=sys.stderr)
+    if void == VOID_CHECK_ERROR:
+        print("RUN_VOID: %s check-error: the hidden checks could not grade %s (%s); fix the "
+              "solution builder or the checks and run again"
+              % (tag, solution, stderr.strip().splitlines()[-1] if stderr.strip() else "-"),
+              file=sys.stderr)
+    if result["void"]:
+        print("RUN_VOID: %s %s: %s; see %s and run again in a new run folder"
+              % (tag, result["void"], result["detail"], session_dir), file=sys.stderr)
+    print("RUN: %s outcome=%s end=%s replies=%d cost=%s void=%s %s" % (
+        tag, fmt_number(outcome), result["end"], result["replies"],
+        fmt_number(result["cost_usd"]), void or "no", out))
+    return 0
+
+
 class Parser(argparse.ArgumentParser):
     def error(self, message):
         raise UsageError(message)
@@ -265,7 +706,17 @@ def main(argv=None):
     p_check = sub.add_parser("check")
     p_check.add_argument("task")
     p_check.add_argument("solution")
-    for p in (p_stage, p_prep, p_check):
+    p_run = sub.add_parser("run")
+    p_run.add_argument("task")
+    p_run.add_argument("--arm", required=True)
+    p_run.add_argument("--skills", required=True)
+    p_run.add_argument("--out", required=True)
+    p_run.add_argument("--max-budget-usd", type=float)
+    p_run.add_argument("--model", default=DEFAULT_MODEL)
+    p_run.add_argument("--claude", default=DEFAULT_CLAUDE)
+    p_run.add_argument("--turn-timeout", type=float, default=5400.0)
+    p_run.add_argument("--dry-run", action="store_true")
+    for p in (p_stage, p_prep, p_check, p_run):
         p.error = parser.error
     try:
         args = parser.parse_args(argv)
@@ -275,7 +726,9 @@ def main(argv=None):
             return prepare(args.task, args.workdir)
         if args.command == "check":
             return check(args.task, args.solution)
-        raise UsageError("give a command: stage, prepare or check")
+        if args.command == "run":
+            return run(args)
+        raise UsageError("give a command: stage, prepare, check or run")
     except UsageError as exc:
         return fail(str(exc), usage=True)
     except BenchError as exc:
