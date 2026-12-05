@@ -8,6 +8,7 @@ Usage:
     bench.py run <task> --arm <name> --skills <staged folder|none> --out <run folder>
                  --max-budget-usd <x> [--model <m>] [--claude <program>]
                  [--turn-timeout <s>] [--dry-run]
+    bench.py collect <runs folder> <results file>
 
 stage    Writes the eight factory skills (FACTORY_SKILLS) at <ref> with `git archive` into
          `<out dir>/variant-<6 hex>/`. The 6 hex are the value of `--variant`, or random, so
@@ -51,6 +52,25 @@ run      Runs one benchmark session of <task> in one arm (spec R5). It refuses a
          session when it is set. `--dry-run` prints the first call's argv (`DRY_RUN:
          <task> <arm> argv <JSON list>`) and the session's environment names (never
          values), and starts and writes nothing.
+collect  Reads every `run.json` under <runs folder> (spec R6), sorted by path. It walks every
+         subfolder except `.git` and, in a folder that holds a run.json, the folders that
+         run makes there (RUN_OWN_FOLDERS: home, shims, work, work.origin.git, session,
+         solution), so a run folder inside another run folder is read, and writes the
+         non-void runs to <results file> as the JSON list that stats.py reads (`task`,
+         `arm`, `outcome`). A record is void when its `void` is not null. Prints one
+         `VOID: <run folder> <task> <arm> <reason>` line per void run (and a
+         `COLLECT_VOID:` line on stderr that says what to do), then
+         `VOID_BY_ARM: <arm>=<n>, ...` over every arm it read (sorted), then
+         `COLLECT: <n> runs, <v> void, cost=<total usd> over <k> records with cost`, where
+         the total sums `cost_usd` over every record, void or not, that has a number there.
+         Exit 0 when no run is void; exit 3 when any run is void (the results file is still
+         written, without the void runs), so a void run is never dropped silently; exit 2
+         naming the file for a `run.json` that cannot be read, is not a JSON object, lacks a
+         string `task` or `arm`, has a `void` that is not null or a string (a missing `void`
+         counts as null), has a `cost_usd` that is not null or a finite number of at
+         least 0, or is not void and has no outcome share
+         from 0 to 1 (nothing is written then), and exit 2 naming the folder for a runs
+         folder that does not exist or holds no run.json.
 
 Exit 2 with a usage line for an unknown command, task or ref, or a bad run option (the
 message names the option); exit 2 naming the skill when
@@ -85,7 +105,7 @@ USAGE = ("usage: bench.py stage [--variant <6 hex>] <ref> <out dir> | "
          "prepare <task> <workdir> | check <task> <solution dir> | "
          "run <task> --arm <name> --skills <staged folder|none> --out <run folder> "
          "--max-budget-usd <x> [--model <m>] [--claude <program>] [--turn-timeout <s>] "
-         "[--dry-run]")
+         "[--dry-run] | collect <runs folder> <results file>")
 VARIANT_RE = re.compile(r"^[0-9a-f]{6}$")
 TASK_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
 LEAK_FOLDERS = ("hidden", "good", "bad")
@@ -688,6 +708,112 @@ def run(args):
     return 0
 
 
+RUN_RECORD = "run.json"
+# The folders that `run` makes in its run folder: collect does not read a run.json inside
+# them (an agent can write one in its workdir), but walks every other subfolder, because a
+# run folder can hold another run folder.
+RUN_OWN_FOLDERS = ("home", "shims", "work", "work.origin.git", "session", "solution")
+
+
+def find_records(runs):
+    """Every run.json under <runs>, sorted. Inside a run folder, the folders that `run`
+    makes (RUN_OWN_FOLDERS) are skipped; every other subfolder is searched."""
+    found = []
+
+    def unreadable(exc):
+        # A folder that cannot be listed may hold a run record: never skip it silently.
+        raise BenchError("cannot read folder %s (%s); fix its permissions and run collect "
+                         "again" % (exc.filename, exc.strerror or exc))
+
+    for dirpath, dirnames, filenames in os.walk(runs, onerror=unreadable):
+        skip = {".git"}
+        if RUN_RECORD in filenames:
+            found.append(os.path.join(dirpath, RUN_RECORD))
+            skip.update(RUN_OWN_FOLDERS)
+        dirnames[:] = sorted(d for d in dirnames if d not in skip)
+    return sorted(found)
+
+
+def read_record(path):
+    fix = "fix or remove %s and run collect again" % path
+    try:
+        with open(path, encoding="utf-8") as fh:
+            record = json.load(fh)
+    except OSError as exc:
+        raise BenchError("cannot read run record %s (%s); %s" % (path, exc.strerror or exc, fix))
+    except ValueError as exc:
+        raise BenchError("run record %s is not valid JSON (%s); %s" % (path, exc, fix))
+    if not isinstance(record, dict):
+        raise BenchError("run record %s is not a JSON object; %s" % (path, fix))
+    for key in ("task", "arm"):
+        if not isinstance(record.get(key), str) or not record[key]:
+            raise BenchError("run record %s has no string %s; %s" % (path, key, fix))
+    void = record.setdefault("void", None)  # bench.py run always writes it; absent is null
+    if void is not None and (not isinstance(void, str) or not void):
+        raise BenchError("run record %s has void %r, not null or a reason; %s"
+                         % (path, void, fix))
+    outcome = record.get("outcome")
+    if void is None and (isinstance(outcome, bool) or not isinstance(outcome, (int, float))
+                         or not 0 <= outcome <= 1):
+        raise BenchError("run record %s (task %s, arm %s) is not void but has outcome %r, "
+                         "not a share from 0 to 1; %s"
+                         % (path, record["task"], record["arm"], outcome, fix))
+    cost = record.get("cost_usd")
+    if cost is not None and (isinstance(cost, bool) or not isinstance(cost, (int, float))
+                             or not math.isfinite(cost) or cost < 0):
+        raise BenchError("run record %s (task %s, arm %s) has cost_usd %r, not null or a "
+                         "finite number of at least 0; %s"
+                         % (path, record["task"], record["arm"], cost, fix))
+    return record
+
+
+def collect(runs, results):
+    if not os.path.isdir(runs):
+        raise BenchError("runs folder %s does not exist; pass the folder that holds the run "
+                         "folders" % runs)
+    paths = find_records(runs)
+    if not paths:
+        raise BenchError("no %s under %s; pass the folder that holds the run folders of "
+                         "bench.py run" % (RUN_RECORD, runs))
+    records = [(path, read_record(path)) for path in paths]
+    kept, voids, by_arm = [], [], {}
+    cost, with_cost = 0.0, 0
+    for path, record in records:
+        by_arm.setdefault(record["arm"], 0)
+        value = record.get("cost_usd")
+        if value is not None:
+            cost += value
+            with_cost += 1
+        if record["void"] is None:
+            kept.append({"task": record["task"], "arm": record["arm"],
+                         "outcome": record["outcome"]})
+        else:
+            by_arm[record["arm"]] += 1
+            voids.append((os.path.dirname(path), record))
+    try:
+        os.makedirs(os.path.dirname(os.path.abspath(results)), exist_ok=True)
+        with open(results, "w", encoding="utf-8") as fh:
+            json.dump(kept, fh, indent=2)
+            fh.write("\n")
+    except OSError as exc:
+        raise BenchError("cannot write results file %s (%s); pass a writable path"
+                         % (results, exc.strerror or exc))
+    for folder, record in voids:
+        print("VOID: %s %s %s %s" % (folder, record["task"], record["arm"], record["void"]))
+        print("COLLECT_VOID: %s %s %s %s is left out of %s; read %s, fix the cause and run "
+              "the session again in a new run folder"
+              % (folder, record["task"], record["arm"], record["void"], results,
+                 os.path.join(folder, RUN_RECORD)), file=sys.stderr)
+    print("VOID_BY_ARM: %s" % ", ".join("%s=%d" % (arm, by_arm[arm]) for arm in sorted(by_arm)))
+    print("COLLECT: %d runs, %d void, cost=%s over %d records with cost"
+          % (len(records), len(voids), fmt_number(cost), with_cost))
+    if voids:
+        print("bench.py: collect: %d void run(s) are not in %s; rerun them (VOID lines above) "
+              "before you read the statistic" % (len(voids), results), file=sys.stderr)
+        return 3
+    return 0
+
+
 class Parser(argparse.ArgumentParser):
     def error(self, message):
         raise UsageError(message)
@@ -716,7 +842,10 @@ def main(argv=None):
     p_run.add_argument("--claude", default=DEFAULT_CLAUDE)
     p_run.add_argument("--turn-timeout", type=float, default=5400.0)
     p_run.add_argument("--dry-run", action="store_true")
-    for p in (p_stage, p_prep, p_check, p_run):
+    p_collect = sub.add_parser("collect")
+    p_collect.add_argument("runs")
+    p_collect.add_argument("results")
+    for p in (p_stage, p_prep, p_check, p_run, p_collect):
         p.error = parser.error
     try:
         args = parser.parse_args(argv)
@@ -728,7 +857,9 @@ def main(argv=None):
             return check(args.task, args.solution)
         if args.command == "run":
             return run(args)
-        raise UsageError("give a command: stage, prepare, check or run")
+        if args.command == "collect":
+            return collect(args.runs, args.results)
+        raise UsageError("give a command: stage, prepare, check, run or collect")
     except UsageError as exc:
         return fail(str(exc), usage=True)
     except BenchError as exc:
