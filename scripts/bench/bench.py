@@ -38,7 +38,11 @@ run      Runs one benchmark session of <task> in one arm (spec R5). It refuses a
          `RUN: <task> <arm> outcome=<o> end=<end> replies=<n> cost=<usd|null>
          void=<reason|no> <run folder>`. A void run still exits 0; `void` in run.json
          is null or the first of the session's void reason, `init-no-skills`,
-         `arm-mismatch`, `real-home-changed` and `check-error`.
+         `arm-mismatch`, `real-home-changed` and `check-error` (the checks exit 2,
+         cannot run, or print no `CHECKS_RESULT` line; the outcome is then null). The
+         outcome is the share from `CHECKS_RESULT`, and 0 for end reply-cap. The checks
+         run with the session's environment without the API key. Exit 2, naming the
+         option, for a `--claude` program that is not found, before anything is written.
          A `--claude` path is made absolute, and a program whose name ends in `.py` runs
          with this Python. BENCH_FAKE_SCRIPT (the fake claude's script) is passed to the
          session when it is set. `--dry-run` prints the first call's argv (`DRY_RUN:
@@ -292,14 +296,17 @@ VOID_REAL_HOME = "real-home-changed"
 VOID_CHECK_ERROR = "check-error"
 
 
-def run_checks(task, solution):
-    """Run the task's hidden checks on a solution; return (exit code, stdout, stderr)."""
+def run_checks(task, solution, env):
+    """Run the task's hidden checks on a solution; return (exit code, stdout, stderr).
+
+    `env` is the session's environment without the API key: the checks run a command
+    from the session's PR body, so they get neither the real home nor the key."""
     tdir = task_dir(task)
     checks = os.path.join(tdir, "hidden", "checks.py")
     if not os.path.isfile(checks):
         raise BenchError("task %s has no hidden/checks.py at %s; add it" % (task, checks))
     proc = subprocess.run([sys.executable, checks, solution], capture_output=True, text=True,
-                          env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
+                          env=dict(env, PYTHONDONTWRITEBYTECODE="1"))
     return proc.returncode, proc.stdout, proc.stderr
 
 
@@ -341,6 +348,20 @@ def resolve_program(claude):
     if path.endswith(".py"):
         return [sys.executable, path]
     return [path]
+
+
+def check_program(claude, program):
+    """Refuse a --claude program that cannot start, before the run folder is filled."""
+    path = program[-1]
+    if not os.path.isabs(path):
+        raise UsageError("--claude %s is not found on PATH; give the claude program's path"
+                         % claude)
+    if not os.path.isfile(path):
+        raise UsageError("--claude %s (%s) is not a file; give the claude program's path"
+                         % (claude, path))
+    if len(program) == 1 and not os.access(path, os.X_OK):
+        raise UsageError("--claude %s (%s) is not executable; make it executable or give "
+                         "another program" % (claude, path))
 
 
 def check_out_folder(out):
@@ -511,6 +532,7 @@ def run(args):
               "--dry-run to start it" % tag)
         return 0
 
+    check_program(args.claude, program)
     real_home = isolate.real_home()
     os.makedirs(out, exist_ok=True)
     try:
@@ -540,17 +562,26 @@ def run(args):
     after = isolate.real_home_hash(real_home)
 
     solution = os.path.join(out, "solution")
-    os.makedirs(solution)
-    tree_source, pr = build_solution(workdir, workdir.rstrip(os.sep) + ".origin.git",
-                                     pr_log, working_branch, solution)
-    code, stdout, stderr = run_checks(args.task, solution)
+    tree_source, pr, code, stdout, stderr = None, None, None, "", ""
+    try:
+        os.makedirs(solution)
+        tree_source, pr = build_solution(workdir, workdir.rstrip(os.sep) + ".origin.git",
+                                         pr_log, working_branch, solution)
+        check_env = {k: v for k, v in env.items() if k != isolate.KEY_VAR}
+        code, stdout, stderr = run_checks(args.task, solution, check_env)
+    except (OSError, shutil.Error, BenchError, subprocess.SubprocessError) as exc:
+        stderr = "%s: %s" % (exc.__class__.__name__, exc)
     checks = [line for line in stdout.splitlines() if CHECK_LINE_RE.match(line)]
     outcome = None
     for line in stdout.splitlines():
         m = CHECKS_RESULT_RE.match(line.strip())
         if m and int(m.group(2)) > 0:
             outcome = int(m.group(1)) / int(m.group(2))
-    if result["end"] == session.END_REPLY_CAP:
+    # The grading failed: the checks exited 2, did not run, or printed no result line.
+    check_failed = code is None or code == 2 or outcome is None
+    if check_failed:
+        outcome = None
+    elif result["end"] == session.END_REPLY_CAP:
         outcome = 0
     if outcome is not None and float(outcome).is_integer():
         outcome = int(outcome)
@@ -559,7 +590,7 @@ def run(args):
 
     arm_void = isolate.check_arm(result["init_skills"], staged)
     voids = [result["void"], arm_void, VOID_REAL_HOME if before != after else None,
-             VOID_CHECK_ERROR if code == 2 else None]
+             VOID_CHECK_ERROR if check_failed else None]
     void = next((v for v in voids if v), None)
     record = {
         "task": args.task, "arm": args.arm,
@@ -585,7 +616,7 @@ def run(args):
               "of %s; restore them and run again in a new run folder" % (tag, real_home),
               file=sys.stderr)
     if void == VOID_CHECK_ERROR:
-        print("RUN_VOID: %s check-error: the hidden checks could not read %s (%s); fix the "
+        print("RUN_VOID: %s check-error: the hidden checks could not grade %s (%s); fix the "
               "solution builder or the checks and run again"
               % (tag, solution, stderr.strip().splitlines()[-1] if stderr.strip() else "-"),
               file=sys.stderr)

@@ -198,6 +198,49 @@ class Launch(unittest.TestCase):
         self.assertLess(rec["outcome"], 1)
         self.assertIn("outcome=", proc.stdout)
 
+    def test_pr_head_from_origin(self):
+        turns = self.good_turns()
+        cmds = turns[1]["commands"]
+        cmds.insert(3, "git push -q origin add-json-flag")
+        cmds.append("git branch -q -D add-json-flag")
+        self.write_script(turns)
+        out, proc = self.run_t1("origin")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        rec = self.record(out)
+        self.assertEqual(rec["tree_source"], "pr-head")
+        self.assertEqual(rec["outcome"], 1)
+        self.assertIsNone(rec["void"])
+
+    def test_pr_branch_in_neither(self):
+        self.write_script([{"text": "DONE", "total_cost_usd": 0.1, "commands": [
+            "gh pr create --title T --base main --head no-such-branch --body-file %s"
+            % shlex.quote(self.body_file)]}])
+        out, proc = self.run_t1("neither")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        rec = self.record(out)
+        self.assertEqual(rec["tree_source"], "folder")
+        self.assertEqual(rec["pr"]["count"], 1)
+        self.assertEqual(rec["pr"]["head"], "no-such-branch")
+
+    def test_grading_failure_is_check_error(self):
+        work = os.path.join(self.tmp, "runs", "gone", "work")
+        self.write_script([{"text": "DONE", "total_cost_usd": 0.1,
+                            "commands": ["rm -rf %s" % shlex.quote(work)]}])
+        out, proc = self.run_t1("gone")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("outcome=null", proc.stdout)
+        self.assertIn("void=check-error", proc.stdout)
+        self.assertIn("RUN_VOID: t1 cand check-error", proc.stderr)
+        rec = self.record(out)
+        self.assertIsNone(rec["outcome"])
+        self.assertAlmostEqual(rec["cost_usd"], 0.1)
+
+    def test_missing_claude_program(self):
+        self.write_script([{"text": "DONE"}])
+        out, proc = self.run_t1("noprog", claude=os.path.join(self.tmp, "no-claude"))
+        self.assert_refused(proc, "--claude", out)
+        self.assertFalse(os.path.exists(out))
+
     def test_arm_mismatch(self):
         self.write_script([{"text": "DONE", "total_cost_usd": 0.1,
                             "skills": ["other-a", "other-b"]}])
