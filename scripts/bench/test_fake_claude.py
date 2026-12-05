@@ -179,8 +179,10 @@ class FakeClaude(unittest.TestCase):
                                 env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 text=True)
         try:
-            with self.assertRaises(subprocess.TimeoutExpired):
-                proc.communicate(timeout=2)
+            # The events come before the sleep; the call is still sleeping after them.
+            types = [json.loads(proc.stdout.readline())["type"] for _ in range(3)]
+            self.assertEqual(types, ["system", "assistant", "result"])
+            self.assertIsNone(proc.poll())
         finally:
             proc.kill()
             proc.communicate()
