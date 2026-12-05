@@ -25,7 +25,7 @@ ROOT = os.path.realpath(subprocess.run(["git", "rev-parse", "--show-toplevel"], 
                                        capture_output=True, text=True, check=True).stdout.strip())
 COLLECT_RE = re.compile(r"^COLLECT: (\d+) runs, (\d+) void, cost=(\S+) over (\d+) records "
                         r"with cost$", re.M)
-VOID_RE = re.compile(r"^VOID: (\S+) (\S+) (\S+) (\S+) \(.+\)$", re.M)
+VOID_RE = re.compile(r"^VOID: (\S+) (\S+) (\S+) (\S+)$", re.M)
 
 
 def record(task="t1", arm="cand", outcome=1, void=None, cost=0.5):
@@ -80,7 +80,9 @@ class Collect(unittest.TestCase):
         self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
         voids = VOID_RE.findall(proc.stdout)
         self.assertEqual(voids, [(void_folder, "t1", "cand", "arm-mismatch")])
-        self.assertIn("run the session again", proc.stdout)
+        self.assertIn("COLLECT_VOID: %s t1 cand arm-mismatch is left out of %s"
+                      % (void_folder, self.results), proc.stderr)
+        self.assertIn("run the session again in a new run folder", proc.stderr)
         self.assertIn("VOID_BY_ARM: base=0, cand=1", proc.stdout)
         m = COLLECT_RE.search(proc.stdout)
         self.assertIsNotNone(m, proc.stdout)
@@ -128,6 +130,16 @@ class Collect(unittest.TestCase):
         with open(self.results, encoding="utf-8") as fh:
             self.assertEqual(json.load(fh), [{"task": "t1", "arm": "cand", "outcome": 1}])
 
+    def test_minimal_hand_written_records(self):
+        # A record without a void key counts as not void (bench.py run always writes it).
+        self.write("a", {"task": "t1", "arm": "cand", "outcome": 1})
+        self.write("b", {"task": "t1", "arm": "base", "outcome": 0, "void": "no-result"})
+        proc = self.collect()
+        self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+        self.assertIn("COLLECT: 2 runs, 1 void, cost=0 over 0 records with cost", proc.stdout)
+        with open(self.results, encoding="utf-8") as fh:
+            self.assertEqual(json.load(fh), [{"task": "t1", "arm": "cand", "outcome": 1}])
+
     def test_only_void_runs_writes_empty_list(self):
         self.write("a", record(void="session-error", outcome=None, cost=0.1))
         proc = self.collect()
@@ -163,7 +175,6 @@ class Collect(unittest.TestCase):
         cases = {
             "list": [record()],
             "no-task": {k: v for k, v in record().items() if k != "task"},
-            "no-void": {k: v for k, v in record().items() if k != "void"},
             "null-outcome": record(outcome=None),
             "bool-outcome": record(outcome=True),
             "big-outcome": record(outcome=2),

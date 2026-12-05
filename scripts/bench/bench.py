@@ -56,14 +56,16 @@ collect  Reads every `run.json` under <runs folder> (spec R6; it does not look i
          folder that holds a run.json, nor inside `.git`), sorted by path, and writes the
          non-void runs to <results file> as the JSON list that stats.py reads (`task`,
          `arm`, `outcome`). A record is void when its `void` is not null. Prints one
-         `VOID: <run folder> <task> <arm> <reason> (...)` line per void run, then
+         `VOID: <run folder> <task> <arm> <reason>` line per void run (and a
+         `COLLECT_VOID:` line on stderr that says what to do), then
          `VOID_BY_ARM: <arm>=<n>, ...` over every arm it read (sorted), then
          `COLLECT: <n> runs, <v> void, cost=<total usd> over <k> records with cost`, where
          the total sums `cost_usd` over every record, void or not, that has a number there.
          Exit 0 when no run is void; exit 3 when any run is void (the results file is still
          written, without the void runs), so a void run is never dropped silently; exit 2
          naming the file for a `run.json` that cannot be read, is not a JSON object, lacks a
-         string `task` or `arm` or the `void` field, or is not void and has no outcome share
+         string `task` or `arm`, has a `void` that is not null or a string (a missing `void`
+         counts as null), or is not void and has no outcome share
          from 0 to 1 (nothing is written then), and exit 2 naming the folder for a runs
          folder that does not exist or holds no run.json.
 
@@ -738,10 +740,7 @@ def read_record(path):
     for key in ("task", "arm"):
         if not isinstance(record.get(key), str) or not record[key]:
             raise BenchError("run record %s has no string %s; %s" % (path, key, fix))
-    if "void" not in record:
-        raise BenchError("run record %s has no void field, so it cannot show that it is not "
-                         "void; %s" % (path, fix))
-    void = record["void"]
+    void = record.setdefault("void", None)  # bench.py run always writes it; absent is null
     if void is not None and (not isinstance(void, str) or not void):
         raise BenchError("run record %s has void %r, not null or a reason; %s"
                          % (path, void, fix))
@@ -786,10 +785,11 @@ def collect(runs, results):
         raise BenchError("cannot write results file %s (%s); pass a writable path"
                          % (results, exc.strerror or exc))
     for folder, record in voids:
-        print("VOID: %s %s %s %s (left out of %s; see %s, fix the cause and run the "
-              "session again in a new run folder)"
+        print("VOID: %s %s %s %s" % (folder, record["task"], record["arm"], record["void"]))
+        print("COLLECT_VOID: %s %s %s %s is left out of %s; read %s, fix the cause and run "
+              "the session again in a new run folder"
               % (folder, record["task"], record["arm"], record["void"], results,
-                 os.path.join(folder, RUN_RECORD)))
+                 os.path.join(folder, RUN_RECORD)), file=sys.stderr)
     print("VOID_BY_ARM: %s" % ", ".join("%s=%d" % (arm, by_arm[arm]) for arm in sorted(by_arm)))
     print("COLLECT: %d runs, %d void, cost=%s over %d records with cost"
           % (len(records), len(voids), fmt_number(cost), with_cost))
