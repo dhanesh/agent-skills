@@ -27,4 +27,5 @@ One file per user-facing CLI surface, in sweep order.
 - [tsn-discovery](tsn-discovery.md) — discover a Node repo's tests with test-safety-net, running repo TypeScript only on opt-in (run 5)
 - [reentry-timer](reentry-timer.md) — install, show and remove the conductor and pipeline timers only with the grant's consent (run 5)
 - [postmortem-ontology](postmortem-ontology.md) — a post-mortem names the ontology rule that broke or was missing, and proposals are listed, never written (ontology-step run)
-- [bench-harness](bench-harness.md) — grade benchmark tasks, stage skills, prepare workdirs and compute the stop-rule statistic with scripts/bench (bench-and-briefs run)
+- [bench-harness](bench-harness.md) — grade benchmark tasks, stage skills, prepare workdirs and compute the stop-rule statistic with scripts/bench (bench-and-briefs run); run a session with the fake claude and collect run records (launcher run)
+- [skill-gate](skill-gate.md) — run make gate-skill and the PP-5 base-to-head check for each skill folder a diff touches (launcher run)

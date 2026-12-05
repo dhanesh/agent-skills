@@ -118,6 +118,7 @@ Each report records how one branch changed the behaviour of the skills it touche
 
 ## All reports
 
+- 2026-12-05 [factory/launcher-work](2026-12-05-factory-launcher-work.md): `AB_RESULT: PASS`, 0 skill(s)
 - 2026-12-04 [factory/the-model-free-benchmark-harness-full-verifier-briefs-and-planned-code-notes](2026-12-04-factory-the-model-free-benchmark-harness-full-verifier-briefs-and-planned-code-notes.md): `AB_RESULT: PASS`, 2 skill(s)
 - 2026-12-04 [factory/pin-scope-a-passing-a-b-gate-and-a-repo-monitor](2026-12-04-factory-pin-scope-a-passing-a-b-gate-and-a-repo-monitor.md): `AB_RESULT: PASS`, 1 skill(s)
 - 2026-12-03 [factory/replay-pin-and-plan-field-guardrails](2026-12-03-factory-replay-pin-and-plan-field-guardrails.md): `AB_RESULT: FAIL`, 2 skill(s)

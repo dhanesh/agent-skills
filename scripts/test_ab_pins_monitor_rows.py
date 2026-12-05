@@ -63,7 +63,13 @@ class PinsMonitorRows(unittest.TestCase):
         self.assertIn('row("scripts (ab-monitor)", ', body)
         self.assertIn('row("scripts (ab-validate --only)", ', body)
         self.assertEqual(set(self.ab.CHECK_LABELS["check_pins_monitor"]), set(LABELS))
-        self.assertEqual(list(self.ab.CHECK_LABELS)[-1], "check_pins_monitor")
+        # A later run's check may follow check_pins_monitor; it comes after the
+        # replay-pins and bench-briefs checks.
+        order = list(self.ab.CHECK_LABELS)
+        self.assertGreater(order.index("check_pins_monitor"),
+                           order.index("check_replay_pins"))
+        self.assertGreater(order.index("check_pins_monitor"),
+                           order.index("check_bench_briefs"))
         self.assertIn("        check_replay_pins(old, REPO)\n"
                       "        check_pins_monitor(old, REPO)\n", self.text)
 

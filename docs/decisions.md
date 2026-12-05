@@ -193,3 +193,17 @@ sections; this file is the cross-spec log.
 - 2026-12-04 ~18:45 IST: the owner said "commit the bench-harness patch yourself". The agent committed the feature entry, its README line and the stub `scripts/bench/README.md` before the grant. This is an owner-authorised recipe edit, not a run task.
 - 2026-12-04 ~18:55 IST, grant ask: the owner chose "Yes, grant it" for the bench-and-briefs plan (11 tasks, 4 waves, budget as last run, 99 dispatches derived, frozen ab_monitor.py copy as the run monitor). This confirms D12, the eight skills of a staged arm. The Ossie importer stays out of this run.
 - The after-T7 monitor found a new WORSE row, `pp5 :: unreasoned absolutes across SKILL.md`, from one sentence T7 added to spec-first-planning/SKILL.md. The owner chose "T11 rewords it": reword that sentence inside the run as a ruled departure. T10's repair carried it, not T11, because T10's ab-validate recipe needs a passing A/B.
+
+## 2026-12-05: next run after bench-and-briefs
+
+- 2026-12-05 ~02:25 IST: the owner merged #148 and #149. The agent reinstalled factory-conductor 1.10.0 and spec-first-planning 2.15.0 globally for every agent, and both installed copies match `main`.
+- 2026-12-05, next-run choice: the owner chose "Build launcher, then spike". The next unattended run builds the model-run half of the benchmark harness, with no model spend: the session launcher, cost parsing and results collection for `claude -p`, tested with a fake `claude`. It also adds the top factory fixes: `make gate-skill` and the PP-5 check in the conductor's loop, and the other bench suites in the gate. After that run merges, the owner places the API key, and the spike runs within $10 per session and $200 in total.
+- 2026-12-05 ~02:52 IST: the owner said "commit the patch yourself" for the launcher run's owner patch. The agent committed the skill-gate feature (make gate-skill and the PP-5 base-to-head check for each touched skill folder), Parts E and F of the bench-harness recipe (the launcher and collect, with the fake claude only) and their two features README lines.
+- 2026-12-05 14:12 IST (08:42Z, the time in the grant id; an earlier version of this line said ~03:25 IST, which was wrong), grant ask: the owner chose "Yes, grant it" for the launcher plan (9 tasks, 7 waves, budget as last run, 81 dispatches derived, expiry 2026-12-10 07:00 UTC, one new default: launcher tests and drives always use the fake claude). The base passed a full make gate at 801d2d2 and gate-plan with 0 findings.
+
+## 2026-12-05: launcher run, finish
+
+- Run `run-20261205T084223Z-3ef51a`: 9 of 9 tasks proven and merged. Integration passed at dbfa6fc. `make gate` passed, and a full `make ab-validate` gave 3 improved, 0 unproven, 0 worse and `AB_RESULT: PASS`. PR #150 targeted `factory/launcher-work`.
+- Rulings during the run, each in the PR body: R4 `CLAUDE_CONFIG_DIR=<home>/.claude`; R5 passes `BENCH_FAKE_SCRIPT` and makes a relative `--claude` absolute; R9 wording narrowed to "every test that starts a session".
+- 2026-12-05 ~19:00 IST: the owner merged #150. The owner chose "Yes, after I merge": the agent commits the run report, the run log, the A/B report and this log to `factory/launcher-work`, runs `make gate`, pushes the branch and opens the PR to `main`.
+- Still with the owner: pin `DEFAULT_MODEL` in `scripts/bench/bench.py` (now the placeholder `"opus"`), place the API key, and run the spike within $10 per session and $200 in total. Two old `ab-validate` worktrees at 560418e are the owner's to remove.
