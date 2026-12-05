@@ -61,13 +61,15 @@ class LauncherRows(unittest.TestCase):
         self.assertRegex(self.text, r'(?m)^SINCE_LAUNCHER = "afd8a4f"  # ')
         self.assertEqual(self.ab.SINCE_LAUNCHER, "afd8a4f")
 
-    def test_three_rows_mapped_and_wired_last(self):
+    def test_three_rows_mapped_and_wired(self):
         body = self.text.split("def check_launcher(old, new):", 1)[1].split("\ndef ")[0]
         self.assertEqual(body.count("row("), 3)
         self.assertEqual(body.count('row("%s", ' % LABEL), 3)
         self.assertEqual(body.count("since=SINCE_LAUNCHER"), 3)
         self.assertEqual(self.ab.CHECK_LABELS["check_launcher"], (LABEL,))
-        self.assertEqual(list(self.ab.CHECK_LABELS)[-1], "check_launcher")
+        # A later run's check may follow check_launcher; it comes after check_pins_monitor.
+        order = list(self.ab.CHECK_LABELS)
+        self.assertGreater(order.index("check_launcher"), order.index("check_pins_monitor"))
         self.assertIn("        check_pins_monitor(old, REPO)\n"
                       "        check_launcher(old, REPO)\n", self.text)
 
