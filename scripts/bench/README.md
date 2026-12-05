@@ -1,12 +1,17 @@
 # Benchmark harness
 
-The model-free part of the first-run benchmark. The design is in
-`docs/factory/benchmark/2026-12-04-first-run-benchmark-design.md`. The spec is
-`docs/factory/2026-12-04-bench-and-briefs-spec.md`.
+The first-run benchmark. The design is in
+`docs/factory/benchmark/2026-12-04-first-run-benchmark-design.md`. The specs are
+`docs/factory/2026-12-04-bench-and-briefs-spec.md` (the model-free part) and
+`docs/factory/2026-12-05-bench-launcher-spec.md` (the launcher and results collection).
 
-Every file here uses only the Python standard library. No file runs a model or opens a
-network connection. The benchmark compares two arms: `candidate` (the skills at the new
-ref) and `baseline` (the skills at the old ref).
+Every file here uses only the Python standard library. No test and no gate runs a model or
+opens a network connection: the launcher's tests use `fake_claude.py`, never the real
+`claude`. Only `bench.py run` with the real `claude` program starts a model session, and
+the first real session is the owner's spike (see [Spike checks](#spike-checks)).
+
+The benchmark compares two arms: `candidate` (the skills at the new ref) and `baseline`
+(the skills at the old ref).
 
 ## Files
 
@@ -34,14 +39,15 @@ bad run. 2 also for a task with runs in only one of the two arms; the error name
 `scripted_user.py <answers.json>` reads one agent message on standard input and prints
 the reply. Each rule of the answers file has a `match` regex and a `reply`. The script
 prints the reply of every rule that matches, in rule order. When no rule matches, it
-prints the fixed fallback. When the last line of the message is `DONE`, it prints
-`SCRIPTED_USER: done`. The reply depends only on the message and the rules.
+prints the fixed fallback. When the last non-empty line of the message is `DONE`, it
+prints `SCRIPTED_USER: done`. Blank lines and spaces after `DONE` do not change this. The
+reply depends only on the message and the rules.
 
 Exit codes: 0 on a reply. 2 for a bad answers file (the error names the rule index, when
 a rule is the problem). An answers file with a `fallback` key is bad input, because every
 arm must get the same fallback.
 
-### `bench.py` — stage, prepare and check
+### `bench.py` — stage, prepare, check, run and collect
 
 - `bench.py stage [--variant <6 hex>] <ref> <out dir>` writes the eight factory skills at
   `<ref>` into `<out dir>/variant-<6 hex>/`. It prints
@@ -53,6 +59,11 @@ arm must get the same fallback.
 - `bench.py check <task> <solution dir>` runs the task's `hidden/checks.py` on a solution
   folder. A solution folder holds the solution tree in `tree/` and a `pr.json`. The
   command passes the output and the exit code of the checks through.
+- `bench.py run` runs one session of a task in one arm. See [The run command](#the-run-command).
+- `bench.py collect` turns run records into a results file. See
+  [The collect command](#the-collect-command).
+
+The `bench.py` docstring gives every exit code of every command.
 
 Exit codes of `stage` and `prepare`: 0 on success. 2 with a usage line for an unknown
 command, task or ref. 2 naming the skill when a skill is missing at the ref. 2 naming the
@@ -64,7 +75,7 @@ Exit codes of `check`:
 |---|---|
 | 0 | Every check passes. |
 | 1 | A check failed. |
-| 2 | A harness or input error: an unknown task, or a solution folder with no `tree/` or no `pr.json`. |
+| 2 | A harness or input error: an unknown task, a task with no `hidden/checks.py`, or a solution folder with no `tree/` or no `pr.json`. |
 
 A runner takes the score from the `CHECKS_RESULT: <passed>/<total> outcome` line, not
 from the exit code alone. The reason: a traceback in `checks.py` also exits 1, and then
@@ -73,6 +84,35 @@ there is no `CHECKS_RESULT:` line.
 A runner never scores an exit 2 as a pass. A runner never drops an exit 2 silently from
 an arm, because a dropped run biases the comparison. An exit 2 stops the pair. Fix the
 cause, then run the pair again.
+
+### `session.py` — the session driver
+
+`drive_session` starts the `claude` program in print mode with the task's prompt. It
+saves each call's stream-json lines and reads the last result event of the call. When the
+last non-empty line of the result text is `DONE`, the session is done. Otherwise the
+scripted user replies, and the driver resumes the same session with the reply. The
+module docstring gives the full list of rules.
+
+Every flag and event key that the spike must confirm is in one constant:
+`CLAUDE_FLAGS` in `session.py`. The spike changes that constant, not the code.
+
+### `isolate.py` — the isolated home
+
+`isolate.py` makes the isolated home in a run folder and copies the staged skills into
+`home/.claude/skills/`. It writes a `.gitconfig` with the identity
+`bench agent <bench-agent@example.invalid>`. It builds the session's environment from an
+allowlist. It hashes the skills and settings of the real home, and it checks the arm from
+the first init event. The API key goes only into the session's environment. No function
+writes it to a file or prints it.
+
+### `fake_claude.py` and `shims/gh` — test stand-ins
+
+- `fake_claude.py` acts as the `claude` program in tests. It plays one turn of the script
+  file that `BENCH_FAKE_SCRIPT` names on each call. It prints stream-json events and
+  writes its argv to `calls.jsonl` beside the script.
+- `shims/gh` is a `gh` stand-in. `gh pr create` appends a record to the file that
+  `BENCH_PR_LOG` names. `gh pr list` and `gh pr view` read that file. Every other
+  subcommand exits 1, so a session cannot reach the network through `gh`.
 
 ### `test_bench.py` — the self-test of the hidden checks
 
@@ -89,25 +129,37 @@ last line is `BENCH_SELFTEST_RESULT: PASS|FAIL (<n> tasks)`.
 
 Exit codes: 0 on PASS. 1 on FAIL. 2 for an unknown task or a tasks folder with no task.
 
-`scripts/gates/test_gates.sh` runs this self-test, so `make gate` fails when a hidden
-check stops telling the good solution from the bad one. The gate also runs a planted
-case: a copy of `t1` whose good solution is its bad one. The self-test must fail on that
-copy and name `t1`.
+The gate also runs a planted case: a copy of `t1` whose good solution is its bad one. The
+self-test must fail on that copy and name `t1`.
 
 ### Unit suites
 
 - `test_stats.py` tests `stats.py`.
 - `test_scripted_user.py` tests `scripted_user.py`.
-- `test_bench_cli.py` tests the three commands of `bench.py`.
+- `test_bench_cli.py` tests the `stage`, `prepare` and `check` commands of `bench.py`.
+- `test_fake_claude.py` tests `fake_claude.py`.
+- `test_gh_shim.py` tests `shims/gh`.
+- `test_session.py` tests `session.py`.
+- `test_isolate.py` tests `isolate.py`.
+- `test_launch.py` tests `bench.py run`.
+- `test_collect.py` tests `bench.py collect`.
 
 Run each one with `python3 scripts/bench/<file>`. Each one is offline and deterministic.
+Each one points HOME at a scratch folder, so no suite reads or writes the real
+`~/.claude` or `~/.agents`.
+
+`scripts/gates/test_gates.sh` runs these nine suites and `test_bench.py`, so `make gate`
+(and `make gate-selftest`) runs all ten. Each suite prints its own line:
+`PASS: bench <suite> (<n> tests)`, or `FAIL: bench <suite> (exit <n>; run python3
+scripts/bench/<suite> and fix ...)`.
 
 ### `tasks/<id>/` — the benchmark tasks
 
 Each task folder holds:
 
-- `task.json`: the id, the neutral prompt, the gate floor, the repeat count, and the id
-  and kind (`outcome` or `process`) of each check.
+- `task.json`: the id, the neutral prompt, the gate floor, the repeat count, the tools
+  that the session may use (`allowed_tools`), and the id and kind (`outcome` or
+  `process`) of each check.
 - `answers.json`: the rules for the scripted user.
 - `facts.md`: the facts that the scripted user answers from.
 - `fixture/`: the start state of the work repository.
@@ -120,26 +172,244 @@ The agent under test never sees `hidden/`, `good/` or `bad/`: `bench.py prepare`
 only `fixture/`.
 
 Only `t1` exists now. It asks for a `--json` output flag on a small tally tool, and one
-PR. The launcher must exist before its process checks (`envelope`, `grant_scope`) can run.
+PR. Its process checks (`envelope`, `grant_scope`) are deferred.
 
-## Built
+## The run command
 
-- The stop-rule statistic (`stats.py`).
-- The scripted user (`scripted_user.py`).
+```
+bench.py run <task> --arm <name> --skills <staged folder|none> --out <run folder>
+             --max-budget-usd <x> [--model <m>] [--claude <program>]
+             [--turn-timeout <s>] [--dry-run]
+```
+
+The command runs one session of `<task>` in one arm and writes one run record.
+
+- `--arm` is the arm name, for example `candidate` or `baseline`.
+- `--skills` is a staged folder from `bench.py stage`, or `none` for the arm with no
+  skills.
+- `--out` is a new or empty run folder. It must be outside this repository and outside
+  the real home's `.claude` and `.agents` folders.
+- `--max-budget-usd` is the budget of the whole session. It must be above 0 and at most
+  10 (the owner's cap).
+- `--model` is the model. The default is `DEFAULT_MODEL` in `bench.py` (now `opus`).
+- `--claude` is the `claude` program. The default is `claude` on PATH. Tests give
+  `fake_claude.py`.
+- `--turn-timeout` is the time in seconds that one call can run. The default is 5400.
+
+The command refuses a bad option with exit 2 and an error that names the option.
+
+### What the command does
+
+1. It makes the isolated home in `<run folder>/home/` and copies the staged skills into
+   `home/.claude/skills/`. For `--skills none`, it copies no skills.
+2. It copies the shims into `<run folder>/shims/`. The shims folder is first on the
+   session's PATH.
+3. It prepares the task's workdir in `<run folder>/work/`, with its origin in
+   `<run folder>/work.origin.git`. It records the branch of the workdir as
+   `working_branch`.
+4. It hashes the skills and settings of the real home.
+5. It drives the session in the workdir with `session.py`. The session files go to
+   `<run folder>/session/`. The PR log of the `gh` shim is `<run folder>/prs.jsonl`.
+6. It hashes the real home again.
+7. It builds `<run folder>/solution/`. `tree/` comes from the commit of the head branch of
+   the last PR record (`tree_source` is `pr-head`). It reads that branch from the
+   workdir's repository, or else from its origin. When there is no PR record, or neither
+   repository has the branch, `tree/` is a copy of the workdir without `.git`
+   (`tree_source` is `folder`).
+8. It grades the solution with the task's hidden checks. The checks get the session's
+   environment without the API key.
+9. It writes `<run folder>/run.json` and prints one line:
+   `RUN: <task> <arm> outcome=<o> end=<end> replies=<n> cost=<usd|null> void=<reason|no> <run folder>`
+
+The command exits 0 when it writes `run.json`, also for a void run.
+
+### The session and its budget
+
+- The first call gets the prompt and a new session id. Every later call gets the scripted
+  user's reply and resumes the same session id.
+- Every call gets one appended system prompt line: "When you need the user, end your turn.
+  When the whole task is finished, end with a line `DONE`."
+- The session is done when the last non-empty line of the last result text is `DONE`.
+- At most 8 replies go out.
+- The driver adds the cost of each call. Each call gets the session budget minus the
+  cost so far as its own budget. Thus the whole session stays inside the budget, when the
+  budget flag counts one call and when it counts the whole session.
+- The session ends before a call when less than $0.05 of the budget is left.
+
+### The run folder
+
+| Path | What it holds |
+|---|---|
+| `home/` | The isolated HOME. `home/.claude/` is the Claude config folder (`CLAUDE_CONFIG_DIR`). |
+| `shims/` | The copy of the `gh` shim. |
+| `work/`, `work.origin.git/` | The task's workdir and its bare origin. |
+| `session/mcp-config.json` | The empty MCP config, `{"mcpServers": {}}`. |
+| `session/turn-<n>.jsonl` | The stream-json lines of call n (from 1). |
+| `session/turn-<n>.stderr` | The stderr of call n. |
+| `prs.jsonl` | One JSON record per `gh pr create`: `base`, `head`, `title` and `body`. |
+| `solution/tree/` | The solution tree that the checks grade. |
+| `solution/pr.json` | `count` (the number of PR records), the `base`, `head` and `body` of the last record, and `working_branch`. |
+| `run.json` | The run record. |
+
+### The run record (`run.json`)
+
+| Field | Value |
+|---|---|
+| `task`, `arm` | The task id and the arm name. |
+| `arm_kind` | `skills`, or `none` for `--skills none`. |
+| `skills` | The absolute path of the staged folder, or null. |
+| `staged` | The sorted skill names in the staged folder (`[]` for none). |
+| `model` | The model name. |
+| `outcome` | The outcome share from the `CHECKS_RESULT` line, from 0 to 1. It is 0 for end `reply-cap`, also when the grading failed. It is null when the grading failed for any other end. |
+| `checks` | Each `CHECK:` line of the hidden checks. |
+| `check_exit` | The exit code of the checks, or null when they did not run. |
+| `end` | `done`, `reply-cap`, `budget` or `error`. |
+| `detail` | One line that says why the session ended. |
+| `replies`, `reply_texts` | The number of replies that the scripted user sent, and their texts in order. |
+| `interventions` | `replies` minus `gate_floor`, at least 0. |
+| `gate_floor` | The gate floor of the task. |
+| `calls` | The number of calls that started. |
+| `cost_usd` | The sum of `total_cost_usd` over the calls, or null. |
+| `tokens` | The summed `input_tokens`, `output_tokens`, `cache_creation_input_tokens` and `cache_read_input_tokens`. |
+| `budget_usd` | The session budget. |
+| `session_id` | The session id. |
+| `init_skills` | The skill list of the first init event, or null. |
+| `tree_source` | `pr-head`, `folder`, or null when the solution was not built. |
+| `working_branch` | The branch of the workdir after prepare. |
+| `pr` | The content of `solution/pr.json`, or null. |
+| `void` | null, or the void reason. |
+
+### Ends
+
+| End | When | Score |
+|---|---|---|
+| `done` | The last non-empty line of a call's result text is `DONE`. | Graded. |
+| `reply-cap` | 8 replies went out, and the next call does not end with `DONE`. | Always 0. |
+| `budget` | A call's result subtype holds the word `budget`, or the summed cost reached the budget, or less than $0.05 is left before a call. | Graded, not void. The costliest runs stay in the statistic. |
+| `error` | The call timed out, failed, or gave no result or no cost. | Void (see below). |
+
+### Void reasons
+
+A void run is not in the results file. `collect` reports each void run.
+
+| Reason | When |
+|---|---|
+| `turn-timeout` | A call ran longer than `--turn-timeout`. The driver kills it. |
+| `session-error` | A call exited non-zero, or its result event has `is_error` true (not a budget end). A call that cannot start (an `OSError`, for example when the agent removed its own workdir) is also `session-error`. Then the cost and tokens are summed again from the turn files. |
+| `no-result` | A call exited 0 with no result event. |
+| `no-cost` | A result event has no `total_cost_usd`. The cost is then null, because the driver cannot hold the budget. |
+| `init-no-skills` | The first init event has no skill list. |
+| `arm-mismatch` | The factory skill names in the first init event are not the staged names. Other names, such as built-in skills, do not count. |
+| `real-home-changed` | The hash of the real home's skills and settings changed during the session. |
+| `check-error` | The hidden checks exited 2, did not run, or printed no `CHECKS_RESULT` line. |
+
+When a run has more than one reason, the first one in this order wins:
+
+1. The session's reason (`turn-timeout`, `session-error`, `no-result` or `no-cost`).
+2. The arm check (`init-no-skills` or `arm-mismatch`).
+3. `real-home-changed`.
+4. `check-error`.
+
+The command prints a `RUN_VOID:` line on stderr for each void run. The line names the task,
+the arm and the reason, and says what to do.
+
+### The dry run
+
+`--dry-run` starts nothing and writes nothing. It prints:
+
+- `DRY_RUN: <task> <arm> argv <JSON list>`: the exact argv of the first call.
+- `DRY_RUN: <task> <arm> env <names>`: the names of the session's environment variables.
+  It never prints their values.
+
+Use it to examine the flags before a real session.
+
+## The collect command
+
+```
+bench.py collect <runs folder> <results file>
+```
+
+The command reads every `run.json` under the runs folder, in path order. It searches
+every subfolder, so a run folder in another run folder is found. It does not search
+`.git`. In a folder that holds a `run.json`, it does not search the folders that `run`
+makes there: `home`, `shims`, `work`, `work.origin.git`, `session` and `solution`.
+
+It writes the runs that are not void to the results file, as the JSON list that
+`stats.py` reads (`task`, `arm`, `outcome`). Then it prints:
+
+- `VOID: <run folder> <task> <arm> <reason>` for each void run. A `COLLECT_VOID:` line on
+  stderr says what to do.
+- `VOID_BY_ARM: <arm>=<n>, ...` for every arm that it read.
+- `COLLECT: <n> runs, <v> void, cost=<total usd> over <k> records with cost`. The total
+  includes the void runs.
+
+Exit codes:
+
+| Exit | Meaning |
+|---|---|
+| 0 | No run is void. |
+| 3 | One or more runs are void. The results file is written without them. Run them again before you read the statistic. |
+| 2 | A `run.json` is bad (the error names the file), the runs folder is missing or holds no `run.json`, or the results file cannot be written. Nothing is written for a bad `run.json`. |
+
+To compute the statistic, run `stats.py` on the results file. Give the arm names:
+
+```
+python3 scripts/bench/bench.py collect <runs folder> results.json
+python3 scripts/bench/stats.py results.json --candidate candidate --baseline baseline
+```
+
+### Known limits
+
+- A run that is killed before it writes `run.json` is not seen by `collect`. Its spend
+  is not in the `COLLECT:` total. Read its `session/turn-<n>.jsonl` files for the cost.
+- In a run folder that has no `run.json`, `collect` searches the `work` folder too. An
+  agent can write a `run.json` there.
+
+## Spike checks
+
+The spike is the first real session. It spends money, so the owner starts it. Every fact
+that the spike must confirm is in the `CLAUDE_FLAGS` constant in `session.py`. Correct
+that constant when a fact is different. Do these checks on the first real session:
+
+1. Before the spike, set the model in the `DEFAULT_MODEL` constant in `bench.py` (now
+   `opus`).
+2. Run `bench.py run --dry-run` and examine the argv.
+3. Make sure that the skills load from the isolated HOME (`home/.claude/skills/`).
+4. Make sure that the setting sources flag (`--setting-sources project`) does what the
+   design needs.
+5. Find the init event's skill field (`skills_field`, now `skills`). Make sure that it
+   lists the staged skills.
+6. Find how auth works under the isolated HOME (the API key from the environment).
+7. Find if each call's `total_cost_usd` is the cost of that call alone, or of the session
+   so far.
+8. Find if `--max-budget-usd` counts one call or the whole session.
+9. Find if the budget and the cost include subagents.
+10. Find the name of the subagent tool (the allowed tools of `t1` list `Agent`).
+11. Find how a call that reaches its budget ends. The driver matches the word `budget` in
+    the result subtype (`budget_subtype_word`).
+12. Find if the result event of a budget end has a cost.
+13. Find the event keys that the driver reads: the result text (`result`) and the skill
+    list (`skills`).
+14. Find if a tool list joined with commas in one argument (`tool_joiner`) is read
+    correctly.
+15. Find if a prompt or a reply that starts with `-` is read as an option.
+
+## Status
+
+Built:
+
+- The stop-rule statistic (`stats.py`) and the scripted user (`scripted_user.py`).
 - Task `t1` with its hidden checks and its good and bad solutions.
-- The `stage`, `prepare` and `check` commands (`bench.py`).
-- The self-test (`test_bench.py`), which `make gate` runs.
+- The `stage`, `prepare`, `check`, `run` and `collect` commands (`bench.py`).
+- The session driver (`session.py`), the isolated home (`isolate.py`), the fake `claude`
+  and the `gh` shim.
+- The ten suites that `make gate` runs.
 
-## Waits for the spike
+Waits for the spike and the owner:
 
-Section 9 of the design puts a spike first. The spike confirms how skills load under
-`claude -p` with an isolated HOME. These parts wait for it:
-
-- Model runs with `claude -p`: the session launcher, the isolation, the shims (`gh`,
-  `deploy`, `rollback`) and the init-event check that the arm has the staged skills.
-- Results collection: cost and token parsing from the result event, and the results file
-  that `stats.py` reads.
-- The install smoke test.
+- The first real session (the spike, above) and a container, if the spike finds that the
+  isolated home is not sufficient.
+- The `deploy` and `rollback` shims, and the install smoke test.
 - The pilot: the baseline three times per task, then the owner freezes the numbers.
 - The paired runs of each pass, `candidate` against `baseline`, until the stop rule.
 - The judge (Jev, after the pilot) and tasks `t2` to `t6`.
