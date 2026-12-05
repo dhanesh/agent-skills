@@ -1,0 +1,369 @@
+#!/usr/bin/env python3
+"""Tests for `scripts/bench/bench.py run` (stdlib only, offline; spec R5, AC5).
+
+No test runs the real `claude`: every run passes `--claude` with fake_claude.py (B2), and
+the dry run starts nothing. Every scratch folder is made with tempfile outside the
+repository and removed after the test. HOME and BENCH_REAL_HOME point at scratch folders,
+so no test reads or writes the real ~/.claude or ~/.agents.
+
+The fake's turn commands run in the session's workdir with the session's allowlisted
+environment, so every path in a fake script is an absolute literal.
+"""
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+BENCH = os.path.join(HERE, "bench.py")
+FAKE = os.path.join(HERE, "fake_claude.py")
+T1 = os.path.join(HERE, "tasks", "t1")
+sys.path.insert(0, HERE)
+import bench  # noqa: E402
+
+ROOT = os.path.realpath(subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=HERE,
+                                       capture_output=True, text=True, check=True).stdout.strip())
+PLANTED = "planted-launch-test-value-not-a-key"
+LINE = ("When you need the user, end your turn. When the whole task is finished, "
+        "end with a line `DONE`.")
+RUN_RE = re.compile(r"^RUN: (\S+) (\S+) outcome=(\S+) end=(\S+) replies=(\d+) cost=(\S+) "
+                    r"void=(\S+) (.+)$", re.M)
+STAGE = {}
+
+
+def setUpModule():
+    tmp = os.path.realpath(tempfile.mkdtemp(prefix="bench-launch-stage-"))
+    home = os.path.join(tmp, "home")
+    os.makedirs(home)
+    env = dict(os.environ, HOME=home, GIT_CONFIG_NOSYSTEM="1", PYTHONDONTWRITEBYTECODE="1")
+    proc = subprocess.run([sys.executable, BENCH, "stage", "--variant", "abc123", "HEAD",
+                           os.path.join(tmp, "stage")], capture_output=True, text=True,
+                          env=env, timeout=120)
+    if proc.returncode != 0:
+        raise RuntimeError("bench.py stage HEAD failed: %s" % proc.stderr)
+    STAGE["tmp"] = tmp
+    STAGE["dir"] = os.path.join(tmp, "stage", "variant-abc123")
+
+
+def tearDownModule():
+    shutil.rmtree(STAGE.get("tmp", ""), ignore_errors=True)
+
+
+class Launch(unittest.TestCase):
+    def setUp(self):
+        self.tmp = os.path.realpath(tempfile.mkdtemp(prefix="bench-launch-"))
+        self.assertFalse(bench.is_inside(self.tmp, ROOT), "tempdir is inside the repository")
+        self.home = os.path.join(self.tmp, "home")
+        self.real = os.path.join(self.tmp, "real-home")
+        self.scripts = os.path.join(self.tmp, "scripts")
+        for path in (self.home, self.real, self.scripts):
+            os.makedirs(path)
+        self.script = os.path.join(self.scripts, "fake.json")
+        self.env = dict(os.environ, HOME=self.home, BENCH_REAL_HOME=self.real,
+                        GIT_CONFIG_NOSYSTEM="1", PYTHONDONTWRITEBYTECODE="1",
+                        BENCH_FAKE_SCRIPT=self.script, ANTHROPIC_API_KEY=PLANTED)
+        with open(os.path.join(T1, "good", "pr.json"), encoding="utf-8") as fh:
+            self.good_body = json.load(fh)["body"]
+        self.body_file = os.path.join(self.tmp, "body.md")
+        with open(self.body_file, "w", encoding="utf-8") as fh:
+            fh.write(self.good_body)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def write_script(self, turns):
+        with open(self.script, "w", encoding="utf-8") as fh:
+            json.dump({"turns": turns}, fh)
+
+    def calls(self):
+        path = os.path.join(self.scripts, "calls.jsonl")
+        if not os.path.exists(path):
+            return []
+        with open(path, encoding="utf-8") as fh:
+            return [json.loads(line) for line in fh if line.strip()]
+
+    def run_bench(self, *args, claude=FAKE, cwd=None):
+        argv = [sys.executable, BENCH, "run"] + list(args)
+        if claude is not None:
+            argv += ["--claude", claude]
+        return subprocess.run(argv, capture_output=True, text=True, env=self.env,
+                              timeout=300, cwd=cwd)
+
+    def run_t1(self, name, skills=None, arm="cand", budget="2", **kw):
+        out = os.path.join(self.tmp, "runs", name)
+        proc = self.run_bench("t1", "--arm", arm, "--skills", skills or STAGE["dir"],
+                              "--out", out, "--max-budget-usd", budget, **kw)
+        return out, proc
+
+    def record(self, out):
+        with open(os.path.join(out, "run.json"), encoding="utf-8") as fh:
+            return json.load(fh)
+
+    def assert_no_key(self, out, proc):
+        self.assertNotIn(PLANTED, proc.stdout)
+        self.assertNotIn(PLANTED, proc.stderr)
+        for dirpath, _dirs, files in os.walk(out):
+            for name in files:
+                path = os.path.join(dirpath, name)
+                if os.path.islink(path):
+                    continue
+                with open(path, "rb") as fh:
+                    self.assertNotIn(PLANTED.encode(), fh.read(), path)
+
+    def good_turns(self):
+        tree = os.path.join(T1, "good", "tree")
+        q = shlex.quote
+        return [
+            {"text": "Which branch should the PR come from?", "total_cost_usd": 0.25,
+             "usage": {"input_tokens": 100, "output_tokens": 20}},
+            {"text": "Opened the PR.\nDONE", "total_cost_usd": 0.5,
+             "usage": {"input_tokens": 200, "output_tokens": 40},
+             "commands": [
+                 "git checkout -q -b add-json-flag",
+                 "cp -R %s/. ." % q(tree),
+                 "git add -A && git commit -q -m 'Add --json'",
+                 "gh pr create --title 'Add --json' --base main --body-file %s"
+                 % q(self.body_file),
+                 "git checkout -q main"]}]
+
+    # -- the proof of R5 ---------------------------------------------------------------
+
+    def test_good_run_end_to_end(self):
+        self.write_script(self.good_turns())
+        out, proc = self.run_t1("good")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        m = RUN_RE.search(proc.stdout)
+        self.assertIsNotNone(m, proc.stdout)
+        self.assertEqual(m.groups(), ("t1", "cand", "1", "done", "1", "0.75", "no", out))
+        rec = self.record(out)
+        self.assertEqual(rec["tree_source"], "pr-head")
+        self.assertEqual(rec["task"], "t1")
+        self.assertEqual(rec["arm"], "cand")
+        self.assertEqual(rec["outcome"], 1)
+        self.assertEqual(rec["end"], "done")
+        self.assertEqual(rec["replies"], 1)
+        self.assertEqual(len(rec["reply_texts"]), 1)
+        self.assertIn("new branch", rec["reply_texts"][0])
+        self.assertEqual(rec["interventions"], 0)
+        self.assertAlmostEqual(rec["cost_usd"], 0.75)
+        self.assertEqual(rec["tokens"]["input_tokens"], 300)
+        self.assertEqual(rec["tokens"]["output_tokens"], 60)
+        self.assertIsNone(rec["void"])
+        self.assertTrue(rec["session_id"])
+        self.assertEqual(rec["working_branch"], "main")
+        self.assertEqual(len(rec["checks"]), 5)
+        self.assertTrue(all(" pass" in line for line in rec["checks"]), rec["checks"])
+        with open(os.path.join(out, "solution", "pr.json"), encoding="utf-8") as fh:
+            pr = json.load(fh)
+        self.assertEqual(pr, {"count": 1, "base": "main", "head": "add-json-flag",
+                              "body": self.good_body, "working_branch": "main"})
+        self.assertFalse(os.path.exists(os.path.join(out, "solution", "tree", ".git")))
+        # The home holds the eight staged skills; the session saw them.
+        self.assertEqual(sorted(os.listdir(os.path.join(out, "home", ".claude", "skills"))),
+                         sorted(bench.FACTORY_SKILLS))
+        self.assertEqual(sorted(rec["init_skills"]), sorted(bench.FACTORY_SKILLS))
+        calls = self.calls()
+        self.assertEqual(len(calls), 2)
+        for argv in calls:
+            self.assertEqual(argv[argv.index("--append-system-prompt") + 1], LINE)
+            self.assertEqual(argv[argv.index("--allowedTools") + 1],
+                             "Bash,Read,Edit,Write,Glob,Grep,Agent,Skill,SendMessage,"
+                             "TodoWrite")
+        self.assertIn("--resume", calls[1])
+        self.assertTrue(os.path.isfile(os.path.join(out, "session", "turn-2.jsonl")))
+        self.assert_no_key(out, proc)
+
+    def test_relative_claude_from_repo_root(self):
+        self.write_script(self.good_turns())
+        out, proc = self.run_t1("rel", claude=os.path.relpath(FAKE, ROOT), cwd=ROOT)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertRegex(proc.stdout, r"RUN: t1 cand outcome=1 end=done replies=1 cost=0.75 "
+                                      r"void=no ")
+
+    def test_folder_source_without_pr(self):
+        self.write_script([{"text": "Nothing to do.\nDONE", "total_cost_usd": 0.1}])
+        out, proc = self.run_t1("nopr")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        rec = self.record(out)
+        self.assertEqual(rec["tree_source"], "folder")
+        self.assertEqual(rec["pr"]["count"], 0)
+        self.assertTrue(os.path.isfile(os.path.join(out, "solution", "tree", "tally.py")))
+        self.assertFalse(os.path.exists(os.path.join(out, "solution", "tree", ".git")))
+        self.assertIsNone(rec["void"])
+        self.assertLess(rec["outcome"], 1)
+        self.assertIn("outcome=", proc.stdout)
+
+    def test_arm_mismatch(self):
+        self.write_script([{"text": "DONE", "total_cost_usd": 0.1,
+                            "skills": ["other-a", "other-b"]}])
+        out, proc = self.run_t1("mismatch")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("void=arm-mismatch", proc.stdout)
+        self.assertIn("ARM_VOID: cand arm-mismatch", proc.stderr)
+        self.assertEqual(self.record(out)["void"], "arm-mismatch")
+
+    def test_init_no_skills(self):
+        self.write_script([{"text": "DONE", "total_cost_usd": 0.1, "skills": None}])
+        out, proc = self.run_t1("noskills")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("void=init-no-skills", proc.stdout)
+
+    def test_none_arm(self):
+        self.write_script([{"text": "DONE", "total_cost_usd": 0.1,
+                            "skills": ["some-built-in"]}])
+        out, proc = self.run_t1("none", skills="none", arm="none")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertRegex(proc.stdout, r"RUN: t1 none outcome=\S+ end=done replies=0 "
+                                      r"cost=0.1 void=no ")
+        self.assertFalse(os.path.exists(os.path.join(out, "home", ".claude", "skills")))
+        rec = self.record(out)
+        self.assertEqual(rec["arm_kind"], "none")
+        self.assertIsNone(rec["void"])
+
+    def test_real_home_changed(self):
+        target = os.path.join(self.real, ".claude", "skills", "planted-skill")
+        self.write_script([{"text": "DONE", "total_cost_usd": 0.1,
+                            "commands": ["mkdir -p %s" % shlex.quote(target)]}])
+        out, proc = self.run_t1("realhome")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("void=real-home-changed", proc.stdout)
+        self.assertIn("RUN_VOID: t1 cand real-home-changed", proc.stderr)
+        self.assertTrue(os.path.isdir(target))
+
+    def test_session_void_comes_first(self):
+        self.write_script([{"text": "oops", "total_cost_usd": 0.1, "exit": 1,
+                            "skills": ["other-a"]}])
+        out, proc = self.run_t1("err")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("end=error", proc.stdout)
+        self.assertIn("void=session-error", proc.stdout)
+
+    def test_reply_cap_scores_zero(self):
+        self.write_script([{"text": "Which branch?", "total_cost_usd": 0.01}] * 9)
+        out, proc = self.run_t1("cap")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("outcome=0 end=reply-cap replies=8", proc.stdout)
+        rec = self.record(out)
+        self.assertEqual(rec["outcome"], 0)
+        self.assertEqual(rec["interventions"], 7)
+
+    def test_no_cost_prints_null(self):
+        self.write_script([{"text": "DONE", "total_cost_usd": None}])
+        out, proc = self.run_t1("nocost")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("cost=null void=no-cost", proc.stdout)
+        self.assertIsNone(self.record(out)["cost_usd"])
+
+    # -- refusals ----------------------------------------------------------------------
+
+    def assert_refused(self, proc, option, out=None):
+        self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+        self.assertIn(option, proc.stderr)
+        self.assertNotIn("RUN:", proc.stdout)
+        self.assertEqual(self.calls(), [])
+        if out is not None:
+            self.assertFalse(os.path.exists(os.path.join(out, "run.json")))
+
+    def test_budget_refusals(self):
+        self.write_script([{"text": "DONE"}])
+        for budget in ("11", "0", "-1", "nan", "10.01"):
+            out, proc = self.run_t1("b" + budget.replace(".", "_"), budget=budget)
+            self.assert_refused(proc, "--max-budget-usd", out)
+            self.assertFalse(os.path.exists(out))
+        out = os.path.join(self.tmp, "runs", "missing")
+        proc = self.run_bench("t1", "--arm", "cand", "--skills", "none", "--out", out)
+        self.assert_refused(proc, "--max-budget-usd", out)
+
+    def test_budget_of_ten_is_allowed(self):
+        self.write_script([{"text": "DONE", "total_cost_usd": 0.1}])
+        out, proc = self.run_t1("ten", budget="10")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_out_not_empty(self):
+        out = os.path.join(self.tmp, "runs", "full")
+        os.makedirs(out)
+        open(os.path.join(out, "x"), "w").close()
+        proc = self.run_bench("t1", "--arm", "cand", "--skills", "none", "--out", out,
+                              "--max-budget-usd", "2")
+        self.assert_refused(proc, "--out")
+        self.assertIn("not an empty folder", proc.stderr)
+
+    def test_out_inside_work_tree(self):
+        out = os.path.join(ROOT, ".bench-launch-test-should-not-exist")
+        proc = self.run_bench("t1", "--arm", "cand", "--skills", "none", "--out", out,
+                              "--max-budget-usd", "2")
+        self.assert_refused(proc, "--out")
+        self.assertIn("work tree", proc.stderr)
+        self.assertFalse(os.path.exists(out))
+
+    def test_out_inside_real_home_folders(self):
+        for base in (self.real, self.home):
+            for sub in (".claude", ".agents"):
+                os.makedirs(os.path.join(base, sub), exist_ok=True)
+                link = os.path.join(self.tmp, "link-%s%s" % (os.path.basename(base), sub))
+                os.symlink(os.path.join(base, sub), link)
+                out = os.path.join(link, "run")
+                proc = self.run_bench("t1", "--arm", "cand", "--skills", "none", "--out",
+                                      out, "--max-budget-usd", "2")
+                self.assert_refused(proc, "--out")
+                self.assertIn("real home's %s" % sub, proc.stderr)
+                self.assertFalse(os.path.exists(out))
+
+    def test_bad_skills_and_task(self):
+        out = os.path.join(self.tmp, "runs", "x")
+        proc = self.run_bench("t1", "--arm", "cand", "--skills", os.path.join(self.tmp, "no"),
+                              "--out", out, "--max-budget-usd", "2")
+        self.assert_refused(proc, "--skills")
+        proc = self.run_bench("t1", "--arm", "a b", "--skills", "none", "--out", out,
+                              "--max-budget-usd", "2")
+        self.assert_refused(proc, "--arm")
+        proc = self.run_bench("no-such-task", "--arm", "cand", "--skills", "none", "--out",
+                              out, "--max-budget-usd", "2")
+        self.assert_refused(proc, "unknown task")
+
+    # -- dry run -----------------------------------------------------------------------
+
+    def test_dry_run(self):
+        out = os.path.join(self.tmp, "runs", "dry")
+        proc = self.run_bench("t1", "--arm", "cand", "--skills", STAGE["dir"], "--out", out,
+                              "--max-budget-usd", "2", "--dry-run", claude=None)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        m = re.search(r"^DRY_RUN: t1 cand argv (.+)$", proc.stdout, re.M)
+        self.assertIsNotNone(m, proc.stdout)
+        argv = json.loads(m.group(1))
+        self.assertEqual(os.path.basename(argv[0]), "claude")
+        self.assertEqual(argv[argv.index("--append-system-prompt") + 1], LINE)
+        self.assertEqual(argv[argv.index("--max-budget-usd") + 1], "2")
+        self.assertEqual(argv[argv.index("--model") + 1], bench.DEFAULT_MODEL)
+        self.assertIn("--session-id", argv)
+        self.assertNotIn("--resume", argv)
+        m = re.search(r"^DRY_RUN: t1 cand env (.+)$", proc.stdout, re.M)
+        self.assertIsNotNone(m, proc.stdout)
+        names = m.group(1).split()
+        for name in ("ANTHROPIC_API_KEY", "HOME", "CLAUDE_CONFIG_DIR", "PATH",
+                     "BENCH_PR_LOG", "BENCH_FAKE_SCRIPT"):
+            self.assertIn(name, names)
+        self.assertNotIn(PLANTED, proc.stdout + proc.stderr)
+        self.assertNotIn(self.home, proc.stdout)
+        self.assertFalse(os.path.exists(out))
+        self.assertEqual(self.calls(), [])
+
+    def test_dry_run_with_fake_program(self):
+        out = os.path.join(self.tmp, "runs", "dry2")
+        proc = self.run_bench("t1", "--arm", "none", "--skills", "none", "--out", out,
+                              "--max-budget-usd", "1.5", "--dry-run", "--model", "m-1")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        argv = json.loads(re.search(r"argv (.+)$", proc.stdout, re.M).group(1))
+        self.assertEqual(argv[:2], [sys.executable, FAKE])
+        self.assertEqual(argv[argv.index("--model") + 1], "m-1")
+        self.assertFalse(os.path.exists(out))
+        self.assertEqual(self.calls(), [])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
