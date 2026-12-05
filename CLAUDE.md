@@ -164,7 +164,7 @@ row name. The counts come from the summary line, not from words in the notes.
 
 ## The benchmark harness: `scripts/bench/`
 
-`scripts/bench/` is the first-run benchmark harness. Every file in it uses only the Python
+`scripts/bench/` is the first-run benchmark harness. Every script in it uses only the Python
 standard library. `stats.py` computes the stop-rule statistic: the task-stratified
 difference between two arms and its permutation p-value. `scripted_user.py` answers an
 agent's questions from fixed rules. `bench.py stage` writes the factory skills at a ref
@@ -176,8 +176,9 @@ home and a session budget of at most $10 (`--max-budget-usd`), then grades the s
 and writes one `run.json`. `bench.py collect` turns the run records into the results file
 that `stats.py` reads. It reports every void run, and it exits 3 when a run is void.
 
-No test and no gate runs a model or opens a network connection. Every test uses the fake
-claude (`fake_claude.py`) and the `gh` shim, never the real `claude` program.
+No test and no gate runs a model or opens a network connection. Every test that starts a
+session uses the fake claude (`fake_claude.py`) and the `gh` shim. No test runs the real
+`claude` or `gh`.
 `scripts/gates/test_gates.sh` runs the ten bench suites, `scripts/bench/test_bench.py`
 included, so `make gate` fails when a hidden check stops telling the good solution from
 the bad one. The first real run uses the real `claude` and spends money, so it is the

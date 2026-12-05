@@ -5,7 +5,7 @@ Reads CLAUDE.md, takes the section "## The benchmark harness: `scripts/bench/`" 
 next "## " heading, and checks that it states four facts:
 
 - run:     `bench.py run` starts one session with an isolated home and a budget of at most $10;
-- fake:    every test uses the fake claude;
+- fake:    every test that starts a session uses the fake claude;
 - collect: `collect` reports every void run (and exits 3 when there is one);
 - spike:   the first real run is the owner's spike.
 
@@ -55,12 +55,14 @@ def has_run(text):
     if i < 0:
         return False
     window = t[i:i + 300]
-    return "isolated home" in window and "at most $10" in window
+    return ("one session" in window and "isolated home" in window
+            and "at most $10" in window)
 
 
 def has_fake(text):
     t = norm(text)
-    return "every test uses the fake claude" in t and "never the real claude" in t
+    return ("every test that starts a session uses the fake claude" in t
+            and "no test runs the real claude" in t)
 
 
 def has_collect(text):
@@ -79,8 +81,8 @@ def has_spike(text):
 
 
 FACTS = {
-    "run": (has_run, ["isolated home", "at most $10"]),
-    "fake": (has_fake, ["the fake claude"]),
+    "run": (has_run, ["one session", "isolated home", "at most $10"]),
+    "fake": (has_fake, ["the fake claude", "no test runs the real"]),
     "collect": (has_collect, ["reports every void run"]),
     "spike": (has_spike, ["owner's spike"]),
 }
