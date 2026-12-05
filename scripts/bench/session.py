@@ -43,7 +43,8 @@ drive_session(program, prompt, *, workdir, out_dir, answers, allowed_tools, mode
     After each call the driver applies the first matching rule of this list:
 
     1. the call ran past `turn_timeout` (it is killed, even after a result event)
-       -> end `error`, void `turn-timeout`
+       -> end `error`, void `turn-timeout`; the cost of a result event it printed
+       before the kill is still summed
     2. no result event -> end `error`, void `session-error` when the exit code is not 0,
        else void `no-result`
     3. the result event has no `total_cost_usd` -> end `error`, void `no-cost`, cost None
