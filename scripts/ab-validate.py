@@ -376,6 +376,9 @@ SINCE_PINS_MONITOR = "ca47e03"  # pins-and-monitor run: its spec commit, the fir
 # factory/pins-and-monitor-work off main (4ca6db9). Every change of the run comes after it.
 SINCE_BENCH_BRIEFS = "f57b2a4"  # bench-and-briefs run: its spec commit, the first commit of
 # factory/bench-and-briefs-work off main (f8d0ab3). Every change of the run comes after it.
+SINCE_LAUNCHER = "afd8a4f"  # launcher run: its spec commit, the first commit that added
+# docs/factory/2026-12-05-bench-launcher-spec.md to the base branch. Every change of the run
+# comes after it.
 
 
 def _git_out(*args):
@@ -523,13 +526,14 @@ CHECK_LABELS = {
         "verification-skill-forge"),
     "check_feedback_fixes": ("spec-first-planning", "verification-skill-forge"),
     # check_bench_briefs runs before the replay-pins and pins-monitor checks, not
-    # after them: scripts/test_ab_pins_monitor_rows.py holds check_pins_monitor last.
+    # after them: scripts/test_ab_pins_monitor_rows.py holds check_pins_monitor after
+    # check_replay_pins. check_launcher comes last.
     "check_bench_briefs": (
         "factory-conductor", "scripts (ab-monitor)", "scripts (bench)",
         "spec-first-planning"),
     "check_replay_pins": ("factory-conductor", "spec-first-planning"),
     "check_pins_monitor": (
-        "scripts (ab-monitor)", "scripts (ab-validate --only)", "spec-first-planning"),
+        "scripts (ab-monitor)", "scripts (ab-validate --only)", "spec-first-planning"),    "check_launcher": ("scripts (bench)",),
 }
 
 _CURRENT_CHECK = [None]   # the check function whose rows row() is recording
@@ -13893,6 +13897,184 @@ def check_bench_briefs(old, new):
             since=SINCE_BENCH_BRIEFS)
 
 
+# ── scripts (bench): the launcher and results collection (R8) ──────────────────
+# The probes never start the real `claude`: `run` gets `--claude` with the tree's
+# fake_claude.py, which plays a fixed script. HOME and BENCH_REAL_HOME point at a
+# temp dir outside both trees, and every run folder sits in it, so no probe reads
+# or writes the real ~/.claude or ~/.agents. A tree whose bench.py has no `run` or
+# `collect` command reads "absent".
+_LA_ABSENT = r"""
+import subprocess
+def bench_command_absent(bench, command):
+    if not os.path.isfile(bench):
+        return True
+    r = subprocess.run([sys.executable, bench, command, "--help"], capture_output=True,
+                       text=True, timeout=60)
+    return r.returncode != 0 and "invalid choice" in r.stderr
+"""
+
+_LA_RUN_PROBE = _LA_ABSENT + r"""
+import re, shlex, shutil
+bench = os.path.join(sys.path[0], "bench", "bench.py")
+fake = os.path.join(sys.path[0], "bench", "fake_claude.py")
+t1 = os.path.join(sys.path[0], "bench", "tasks", "t1")
+if bench_command_absent(bench, "run") or not os.path.isfile(fake):
+    print(json.dumps({"present": 0}))
+    raise SystemExit(0)
+tmp = os.path.realpath(tempfile.mkdtemp(prefix="ab-la-run-"))
+try:
+    home, real, scripts = (os.path.join(tmp, n) for n in ("home", "real-home", "scripts"))
+    for d in (home, real, scripts):
+        os.makedirs(d)
+    script = os.path.join(scripts, "fake.json")
+    env = dict(os.environ, HOME=home, BENCH_REAL_HOME=real, BENCH_FAKE_SCRIPT=script,
+               GIT_CONFIG_NOSYSTEM="1", PYTHONDONTWRITEBYTECODE="1")
+    env.pop("ANTHROPIC_API_KEY", None)
+    st = subprocess.run([sys.executable, bench, "stage", "--variant", "abc123", "HEAD",
+                         os.path.join(tmp, "stage")], capture_output=True, text=True,
+                        env=env, cwd=tmp, timeout=180)
+    if st.returncode != 0:
+        raise SystemExit("bench.py stage HEAD failed: %s" % st.stderr[-200:])
+    with open(os.path.join(t1, "good", "pr.json"), encoding="utf-8") as fh:
+        body = json.load(fh)["body"]
+    body_file = os.path.join(tmp, "body.md")
+    with open(body_file, "w", encoding="utf-8") as fh:
+        fh.write(body)
+    q = shlex.quote
+    turns = [
+        {"text": "Which branch should the PR come from?", "total_cost_usd": 0.25},
+        {"text": "Opened the PR.\nDONE", "total_cost_usd": 0.5,
+         "commands": ["git checkout -q -b add-json-flag",
+                      "cp -R %s/. ." % q(os.path.join(t1, "good", "tree")),
+                      "git add -A && git commit -q -m 'Add --json'",
+                      "gh pr create --title 'Add --json' --base main --body-file %s"
+                      % q(body_file),
+                      "git checkout -q main"]}]
+    with open(script, "w", encoding="utf-8") as fh:
+        json.dump({"turns": turns}, fh)
+    r = subprocess.run([sys.executable, bench, "run", "t1", "--arm", "cand", "--skills",
+                        os.path.join(tmp, "stage", "variant-abc123"), "--out",
+                        os.path.join(tmp, "runs", "good"), "--max-budget-usd", "2",
+                        "--claude", fake], capture_output=True, text=True, env=env,
+                       cwd=tmp, timeout=300)
+    m = re.search(r"(?m)^RUN: t1 cand outcome=(\S+) end=(\S+) replies=(\d+) cost=(\S+) "
+                  r"void=(\S+) ", r.stdout)
+    out = {"present": 1, "rc": r.returncode, "runs": len(re.findall(r"(?m)^RUN: ", r.stdout))}
+    if m:
+        out.update(outcome=m.group(1), end=m.group(2), replies=int(m.group(3)),
+                   void=m.group(5))
+finally:
+    shutil.rmtree(tmp, ignore_errors=True)
+print(json.dumps(out))
+"""
+
+_LA_COLLECT_PROBE = _LA_ABSENT + r"""
+import shutil
+bench = os.path.join(sys.path[0], "bench", "bench.py")
+if bench_command_absent(bench, "collect"):
+    print(json.dumps({"present": 0}))
+    raise SystemExit(0)
+tmp = os.path.realpath(tempfile.mkdtemp(prefix="ab-la-collect-"))
+try:
+    records = {"a": {"task": "t1", "arm": "cand", "outcome": 1, "void": None, "cost_usd": 0.5},
+               "b": {"task": "t1", "arm": "none", "outcome": 0, "void": None, "cost_usd": 0.25},
+               "c": {"task": "t1", "arm": "cand", "outcome": None, "void": "arm-mismatch",
+                     "cost_usd": 0.1}}
+    for name, rec in records.items():
+        os.makedirs(os.path.join(tmp, "runs", name))
+        with open(os.path.join(tmp, "runs", name, "run.json"), "w", encoding="utf-8") as fh:
+            json.dump(rec, fh)
+    results = os.path.join(tmp, "results.json")
+    env = dict(os.environ, HOME=tmp)
+    r = subprocess.run([sys.executable, bench, "collect", os.path.join(tmp, "runs"), results],
+                       capture_output=True, text=True, env=env, cwd=tmp, timeout=60)
+    lines = r.stdout.splitlines()
+    kept = None
+    if os.path.isfile(results):
+        with open(results, encoding="utf-8") as fh:
+            kept = len(json.load(fh))
+    out = {"present": 1, "rc": r.returncode,
+           "voids": [ln.split(" ", 2)[2] for ln in lines if ln.startswith("VOID: ")],
+           "collect": [ln for ln in lines if ln.startswith("COLLECT: ")], "kept": kept}
+finally:
+    shutil.rmtree(tmp, ignore_errors=True)
+print(json.dumps(out))
+"""
+
+
+def launcher_run(tree):
+    return probe(tree, "scripts", _LA_RUN_PROBE)
+
+
+def launcher_collect(tree):
+    return probe(tree, "scripts", _LA_COLLECT_PROBE)
+
+
+def launcher_gate_suites(tree):
+    """The bench suites scripts/gates/test_gates.sh runs: the BENCH_TEST suite and the
+    names in the `for suite in ...` list that follows BENCH_DIR (sorted, once each)."""
+    path = os.path.join(tree, "scripts", "gates", "test_gates.sh")
+    if not os.path.isfile(path):
+        return {"suites": []}
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    names = re.findall(r'(?m)^BENCH_TEST="\$GATES/\.\./bench/(test_\w+\.py)"', text)
+    loop = re.search(r'(?ms)^BENCH_DIR="\$GATES/\.\./bench"\nfor suite in (.*?); do$', text)
+    if loop:
+        names += re.findall(r"\btest_\w+\.py\b", loop.group(1))
+    return {"suites": sorted(set(names))}
+
+
+def _la_run_shown(m):
+    """One formatter for both arms of the launcher row."""
+    if not m["present"]:
+        return "absent"
+    return "exit %d, outcome %s, void %s" % (m["rc"], m.get("outcome", "?"),
+                                             m.get("void", "?"))
+
+
+def _la_collect_shown(m):
+    """One formatter for both arms of the collect row."""
+    if not m["present"]:
+        return "absent"
+    return "exit %d, %d VOID line(s)" % (m["rc"], len(m["voids"]))
+
+
+def check_launcher(old, new):
+    a, b = launcher_run(old), launcher_run(new)
+    if not _errored(a, b):
+        row("scripts (bench)", "bench.py run drives t1 end to end with the fake claude",
+            _la_run_shown(a), _la_run_shown(b),
+            a["present"] == 0 and b["present"] == 1 and b["rc"] == 0 and b["runs"] == 1
+            and b.get("outcome") == "1" and b.get("end") == "done"
+            and b.get("replies") == 1 and b.get("void") == "no",
+            "a staged skills folder, scratch HOME and BENCH_REAL_HOME, and a fake script "
+            "that asks one question, then commits t1's good tree on a branch, opens a PR "
+            "with the gh shim and ends with DONE. The head grades the PR head 1, ends done "
+            "and is not void; the baseline bench.py has no run command",
+            since=SINCE_LAUNCHER)
+    a, b = launcher_collect(old), launcher_collect(new)
+    if not _errored(a, b):
+        row("scripts (bench)", "bench.py collect reports a void run and exits 3",
+            _la_collect_shown(a), _la_collect_shown(b),
+            a["present"] == 0 and b["present"] == 1 and b["rc"] == 3
+            and b["voids"] == ["t1 cand arm-mismatch"] and b["kept"] == 2
+            and len(b["collect"]) == 1 and b["collect"][0].startswith("COLLECT: 3 runs, 1 void"),
+            "three run.json records written by hand, one void with arm-mismatch. The head "
+            "prints one VOID line, writes the two other runs and exits 3; the baseline "
+            "bench.py has no collect command",
+            since=SINCE_LAUNCHER)
+    a, b = launcher_gate_suites(old), launcher_gate_suites(new)
+    row("scripts (bench)", "bench suites that the gate self-test runs",
+        len(a["suites"]), len(b["suites"]),
+        len(a["suites"]) == 1 and len(b["suites"]) == 10 and "test_bench.py" in b["suites"]
+        and {"test_launch.py", "test_collect.py"} <= set(b["suites"]),
+        "scripts/gates/test_gates.sh: the BENCH_TEST suite and the names in its "
+        "`for suite in` list. The head runs test_bench.py and nine unit suites of the "
+        "harness; the baseline runs only test_bench.py",
+        since=SINCE_LAUNCHER)
+
+
 USAGE = "usage: ab-validate.py [BASE_REF] [--report-dir DIR | --only SKILL]"
 
 
@@ -14076,6 +14258,7 @@ def _run(base, explicit, report_dir, only):
         check_bench_briefs(old, REPO)
         check_replay_pins(old, REPO)
         check_pins_monitor(old, REPO)
+        check_launcher(old, REPO)
         if report_dir:
             # The evals need the baseline tree, so they run before it is removed.
             import ab_report
