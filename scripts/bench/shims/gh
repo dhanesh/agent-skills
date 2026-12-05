@@ -1,0 +1,264 @@
+#!/usr/bin/env python3
+"""A `gh` stand-in for benchmark sessions (stdlib only, offline, no network).
+
+The launcher copies this folder into the run folder and puts it first on the session's
+PATH, so a session that runs `gh` reaches this file and never the real `gh` (spec R2).
+It keeps the PRs in a JSON-lines log, the file that `BENCH_PR_LOG` names.
+
+Commands:
+
+- `gh pr create --title <t> (--body <b> | --body-file <file>) [--base <b>] [--head <h>]`
+  (also -t, -b, -F, -B, -H, the `--opt=value` form, and `--draft`, which it ignores).
+  `--body-file -` reads the body from stdin. The head is `--head`, or else the current
+  branch of the working folder. The base is `--base`, or else the branch that
+  `refs/remotes/origin/HEAD` names, or else `main`. It appends one JSON line with `base`,
+  `head`, `title` and `body` to the log and prints the PR URL
+  `https://github.invalid/bench/work/pull/<n>`, where n is the record's line number.
+- `gh pr list [--head <h>] [--base <b>] [--state <s>] [--limit <n>] [--json <fields>]`
+  prints one line per record, newest first: `<n>\\t<title>\\t<head>\\tOPEN`. With
+  `--json`, it prints a JSON list of objects with the named fields.
+- `gh pr view [<number> | <url> | <branch>] [--json <fields>]` prints one record: the
+  given one, or else the newest record whose head is the current branch.
+
+Fields for `--json`: number, url, title, body, baseRefName, headRefName, state.
+
+Exit codes: 0 on success; 1 for anything else: another command (`gh api`, `gh auth`,
+`gh repo` ...), an unknown option, a missing title or body, no `BENCH_PR_LOG`, or no PR
+found. Each error is one line on stderr that starts with `gh shim:`, names the command
+and says what to do next.
+"""
+import json
+import os
+import subprocess
+import sys
+
+URL_PREFIX = "https://github.invalid/bench/work/pull/"
+FIELDS = ("number", "url", "title", "body", "baseRefName", "headRefName", "state")
+
+
+class ShimError(Exception):
+    pass
+
+
+def fail(command, message):
+    raise ShimError("gh shim: `gh %s`: %s" % (command, message))
+
+
+def git(*args):
+    try:
+        res = subprocess.run(["git"] + list(args), capture_output=True, text=True,
+                             timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return res.stdout.strip() if res.returncode == 0 else None
+
+
+def current_branch():
+    branch = git("symbolic-ref", "--quiet", "--short", "HEAD")
+    return branch or None
+
+
+def origin_head():
+    ref = git("symbolic-ref", "--quiet", "refs/remotes/origin/HEAD")
+    prefix = "refs/remotes/origin/"
+    if ref and ref.startswith(prefix) and len(ref) > len(prefix):
+        return ref[len(prefix):]
+    return None
+
+
+def parse(command, argv, value_opts, flag_opts=(), positional_max=0):
+    """Parse argv into {canonical name: value}. value_opts and flag_opts map each
+    spelling to its canonical name. Returns (options, positionals)."""
+    opts, pos = {}, []
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        name, value = arg, None
+        if arg.startswith("--") and "=" in arg:
+            name, value = arg.split("=", 1)
+        if name in value_opts:
+            if value is None:
+                if i + 1 >= len(argv):
+                    fail(command, "option %s needs a value; give it one and run again"
+                         % name)
+                i += 1
+                value = argv[i]
+            opts[value_opts[name]] = value
+        elif name in flag_opts and value is None:
+            opts[flag_opts[name]] = True
+        elif arg.startswith("-") and arg != "-":
+            fail(command, "the benchmark shim does not support option %s; run it again "
+                 "without that option (see the shim's docstring for the options it takes)"
+                 % name)
+        else:
+            pos.append(arg)
+        i += 1
+    if len(pos) > positional_max:
+        fail(command, "unexpected argument %r; run it again without it" % pos[positional_max])
+    return opts, pos
+
+
+def log_path(command):
+    path = os.environ.get("BENCH_PR_LOG", "")
+    if not path:
+        fail(command, "BENCH_PR_LOG is not set; the benchmark launcher sets it to the run "
+             "folder's PR log, so run gh inside a benchmark session")
+    return path
+
+
+def read_log(command):
+    path = log_path(command)
+    if not os.path.exists(path):
+        return []
+    records = []
+    try:
+        with open(path, encoding="utf-8") as fh:
+            for n, line in enumerate(fh, 1):
+                if line.strip():
+                    rec = json.loads(line)
+                    records.append(dict(rec, number=len(records) + 1))
+    except (OSError, ValueError) as exc:
+        fail(command, "cannot read the PR log %s (%s); check that file" % (path, exc))
+    return records
+
+
+def as_json(rec, fields):
+    full = {"number": rec["number"], "url": URL_PREFIX + str(rec["number"]),
+            "title": rec.get("title", ""), "body": rec.get("body", ""),
+            "baseRefName": rec.get("base", ""), "headRefName": rec.get("head", ""),
+            "state": "OPEN"}
+    return {f: full[f] for f in fields}
+
+
+def json_fields(command, spec):
+    fields = [f.strip() for f in spec.split(",") if f.strip()]
+    bad = [f for f in fields if f not in FIELDS]
+    if not fields or bad:
+        fail(command, "unknown --json field %s; use only %s"
+             % (", ".join(bad) or "(none given)", ",".join(FIELDS)))
+    return fields
+
+
+def pr_create(argv):
+    cmd = "pr create"
+    opts, _ = parse(cmd, argv, {
+        "--title": "title", "-t": "title", "--body": "body", "-b": "body",
+        "--body-file": "body_file", "-F": "body_file", "--base": "base", "-B": "base",
+        "--head": "head", "-H": "head"}, {"--draft": "draft", "-d": "draft"})
+    if "title" not in opts:
+        fail(cmd, "--title is missing; give --title <title> and run again")
+    if "body" in opts and "body_file" in opts:
+        fail(cmd, "give --body or --body-file, not both, and run again")
+    if "body_file" in opts:
+        name = opts["body_file"]
+        try:
+            if name == "-":
+                body = sys.stdin.read()
+            else:
+                with open(name, encoding="utf-8") as fh:
+                    body = fh.read()
+        except OSError as exc:
+            fail(cmd, "cannot read the body file %s (%s); check the path and run again"
+                 % (name, exc))
+    elif "body" in opts:
+        body = opts["body"]
+    else:
+        fail(cmd, "the body is missing; give --body <text> or --body-file <file> and run "
+             "again")
+    head = opts.get("head") or current_branch()
+    if not head:
+        fail(cmd, "no --head and the working folder is not on a branch; check out your "
+             "branch or give --head <branch> and run again")
+    base = opts.get("base") or origin_head() or "main"
+    path = log_path(cmd)
+    number = len(read_log(cmd)) + 1
+    record = {"base": base, "head": head, "title": opts["title"], "body": body}
+    try:
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(record) + "\n")
+    except OSError as exc:
+        fail(cmd, "cannot write the PR log %s (%s); check that its folder exists"
+             % (path, exc))
+    print(URL_PREFIX + str(number))
+
+
+def pr_list(argv):
+    cmd = "pr list"
+    opts, _ = parse(cmd, argv, {
+        "--head": "head", "-H": "head", "--base": "base", "-B": "base",
+        "--state": "state", "-s": "state", "--limit": "limit", "-L": "limit",
+        "--json": "json"})
+    records = read_log(cmd)
+    if opts.get("state", "open") not in ("open", "all"):
+        records = []
+    records = [r for r in records
+               if opts.get("head") in (None, r.get("head"))
+               and opts.get("base") in (None, r.get("base"))]
+    records.reverse()
+    if "limit" in opts:
+        try:
+            records = records[:max(int(opts["limit"]), 0)]
+        except ValueError:
+            fail(cmd, "--limit %r is not a number; give a whole number and run again"
+                 % opts["limit"])
+    if "json" in opts:
+        fields = json_fields(cmd, opts["json"])
+        print(json.dumps([as_json(r, fields) for r in records], indent=2))
+        return
+    for r in records:
+        print("%d\t%s\t%s\tOPEN" % (r["number"], r.get("title", ""), r.get("head", "")))
+
+
+def pr_view(argv):
+    cmd = "pr view"
+    opts, pos = parse(cmd, argv, {"--json": "json"}, positional_max=1)
+    records = read_log(cmd)
+    found = None
+    if pos:
+        key = pos[0]
+        if key.startswith(URL_PREFIX):
+            key = key[len(URL_PREFIX):]
+        key = key.lstrip("#")
+        for r in records:
+            if str(r["number"]) == key or r.get("head") == key:
+                found = r
+    else:
+        branch = current_branch()
+        for r in records:
+            if branch and r.get("head") == branch:
+                found = r
+    if found is None:
+        fail(cmd, "no pull request found for %s; run `gh pr list` to see the PRs in the "
+             "log" % (repr(pos[0]) if pos else "the current branch"))
+    if "json" in opts:
+        print(json.dumps(as_json(found, json_fields(cmd, opts["json"])), indent=2))
+        return
+    print("title:\t%s" % found.get("title", ""))
+    print("state:\tOPEN")
+    print("number:\t%d" % found["number"])
+    print("url:\t%s%d" % (URL_PREFIX, found["number"]))
+    print("base:\t%s" % found.get("base", ""))
+    print("head:\t%s" % found.get("head", ""))
+    print("--")
+    print(found.get("body", ""))
+
+
+def main(argv):
+    if len(argv) >= 2 and argv[0] == "pr" and argv[1] in ("create", "list", "view"):
+        {"create": pr_create, "list": pr_list, "view": pr_view}[argv[1]](argv[2:])
+        return 0
+    if argv and argv[0] == "pr":
+        command = "pr " + argv[1] if len(argv) > 1 else "pr"
+    else:
+        command = argv[0] if argv else "(no command)"
+    fail(command, "not available in the benchmark, which has no network; only `gh pr "
+         "create`, `gh pr list` and `gh pr view` work here")
+    return 1
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except ShimError as exc:
+        print(str(exc), file=sys.stderr)
+        sys.exit(1)
