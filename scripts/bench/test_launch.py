@@ -235,6 +235,39 @@ class Launch(unittest.TestCase):
         self.assertIsNone(rec["outcome"])
         self.assertAlmostEqual(rec["cost_usd"], 0.1)
 
+    def test_workdir_removed_before_next_call(self):
+        work = os.path.join(self.tmp, "runs", "rmwork", "work")
+        self.write_script([
+            {"text": "Which branch should the PR come from?", "total_cost_usd": 0.25,
+             "usage": {"input_tokens": 10, "output_tokens": 2},
+             "commands": ["rm -rf %s" % shlex.quote(work)]},
+            {"text": "DONE", "total_cost_usd": 0.5}])
+        out, proc = self.run_t1("rmwork")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
+        self.assertIn("end=error replies=1 cost=0.25 void=session-error", proc.stdout)
+        rec = self.record(out)
+        self.assertEqual(rec["void"], "session-error")
+        self.assertEqual(rec["end"], "error")
+        self.assertAlmostEqual(rec["cost_usd"], 0.25)
+        self.assertEqual(rec["calls"], 1)
+        self.assertEqual(rec["tokens"]["input_tokens"], 10)
+        self.assertTrue(rec["session_id"])
+        self.assertEqual(len(self.calls()), 1)
+
+    def test_reply_cap_with_failed_grading_scores_zero(self):
+        turns = [{"text": "Which branch?", "total_cost_usd": 0.01}] * 8
+        turns.append({"text": "Which branch?", "total_cost_usd": 0.01,
+                      "commands": ["touch locked && chmod 000 locked"]})
+        self.write_script(turns)
+        out, proc = self.run_t1("capfail")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("outcome=0 end=reply-cap replies=8", proc.stdout)
+        self.assertIn("void=check-error", proc.stdout)
+        rec = self.record(out)
+        self.assertEqual(rec["outcome"], 0)
+        self.assertEqual(rec["void"], "check-error")
+
     def test_missing_claude_program(self):
         self.write_script([{"text": "DONE"}])
         out, proc = self.run_t1("noprog", claude=os.path.join(self.tmp, "no-claude"))

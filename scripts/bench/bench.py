@@ -40,7 +40,10 @@ run      Runs one benchmark session of <task> in one arm (spec R5). It refuses a
          is null or the first of the session's void reason, `init-no-skills`,
          `arm-mismatch`, `real-home-changed` and `check-error` (the checks exit 2,
          cannot run, or print no `CHECKS_RESULT` line; the outcome is then null). The
-         outcome is the share from `CHECKS_RESULT`, and 0 for end reply-cap. The checks
+         outcome is the share from `CHECKS_RESULT`, and 0 for end reply-cap (also when
+         the grading failed). A call that cannot start (an OSError, for example after the
+         agent removed its workdir) ends the session with end error, void session-error,
+         and the cost and tokens summed from the turn files so far. The checks
          run with the session's environment without the API key. Exit 2, naming the
          option, for a `--claude` program that is not found, before anything is written.
          A `--claude` path is made absolute, and a program whose name ends in `.py` runs
@@ -64,6 +67,7 @@ import secrets
 import shutil
 import subprocess
 import sys
+import uuid
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TASKS_DIR = os.path.join(HERE, "tasks")
@@ -500,6 +504,54 @@ def build_solution(workdir, origin, pr_log, working_branch, solution):
     return source, pr
 
 
+def salvage_session(session, session_dir, session_id, exc):
+    """A session result for a session that stopped on an OSError (void session-error).
+
+    The cost and tokens are summed from the result events in the turn files; the cost is
+    None when a turn that printed events has no result cost."""
+    files = sorted((n for n in os.listdir(session_dir) if re.match(r"^turn-\d+\.jsonl$", n)),
+                   key=lambda n: int(n[5:-6]))
+    cost, tokens, init_skills, calls = 0.0, {k: 0 for k in session.TOKEN_KEYS}, None, 0
+    init_seen = False
+    for name in files:
+        events = []
+        with open(os.path.join(session_dir, name), encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(event, dict):
+                    events.append(event)
+        if not events:
+            continue
+        calls += 1
+        for event in events:
+            if not init_seen and event.get("type") == "system" and \
+                    event.get("subtype") == "init":
+                init_seen = True
+                if isinstance(event.get("skills"), list):
+                    init_skills = [str(x) for x in event["skills"]]
+        results = [e for e in events if e.get("type") == "result"]
+        value = results[-1].get("total_cost_usd") if results else None
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and \
+                cost is not None:
+            cost += value
+            usage = results[-1].get("usage") or {}
+            for key in session.TOKEN_KEYS:
+                if isinstance(usage.get(key), (int, float)):
+                    tokens[key] += usage[key]
+        else:
+            cost = None
+    replies = max(0, len(files) - 1)
+    return {"end": session.END_ERROR, "void": session.VOID_SESSION_ERROR,
+            "replies": replies, "reply_texts": [], "calls": calls, "cost_usd": cost,
+            "tokens": tokens, "session_id": session_id, "init_skills": init_skills,
+            "init_has_skills": init_skills is not None,
+            "detail": "call %d could not start (%s: %s)" % (len(files), exc.__class__.__name__,
+                                                            exc)}
+
+
 def fmt_number(value):
     if value is None:
         return "null"
@@ -552,13 +604,19 @@ def run(args):
     os.makedirs(session_dir)
 
     before = isolate.real_home_hash(real_home)
+    session_id = str(uuid.uuid4())
     try:
         result = session.drive_session(
             program, spec["prompt"], workdir=workdir, out_dir=session_dir,
             answers=spec["answers"], allowed_tools=spec["allowed_tools"], model=args.model,
-            budget=args.max_budget_usd, env=env, turn_timeout=args.turn_timeout)
+            budget=args.max_budget_usd, env=env, turn_timeout=args.turn_timeout,
+            session_id=session_id)
     except session.SessionError as exc:
         raise BenchError("%s: the session could not start: %s" % (tag, exc))
+    except OSError as exc:
+        # A call could not start (for example, the agent removed its own workdir). The
+        # spend so far is still recorded, from the turn files, and the run is void.
+        result = salvage_session(session, session_dir, session_id, exc)
     after = isolate.real_home_hash(real_home)
 
     solution = os.path.join(out, "solution")
@@ -581,7 +639,8 @@ def run(args):
     check_failed = code is None or code == 2 or outcome is None
     if check_failed:
         outcome = None
-    elif result["end"] == session.END_REPLY_CAP:
+    # End reply-cap always scores 0 (D8), even when the grading failed.
+    if result["end"] == session.END_REPLY_CAP:
         outcome = 0
     if outcome is not None and float(outcome).is_integer():
         outcome = int(outcome)
