@@ -7,7 +7,7 @@ Usage:
     bench.py check <task> <solution dir>
     bench.py run <task> --arm <name> --skills <staged folder|none> --out <run folder>
                  --max-budget-usd <x> [--model <m>] [--claude <program>]
-                 [--turn-timeout <s>] [--dry-run]
+                 [--turn-timeout <s>] [--prompt-variant <name>] [--dry-run]
     bench.py collect <runs folder> <results file>
     bench.py probe <probes file> --arm <name> --skills <staged folder|none> --out <folder>
                  --max-budget-usd <x> [--repeat <n>] [--model <m>] [--claude <program>]
@@ -115,8 +115,8 @@ check    The exit code of the task's hidden/checks.py, passed through: 0 when ev
          line and never scores an exit 2 as a pass.
 run      0 once run.json is written, void or not, and 0 for `--dry-run`. 2, naming the
          option, for a missing or bad option: a budget that is missing, not above 0 or
-         above MAX_BUDGET_USD, a `--turn-timeout` not above 0, a bad `--arm`, an empty
-         `--model`, a `--skills` that is not a folder or none, a `--claude` program that
+         above MAX_BUDGET_USD, a `--turn-timeout` not above 0, a bad `--arm`, a
+         `--prompt-variant` that the task does not have, an empty `--model`, a `--skills` that is not a folder or none, a `--claude` program that
          is not found, not a file or not executable, or a `--out` that is not empty or is
          inside this work tree or the real home's `.claude` or `.agents` folder; with the
          usage line for an unknown task. 2 also, before the session starts, for a task
@@ -163,7 +163,7 @@ USAGE = ("usage: bench.py stage [--variant <6 hex>] <ref> <out dir> | "
          "prepare <task> <workdir> | check <task> <solution dir> | "
          "run <task> --arm <name> --skills <staged folder|none> --out <run folder> "
          "--max-budget-usd <x> [--model <m>] [--claude <program>] [--turn-timeout <s>] "
-         "[--dry-run] | collect <runs folder> <results file> | "
+         "[--prompt-variant <name>] [--dry-run] | collect <runs folder> <results file> | "
          "probe <probes file> --arm <name> --skills <staged folder|none> --out <folder> "
          "--max-budget-usd <x> [--repeat <n>]")
 VARIANT_RE = re.compile(r"^[0-9a-f]{6}$")
@@ -412,12 +412,29 @@ def load_task(task):
     if not isinstance(floor, int) or isinstance(floor, bool) or floor < 0:
         raise BenchError("%s has a gate_floor %r that is not a whole number of 0 or more; "
                          "fix it" % (path, floor))
+    variants = spec.get("prompt_variants", {})
+    if not isinstance(variants, dict) or not all(
+            isinstance(k, str) and ARM_RE.match(k) and isinstance(v, str) and v.strip()
+            for k, v in variants.items()):
+        raise BenchError("%s has prompt_variants that is not an object of variant names to "
+                         "prompts; fix it" % path)
     answers = os.path.join(task_dir(task), "answers.json")
     if not os.path.isfile(answers):
         raise BenchError("task %s has no answers.json at %s; add the scripted user's rules"
                          % (task, answers))
     return {"prompt": prompt, "allowed_tools": tools, "gate_floor": floor,
-            "answers": answers}
+            "answers": answers, "prompt_variants": variants}
+
+
+def task_prompt(spec, task, variant):
+    """The task's prompt, or its named prompt variant; UsageError for an unknown name."""
+    if variant is None:
+        return spec["prompt"]
+    if variant not in spec["prompt_variants"]:
+        raise UsageError("--prompt-variant %r is not in task %s's prompt_variants (%s); give "
+                         "one of them" % (variant, task,
+                                          ", ".join(sorted(spec["prompt_variants"])) or "none"))
+    return spec["prompt_variants"][variant]
 
 
 def resolve_program(claude):
@@ -702,6 +719,7 @@ def run(args):
     skills = check_run_options(args)
     out = check_out_folder(args.out)
     spec = load_task(args.task)
+    prompt = task_prompt(spec, args.task, args.prompt_variant)
     program = resolve_program(args.claude)
     tag = "%s %s" % (args.task, args.arm)
 
@@ -714,7 +732,7 @@ def run(args):
                           isolate.real_home() if subscription else None)
         except isolate.IsolateError as exc:
             raise BenchError("%s: %s" % (tag, exc))
-        argv = session.call_argv(program, spec["prompt"], session_id="<new session id>",
+        argv = session.call_argv(program, prompt, session_id="<new session id>",
                                  resume=False,
                                  mcp_config=os.path.join(out, "session",
                                                          session.CLAUDE_FLAGS[
@@ -736,7 +754,7 @@ def run(args):
     session_id = str(uuid.uuid4())
     try:
         result = session.drive_session(
-            program, spec["prompt"], workdir=workdir, out_dir=session_dir,
+            program, prompt, workdir=workdir, out_dir=session_dir,
             answers=spec["answers"], allowed_tools=spec["allowed_tools"], model=args.model,
             budget=args.max_budget_usd, env=env, turn_timeout=args.turn_timeout,
             session_id=session_id)
@@ -788,6 +806,7 @@ def run(args):
         "task": args.task, "arm": args.arm,
         "arm_kind": "none" if skills is None else "skills",
         "skills": skills, "staged": staged, "model": args.model, "auth": args.auth,
+        "prompt_variant": args.prompt_variant,
         "outcome": outcome, "checks": checks, "check_exit": code,
         "end": result["end"], "detail": result["detail"],
         "replies": result["replies"], "reply_texts": result["reply_texts"],
@@ -1072,6 +1091,7 @@ def main(argv=None):
     p_run.add_argument("--turn-timeout", type=float, default=5400.0)
     p_run.add_argument("--dry-run", action="store_true")
     p_run.add_argument("--auth", choices=("api-key", "subscription"), default="api-key")
+    p_run.add_argument("--prompt-variant")
     p_collect = sub.add_parser("collect")
     p_collect.add_argument("runs")
     p_collect.add_argument("results")
