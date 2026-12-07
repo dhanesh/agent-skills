@@ -20,7 +20,9 @@ Environment:
 - `BENCH_FAKE_SCRIPT` (required): the path of the script file.
 - `CLAUDE_CONFIG_DIR`: the init event's default skill list is the sorted names of the
   folders (symlinks to folders count) directly under `$CLAUDE_CONFIG_DIR/skills`. When the
-  variable is unset or that folder does not exist, the list is empty. The fake never reads
+  variable is unset or that folder does not exist, the list is empty. The folder names
+  directly under `./.claude/skills` (the project skills, in the current folder) are added
+  too, as a session with `--setting-sources project` loads them. The fake never reads
   `~/.claude`.
 
 Files beside the script (in the script's folder):
@@ -189,15 +191,17 @@ def read_counter(counter, path):
 
 
 def config_skills():
-    """Return the sorted folder names under $CLAUDE_CONFIG_DIR/skills, or []."""
+    """Return the sorted folder names under $CLAUDE_CONFIG_DIR/skills and ./.claude/skills."""
+    roots = [os.path.join(".claude", "skills")]
     config = os.environ.get("CLAUDE_CONFIG_DIR")
-    if not config:
-        return []
-    skills = os.path.join(config, "skills")
-    if not os.path.isdir(skills):
-        return []
-    return sorted(name for name in os.listdir(skills)
-                  if os.path.isdir(os.path.join(skills, name)))
+    if config:
+        roots.append(os.path.join(config, "skills"))
+    names = set()
+    for skills in roots:
+        if os.path.isdir(skills):
+            names.update(name for name in os.listdir(skills)
+                         if os.path.isdir(os.path.join(skills, name)))
+    return sorted(names)
 
 
 def emit(event):

@@ -182,7 +182,7 @@ PR. Its process checks (`envelope`, `grant_scope`) are deferred.
 ```
 bench.py run <task> --arm <name> --skills <staged folder|none> --out <run folder>
              --max-budget-usd <x> [--model <m>] [--claude <program>]
-             [--turn-timeout <s>] [--dry-run]
+             [--turn-timeout <s>] [--auth api-key|subscription] [--dry-run]
 ```
 
 The command runs one session of `<task>` in one arm and writes one run record.
@@ -198,8 +198,40 @@ The command runs one session of `<task>` in one arm and writes one run record.
 - `--claude` is the `claude` program. The default is `claude` on PATH. Tests give
   `fake_claude.py`.
 - `--turn-timeout` is the time in seconds that one call can run. The default is 5400.
+- `--auth` is how the session logs in. The default is `api-key`. `subscription` uses the
+  owner's own `claude` login. See "The subscription mode" below.
 
 The command refuses a bad option with exit 2 and an error that names the option.
+
+### The subscription mode
+
+The owner chose this mode on 2026-12-07, so that the benchmark can use a Claude
+subscription with no API key and no `claude setup-token`. An Agent SDK project on this
+machine uses the same method. `--auth subscription` changes four things:
+
+1. The session gets the real HOME, and `CLAUDE_CONFIG_DIR` is not set, so the `claude`
+   program finds the owner's login. The pair is in the `SUBSCRIPTION_LOGIN` constant in
+   `isolate.py`. The spike checks it and corrects it there only.
+2. `ANTHROPIC_API_KEY` is not passed to the session. In print mode a key wins over the
+   login, so a key in the environment would bill the key.
+3. The staged skills go in `work/.claude/skills/`, not in `home/.claude/skills/`. The
+   session has `--setting-sources project`, so it loads skills from the project.
+   `/.claude/` is added to `work/.git/info/exclude`, so a plain `git add` does not commit
+   the skills, and a folder-source tree leaves out `.claude`.
+4. `GIT_CONFIG_GLOBAL` is `home/.gitconfig`, so the agent's commits keep the bench
+   identity and not the owner's.
+
+The command adds no flag: `--setting-sources project` and `--strict-mcp-config` are in
+every call. The hidden checks always run with the isolated home and no key. `run.json`
+records the mode in `auth`.
+
+The isolation is weaker than in the `api-key` mode, because the session runs with the
+owner's real Claude config folder. The arm check compares skill names only, and the
+owner's `~/.claude/skills` can hold the same factory skills. So the arm check cannot see a
+user skill that loads in place of a staged skill. The spike checks 16 to 19 below test
+this before any pass. The session also writes its transcript into the real
+`~/.claude/projects/`. Usage counts against the owner's plan limits, and the cost in the
+result is a local estimate, not a charge.
 
 ### What the command does
 
@@ -263,6 +295,7 @@ The command exits 0 when it writes `run.json`, also for a void run.
 | `skills` | The absolute path of the staged folder, or null. |
 | `staged` | The sorted skill names in the staged folder (`[]` for none). |
 | `model` | The model name. |
+| `auth` | `api-key` or `subscription` (the `--auth` option). |
 | `outcome` | The outcome share from the `CHECKS_RESULT` line, from 0 to 1. It is 0 for end `reply-cap`, also when the grading failed. It is null when the grading failed for any other end. |
 | `checks` | Each `CHECK:` line of the hidden checks. |
 | `check_exit` | The exit code of the checks, or null when they did not run. |
@@ -399,6 +432,19 @@ these checks on the first real session:
 14. Find if a tool list joined with commas in one argument (`tool_joiner`) is read
     correctly.
 15. Find if a prompt or a reply that starts with `-` is read as an option.
+
+For `--auth subscription`, also do these checks. Checks 16 and 17 start no model.
+
+16. Run `bench.py run --dry-run --auth subscription` and make sure that the env names have
+    no `ANTHROPIC_API_KEY` and no `CLAUDE_CONFIG_DIR`.
+17. Run `claude auth status` with the same HOME and with no `ANTHROPIC_API_KEY` and no
+    `CLAUDE_CONFIG_DIR`. Make sure that it shows the subscription login. If it does not,
+    correct `SUBSCRIPTION_LOGIN` in `isolate.py`.
+18. The canary: run the none arm first. Its init skill list must hold no factory skill.
+    If it holds one, the owner's user skills load under `--setting-sources project`, and
+    the arms are not isolated. Stop and do not run a pass.
+19. In the none arm, ask the session what instructions and hooks it has. Make sure that
+    the owner's `~/.claude/CLAUDE.md`, hooks and plugins do not load.
 
 ## Status
 

@@ -28,12 +28,28 @@ copy_shims(run_dir) -> str
     Copies the shims folder beside this file (the `gh` stand-in) to `<run_dir>/shims` and
     returns that path. Raises IsolateError when `<run_dir>/shims` exists already.
 
-session_env(home, shims_dir, pr_log, environ=None) -> dict
+session_env(home, shims_dir, pr_log, environ=None, auth=AUTH_API_KEY, real_home=None) -> dict
     The session's environment. From `environ` (default os.environ) it keeps only LANG,
     LC_ALL, TERM, TMPDIR and ANTHROPIC_API_KEY, each only when set. PATH is `shims_dir`
-    first, then the caller's PATH. HOME is `home`, CLAUDE_CONFIG_DIR is `<home>/.claude`
-    (the folder that holds the skills; design section 4 step 2), and BENCH_PR_LOG is
-    `pr_log`. Every other variable is left out.
+    first, then the caller's PATH, and BENCH_PR_LOG is `pr_log`. Every other variable is
+    left out.
+    - auth "api-key" (the default): HOME is `home` and CLAUDE_CONFIG_DIR is
+      `<home>/.claude` (the folder that holds the skills; design section 4 step 2).
+    - auth "subscription" (the owner's decision of 2026-12-07): the session uses the
+      owner's own `claude` login, so ANTHROPIC_API_KEY is left out (in print mode a key
+      wins over the login). HOME and CLAUDE_CONFIG_DIR follow SUBSCRIPTION_LOGIN, the one
+      place the spike corrects: now HOME is `real_home` and CLAUDE_CONFIG_DIR is not set,
+      the pair that an Agent SDK project on this machine uses. GIT_CONFIG_GLOBAL is
+      `<home>/.gitconfig`, so the agent's commits keep the bench identity. `real_home` is
+      required in this mode.
+
+install_project_skills(workdir, skills_dir) -> list[str]
+    The subscription mode puts the staged skills in the workdir, because a session with
+    `--setting-sources project` loads skills from the project. It copies each skill folder
+    into `<workdir>/.claude/skills/`, adds `/.claude/` to `<workdir>/.git/info/exclude` so
+    that a plain `git add` does not commit them, and returns the staged names. For the none
+    arm (`skills_dir` None) it copies nothing and returns []. Raises IsolateError for a
+    missing or empty staged folder, or when `<workdir>/.claude/skills` exists already.
 
 env_names(env) -> list[str]
     The sorted variable names of an environment, for a dry run: names, never values.
@@ -72,6 +88,14 @@ SHIMS_DIR = os.path.join(HERE, "shims")
 GIT_NAME = "bench agent"
 GIT_EMAIL = "bench-agent@example.invalid"
 KEY_VAR = "ANTHROPIC_API_KEY"
+AUTH_API_KEY = "api-key"
+AUTH_SUBSCRIPTION = "subscription"
+AUTH_MODES = (AUTH_API_KEY, AUTH_SUBSCRIPTION)
+# The HOME and Claude config folder of a subscription session. Only one pair is known to
+# find the owner's login: the real HOME with CLAUDE_CONFIG_DIR not set. Setting
+# CLAUDE_CONFIG_DIR (even to the real folder) can make the CLI look up another Keychain
+# entry. The spike checks the pair with `claude auth status` and corrects it here only.
+SUBSCRIPTION_LOGIN = {"home": "real", "config_dir": None}
 # Variables copied from the caller's environment when they are set (D7). PATH is built.
 ALLOWLIST = ("LANG", "LC_ALL", "TERM", "TMPDIR", KEY_VAR)
 VOID_ARM_MISMATCH = "arm-mismatch"
@@ -130,15 +154,51 @@ def copy_shims(run_dir):
     return target
 
 
-def session_env(home, shims_dir, pr_log, environ=None):
+def session_env(home, shims_dir, pr_log, environ=None, auth=AUTH_API_KEY, real_home=None):
+    if auth not in AUTH_MODES:
+        raise IsolateError("ISOLATE_ERROR: unknown auth mode %r; use one of %s"
+                           % (auth, ", ".join(AUTH_MODES)))
     src = os.environ if environ is None else environ
     env = {name: src[name] for name in ALLOWLIST if src.get(name)}
     caller_path = src.get("PATH", "")
     env["PATH"] = shims_dir + (os.pathsep + caller_path if caller_path else "")
-    env["HOME"] = home
-    env["CLAUDE_CONFIG_DIR"] = os.path.join(home, ".claude")
+    if auth == AUTH_API_KEY:
+        env["HOME"] = home
+        env["CLAUDE_CONFIG_DIR"] = os.path.join(home, ".claude")
+    else:
+        if not real_home:
+            raise IsolateError("ISOLATE_ERROR: the subscription mode needs the real home; "
+                               "set HOME (or BENCH_REAL_HOME for a test)")
+        env.pop(KEY_VAR, None)
+        env["HOME"] = real_home if SUBSCRIPTION_LOGIN["home"] == "real" else home
+        if SUBSCRIPTION_LOGIN["config_dir"] is not None:
+            env["CLAUDE_CONFIG_DIR"] = SUBSCRIPTION_LOGIN["config_dir"]
+        env["GIT_CONFIG_GLOBAL"] = os.path.join(home, ".gitconfig")
     env["BENCH_PR_LOG"] = pr_log
     return env
+
+
+def install_project_skills(workdir, skills_dir):
+    names = staged_names(skills_dir)
+    if skills_dir is None:
+        return []
+    if not names:
+        raise IsolateError("ISOLATE_ERROR: staged skills folder %s holds no skill folder; "
+                           "stage the skills again, or pass None (no folder) for the none arm"
+                           % skills_dir)
+    target = os.path.join(workdir, ".claude", "skills")
+    if os.path.exists(target):
+        raise IsolateError("ISOLATE_ERROR: %s exists already; the task's fixture must not "
+                           "hold a .claude/skills folder" % target)
+    os.makedirs(target)
+    for name in names:
+        shutil.copytree(os.path.join(skills_dir, name), os.path.join(target, name),
+                        symlinks=True)
+    info = os.path.join(workdir, ".git", "info")
+    os.makedirs(info, exist_ok=True)
+    with open(os.path.join(info, "exclude"), "a", encoding="utf-8") as fh:
+        fh.write("\n/.claude/\n")
+    return names
 
 
 def env_names(env):

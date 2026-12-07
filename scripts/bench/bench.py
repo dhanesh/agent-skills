@@ -52,6 +52,12 @@ run      Runs one benchmark session of <task> in one arm (spec R5). It refuses a
          session when it is set. `--dry-run` prints the first call's argv (`DRY_RUN:
          <task> <arm> argv <JSON list>`) and the session's environment names (never
          values), and starts and writes nothing.
+         `--auth api-key` (the default) is the above. `--auth subscription` uses the
+         owner's own `claude` login (isolate.session_env): the session gets the real
+         HOME, no API key and the bench git identity, the staged skills go in
+         `work/.claude/skills/` (isolate.install_project_skills) and not in the home, and
+         the `.claude` folder is left out of a folder-source tree. The checks always run
+         with the api-key environment (the isolated home) without the key. run.json records `auth`.
 collect  Reads every `run.json` under <runs folder> (spec R6), sorted by path. It walks every
          subfolder except `.git` and, in a folder that holds a run.json, the folders that
          run makes there (RUN_OWN_FOLDERS: home, shims, work, work.origin.git, session,
@@ -481,8 +487,8 @@ def isolate_mod():
     return isolate
 
 
-def run_env(isolate, home, shims, pr_log):
-    env = isolate.session_env(home, shims, pr_log)
+def run_env(isolate, home, shims, pr_log, auth="api-key", real_home=None):
+    env = isolate.session_env(home, shims, pr_log, auth=auth, real_home=real_home)
     if os.environ.get(FAKE_SCRIPT_VAR):
         env[FAKE_SCRIPT_VAR] = os.environ[FAKE_SCRIPT_VAR]
     return env
@@ -526,7 +532,7 @@ def export_commit(git_dir_args, cwd, commit, dest):
     return archive.returncode == 0 and untar.returncode == 0
 
 
-def build_solution(workdir, origin, pr_log, working_branch, solution):
+def build_solution(workdir, origin, pr_log, working_branch, solution, skip=(".git",)):
     """Write solution/tree and solution/pr.json; return (tree_source, pr record)."""
     records = read_pr_log(pr_log)
     last = records[-1] if records else {}
@@ -546,7 +552,8 @@ def build_solution(workdir, origin, pr_log, working_branch, solution):
         os.makedirs(tree)
     if source == "folder":
         shutil.copytree(workdir, tree, dirs_exist_ok=True, symlinks=True,
-                        ignore=lambda d, names: [".git"] if d == workdir else [])
+                        ignore=lambda d, names: [n for n in names if n in skip]
+                        if d == workdir else [])
     pr = {"count": len(records), "base": last.get("base"), "head": last.get("head"),
           "body": last.get("body"), "working_branch": working_branch}
     with open(os.path.join(solution, "pr.json"), "w", encoding="utf-8") as fh:
@@ -618,10 +625,15 @@ def run(args):
     program = resolve_program(args.claude)
     tag = "%s %s" % (args.task, args.arm)
 
+    subscription = args.auth == isolate.AUTH_SUBSCRIPTION
     if args.dry_run:
         home = os.path.join(out, "home")
-        env = run_env(isolate, home, os.path.join(out, "shims"),
-                      os.path.join(out, "prs.jsonl"))
+        try:
+            env = run_env(isolate, home, os.path.join(out, "shims"),
+                          os.path.join(out, "prs.jsonl"), args.auth,
+                          isolate.real_home() if subscription else None)
+        except isolate.IsolateError as exc:
+            raise BenchError("%s: %s" % (tag, exc))
         argv = session.call_argv(program, spec["prompt"], session_id="<new session id>",
                                  resume=False,
                                  mcp_config=os.path.join(out, "session",
@@ -639,7 +651,7 @@ def run(args):
     real_home = isolate.real_home()
     os.makedirs(out, exist_ok=True)
     try:
-        home = isolate.make_home(out, skills)
+        home = isolate.make_home(out, None if subscription else skills)
         shims = isolate.copy_shims(out)
         staged = isolate.staged_names(skills)
     except isolate.IsolateError as exc:
@@ -649,8 +661,14 @@ def run(args):
     branch = git(["symbolic-ref", "--quiet", "--short", "HEAD"], workdir, check=False,
                  text=True)
     working_branch = branch.stdout.strip() or BENCH_BRANCH
+    if subscription:
+        try:
+            isolate.install_project_skills(workdir, skills)
+        except isolate.IsolateError as exc:
+            raise BenchError("%s: %s" % (tag, exc))
     pr_log = os.path.join(out, "prs.jsonl")
-    env = run_env(isolate, home, shims, pr_log)
+    env = run_env(isolate, home, shims, pr_log, args.auth,
+                  real_home if subscription else None)
     session_dir = os.path.join(out, "session")
     os.makedirs(session_dir)
 
@@ -675,8 +693,11 @@ def run(args):
     try:
         os.makedirs(solution)
         tree_source, pr = build_solution(workdir, workdir.rstrip(os.sep) + ".origin.git",
-                                         pr_log, working_branch, solution)
-        check_env = {k: v for k, v in env.items() if k != isolate.KEY_VAR}
+                                         pr_log, working_branch, solution,
+                                         skip=(".git", ".claude") if subscription
+                                         else (".git",))
+        check_env = run_env(isolate, home, shims, pr_log)
+        check_env.pop(isolate.KEY_VAR, None)
         code, stdout, stderr = run_checks(args.task, solution, check_env)
     except (OSError, shutil.Error, BenchError, subprocess.SubprocessError) as exc:
         stderr = "%s: %s" % (exc.__class__.__name__, exc)
@@ -705,7 +726,7 @@ def run(args):
     record = {
         "task": args.task, "arm": args.arm,
         "arm_kind": "none" if skills is None else "skills",
-        "skills": skills, "staged": staged, "model": args.model,
+        "skills": skills, "staged": staged, "model": args.model, "auth": args.auth,
         "outcome": outcome, "checks": checks, "check_exit": code,
         "end": result["end"], "detail": result["detail"],
         "replies": result["replies"], "reply_texts": result["reply_texts"],
@@ -873,6 +894,7 @@ def main(argv=None):
     p_run.add_argument("--claude", default=DEFAULT_CLAUDE)
     p_run.add_argument("--turn-timeout", type=float, default=5400.0)
     p_run.add_argument("--dry-run", action="store_true")
+    p_run.add_argument("--auth", choices=("api-key", "subscription"), default="api-key")
     p_collect = sub.add_parser("collect")
     p_collect.add_argument("runs")
     p_collect.add_argument("results")

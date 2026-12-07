@@ -136,6 +136,70 @@ class Isolate(unittest.TestCase):
         # The `gh` shim found first on the session's PATH is the run folder's copy.
         self.assertEqual(shutil.which("gh", path=env["PATH"]), os.path.join(shims, "gh"))
 
+    # -- the subscription mode (owner decision 2026-12-07) --------------------------------
+
+    def test_subscription_env(self):
+        caller = {"PATH": "/usr/bin", "LANG": "C", "ANTHROPIC_API_KEY": PLANTED,
+                  "CLAUDE_CONFIG_DIR": "/elsewhere", "OTHER": "x"}
+        env = isolate.session_env("/h", "/s", "/p", caller, auth="subscription",
+                                  real_home=self.real)
+        self.assertNotIn("ANTHROPIC_API_KEY", env)
+        self.assertNotIn(PLANTED, repr(env))
+        self.assertEqual(env["HOME"], self.real)
+        self.assertNotIn("CLAUDE_CONFIG_DIR", env)
+        self.assertNotIn("OTHER", env)
+        self.assertEqual(env["GIT_CONFIG_GLOBAL"], os.path.join("/h", ".gitconfig"))
+        self.assertEqual(env["PATH"], "/s" + os.pathsep + "/usr/bin")
+        self.assertEqual(env["LANG"], "C")
+        self.assertEqual(env["BENCH_PR_LOG"], "/p")
+
+    def test_subscription_env_needs_real_home(self):
+        with self.assertRaises(isolate.IsolateError) as ctx:
+            isolate.session_env("/h", "/s", "/p", {}, auth="subscription")
+        self.assertIn("real home", str(ctx.exception))
+
+    def test_unknown_auth_mode(self):
+        with self.assertRaises(isolate.IsolateError) as ctx:
+            isolate.session_env("/h", "/s", "/p", {}, auth="token")
+        self.assertIn("api-key, subscription", str(ctx.exception))
+
+    def test_default_env_is_unchanged(self):
+        caller = {"PATH": "/usr/bin", "ANTHROPIC_API_KEY": PLANTED}
+        self.assertEqual(isolate.session_env("/h", "/s", "/p", caller),
+                         isolate.session_env("/h", "/s", "/p", caller, auth="api-key"))
+        env = isolate.session_env("/h", "/s", "/p", caller)
+        self.assertEqual(env["HOME"], "/h")
+        self.assertEqual(env["CLAUDE_CONFIG_DIR"], os.path.join("/h", ".claude"))
+        self.assertNotIn("GIT_CONFIG_GLOBAL", env)
+
+    def test_project_skills(self):
+        work = os.path.join(self.tmp, "work")
+        os.makedirs(work)
+        genv = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", HOME=self.real)
+        self.git(["init", "-q"], work, genv)
+        names = isolate.install_project_skills(work, self.staged)
+        self.assertEqual(names, sorted(FACTORY_SKILLS))
+        skills = os.path.join(work, ".claude", "skills")
+        self.assertEqual(sorted(os.listdir(skills)), sorted(FACTORY_SKILLS))
+        with open(os.path.join(work, ".git", "info", "exclude")) as fh:
+            self.assertIn("/.claude/", fh.read().splitlines())
+        status = self.git(["status", "--porcelain", "--untracked-files=all"], work, genv)
+        self.assertEqual(status.stdout, "", "a plain git add would commit the skills")
+        with self.assertRaises(isolate.IsolateError):
+            isolate.install_project_skills(work, self.staged)
+
+    def test_project_skills_none_arm_and_bad_folder(self):
+        work = os.path.join(self.tmp, "work")
+        os.makedirs(work)
+        self.assertEqual(isolate.install_project_skills(work, None), [])
+        self.assertFalse(os.path.exists(os.path.join(work, ".claude")))
+        empty = os.path.join(self.tmp, "empty")
+        os.makedirs(empty)
+        with self.assertRaises(isolate.IsolateError):
+            isolate.install_project_skills(work, empty)
+        with self.assertRaises(isolate.IsolateError):
+            isolate.install_project_skills(work, os.path.join(self.tmp, "missing"))
+
     def test_env_without_key(self):
         env = isolate.session_env("/h", "/s", "/p", {"PATH": "", "ANTHROPIC_API_KEY": ""})
         self.assertNotIn("ANTHROPIC_API_KEY", env)
