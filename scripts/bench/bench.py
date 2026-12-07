@@ -346,8 +346,8 @@ def check(task, solution):
 
 # --- run ---------------------------------------------------------------------------------
 
-# The model of a run when --model is not given. The spike pins the model; change it here.
-DEFAULT_MODEL = "opus"
+# The model of a run when --model is not given. The owner pinned it on 2026-12-07; change it here.
+DEFAULT_MODEL = "claude-opus-5-5"
 DEFAULT_CLAUDE = "claude"
 FAKE_SCRIPT_VAR = "BENCH_FAKE_SCRIPT"
 ARM_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")

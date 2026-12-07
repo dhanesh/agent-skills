@@ -194,7 +194,7 @@ The command runs one session of `<task>` in one arm and writes one run record.
   the real home's `.claude` and `.agents` folders.
 - `--max-budget-usd` is the budget of the whole session. It must be above 0 and at most
   10 (the owner's cap).
-- `--model` is the model. The default is `DEFAULT_MODEL` in `bench.py` (now `opus`).
+- `--model` is the model. The default is `DEFAULT_MODEL` in `bench.py` (now `claude-opus-5-5`).
 - `--claude` is the `claude` program. The default is `claude` on PATH. Tests give
   `fake_claude.py`.
 - `--turn-timeout` is the time in seconds that one call can run. The default is 5400.
@@ -414,7 +414,7 @@ the event keys that item 13 names. Correct that constant when a fact is differen
 these checks on the first real session:
 
 1. Before the spike, set the model in the `DEFAULT_MODEL` constant in `bench.py` (now
-   `opus`).
+   `claude-opus-5-5`).
 2. Run `bench.py run --dry-run` and examine the argv.
 3. Make sure that the skills load from the isolated HOME (`home/.claude/skills/`).
 4. Make sure that the setting sources flag (`--setting-sources project`) does what the
