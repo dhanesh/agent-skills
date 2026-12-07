@@ -383,6 +383,7 @@ SINCE_BENCH_AUTH = "3bf8563"  # bench subscription auth: the commit that added
 # `bench.py run --auth subscription` (owner decision 2026-12-07).
 SINCE_SKILL_TRIGGER = "d129aca"  # skill triggering (owner decision 2026-12-07, option A):
 # the commit that records skills_called; ef508ae rewrote spec-first-planning's description.
+SINCE_SKILL_PROBE = "d81848f"  # skill triggering: the commit that adds `bench.py probe`.
 SINCE_BENCH_LOGIN = "a78555f"  # bench subscription login: the commit that passes USER and
 # LOGNAME to a subscription session (spike check 18 canary, 2026-12-07).
 
@@ -14186,6 +14187,48 @@ print(json.dumps(out))
 """
 
 
+_ST_PROBE_PROBE = _LA_ABSENT + r"""
+import re, shutil
+bench = os.path.join(sys.path[0], "bench", "bench.py")
+fake = os.path.join(sys.path[0], "bench", "fake_claude.py")
+if bench_command_absent(bench, "probe") or not os.path.isfile(fake):
+    print(json.dumps({"present": 0}))
+    raise SystemExit(0)
+tmp = os.path.realpath(tempfile.mkdtemp(prefix="ab-st-probe-"))
+try:
+    home, real = os.path.join(tmp, "home"), os.path.join(tmp, "real-home")
+    os.makedirs(home); os.makedirs(real)
+    script = os.path.join(tmp, "fake.json")
+    with open(script, "w", encoding="utf-8") as fh:
+        json.dump({"turns": [
+            {"text": "Which shape?", "total_cost_usd": 0.2, "skill_calls": ["spec-first-planning"]},
+            {"text": "It counts.", "total_cost_usd": 0.1, "skill_calls": ["spec-first-planning"]}]},
+            fh)
+    probes = os.path.join(tmp, "probes.json")
+    with open(probes, "w", encoding="utf-8") as fh:
+        json.dump({"task": "t1", "probes": [
+            {"id": "p-a", "held_out": True, "expect": "spec-first-planning", "prompt": "Add X."},
+            {"id": "n-a", "held_out": True, "expect": "none", "prompt": "What does it do?"}]}, fh)
+    env = dict(os.environ, HOME=home, BENCH_REAL_HOME=real, BENCH_FAKE_SCRIPT=script,
+               GIT_CONFIG_NOSYSTEM="1", PYTHONDONTWRITEBYTECODE="1")
+    env.pop("ANTHROPIC_API_KEY", None)
+    r = subprocess.run([sys.executable, bench, "probe", probes, "--arm", "none", "--skills",
+                        "none", "--out", os.path.join(tmp, "out"), "--max-budget-usd", "1",
+                        "--claude", fake], capture_output=True, text=True, env=env, cwd=tmp,
+                       timeout=300)
+    m = re.search(r"(?m)^PROBES: none (.+)$", r.stdout)
+    out = {"present": 1, "rc": r.returncode, "summary": m.group(1) if m else None,
+           "lines": len(re.findall(r"(?m)^PROBE: ", r.stdout))}
+finally:
+    shutil.rmtree(tmp, ignore_errors=True)
+print(json.dumps(out))
+"""
+
+
+def skill_trigger_probe(tree):
+    return probe(tree, "scripts", _ST_PROBE_PROBE)
+
+
 def skill_trigger_run(tree):
     return probe(tree, "scripts", _ST_RUN_PROBE)
 
@@ -14232,6 +14275,18 @@ def check_skill_trigger(old, new):
         "1024-character limit. Whether a model now calls the skill needs model runs (the "
         "owner's trial arm); in the pilot, three baseline sessions called no skill",
         since=SINCE_SKILL_TRIGGER)
+    pa, pb = skill_trigger_probe(old), skill_trigger_probe(new)
+    want = "hits=1/2 positive=1/1 negative=0/1 held_out=1/2 void=0 cost=0.3"
+    row("scripts (bench)",
+        "bench.py probe reports trigger hits for positive and negative probes",
+        "absent" if not pa.get("present") else "exit %d, %s" % (pa["rc"], pa["summary"]),
+        "absent" if not pb.get("present") else "exit %d, %s" % (pb["rc"], pb["summary"]),
+        not pa.get("present") and pb.get("rc") == 0 and pb.get("lines") == 2
+        and pb.get("summary") == want,
+        "a fake probe pass with one positive and one negative probe, where both calls use "
+        "spec-first-planning: the head prints two PROBE lines and counts the negative as "
+        "a miss (over-triggering); the baseline bench.py has no probe command",
+        since=SINCE_SKILL_PROBE)
 
 
 USAGE = "usage: ab-validate.py [BASE_REF] [--report-dir DIR | --only SKILL]"
