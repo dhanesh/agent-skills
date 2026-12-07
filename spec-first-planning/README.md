@@ -54,6 +54,8 @@ flowchart LR
 
 An arrow from A to B means A sends work or data to B. `==>` contract envelope, `-->` required, `--o` handoff (you start the next skill), `-.->` optional (only when installed). The map of all skills is in the [root README](../README.md#how-the-skills-fit-together).
 <!-- skill-graph:end -->
+**2.17.0.** Two rules for unattended mode. When the skill chooses it, it tells the user in the question round that one more explicit yes will be needed on the grant summary, after the plan exists, and asks for the name that goes on the grant. When it cannot write a grant (no name, no yes, or the user is gone), it does not call the work unattended or hand it to factory-conductor: it says that no grant was written and why, then waits, or builds in the session as attended work when the user asked it to build anyway. In the value-given-use runs (2026-12-07), all three sessions with this skill announced unattended mode, got no name and no second yes, and then built the change themselves under that label.
+
 **2.16.0.** The description names the request to build a change while the user is away ("ask me what you need first, then I'll step away"), and routes it to the unattended mode. In the first benchmark pilot (2026-12-07), three sessions with this skill loaded got that request, and none called the skill. To make room under the 1024-character limit, the description lost "fuzzy" and "complements, not replaces, heavier PRD workflows", and its tool list is shorter. The body does not change.
 
 **2.15.0.** The planned-code note and the rule test:

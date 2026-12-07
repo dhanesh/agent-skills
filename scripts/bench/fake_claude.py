@@ -66,6 +66,10 @@ Each turn is an object; every key is optional:
 - `skill_calls` (list of strings, default []): one assistant event per name, before the
   commands, each with one `tool_use` item named `Skill` and the input `{"skill": name}`,
   as the real CLI prints a skill call.
+- `bash_calls` (list of strings, default []): one assistant event per string, after the
+  skill calls, each with one `tool_use` item named `Bash` and the input
+  `{"command": string}`. The fake does not run them (use `commands` for that); they only
+  appear in the turn's events, as a real Bash call would.
 - `no_result` (boolean, default false): true prints no result event.
 - `sleep` (number of seconds, default 0): sleep after the events are printed.
 - `exit` (integer 0-255, default 0): the exit code.
@@ -107,7 +111,7 @@ DEFAULT_MODEL = "fake-model"
 DEFAULT_USAGE = {"input_tokens": 0, "output_tokens": 0,
                  "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}
 TURN_KEYS = {"text", "commands", "total_cost_usd", "usage", "is_error", "subtype", "skills",
-             "skill_calls", "no_result", "sleep", "exit", "session_id"}
+             "skill_calls", "bash_calls", "no_result", "sleep", "exit", "session_id"}
 
 
 class ScriptError(Exception):
@@ -150,6 +154,8 @@ def check_turn(turn, index, path):
                                            and all(isinstance(s, str) for s in v)),
          "a list of strings or null"),
         ("skill_calls", lambda v: isinstance(v, list) and all(isinstance(s, str) for s in v),
+         "a list of strings"),
+        ("bash_calls", lambda v: isinstance(v, list) and all(isinstance(s, str) for s in v),
          "a list of strings"),
         ("no_result", lambda v: isinstance(v, bool), "true or false"),
         ("sleep", lambda v: is_number(v) and v >= 0, "a number of seconds, 0 or more"),
@@ -252,6 +258,11 @@ def play(turn, argv):
               "message": {"role": "assistant", "content": [
                   {"type": "tool_use", "id": "fake-skill-%d" % i, "name": "Skill",
                    "input": {"skill": skill}}]}})
+    for i, command in enumerate(turn.get("bash_calls", [])):
+        emit({"type": "assistant", "session_id": session,
+              "message": {"role": "assistant", "content": [
+                  {"type": "tool_use", "id": "fake-bash-%d" % i, "name": "Bash",
+                   "input": {"command": command}}]}})
     for command in turn.get("commands", []):
         res = subprocess.run(command, shell=True, cwd=os.getcwd(), stdin=subprocess.DEVNULL,
                              stdout=sys.stderr, stderr=sys.stderr)
