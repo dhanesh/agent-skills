@@ -379,6 +379,8 @@ SINCE_BENCH_BRIEFS = "f57b2a4"  # bench-and-briefs run: its spec commit, the fir
 SINCE_LAUNCHER = "afd8a4f"  # launcher run: its spec commit, the first commit that added
 # docs/factory/2026-12-05-bench-launcher-spec.md to the base branch. Every change of the run
 # comes after it.
+SINCE_BENCH_AUTH = "3bf8563"  # bench subscription auth: the commit that added
+# `bench.py run --auth subscription` (owner decision 2026-12-07).
 
 
 def _git_out(*args):
@@ -534,6 +536,7 @@ CHECK_LABELS = {
     "check_replay_pins": ("factory-conductor", "spec-first-planning"),
     "check_pins_monitor": (
         "scripts (ab-monitor)", "scripts (ab-validate --only)", "spec-first-planning"),    "check_launcher": ("scripts (bench)",),
+    "check_bench_auth": ("scripts (bench auth)",),
 }
 
 _CURRENT_CHECK = [None]   # the check function whose rows row() is recording
@@ -14075,6 +14078,58 @@ def check_launcher(old, new):
         since=SINCE_LAUNCHER)
 
 
+def bench_auth_dry_run(tree):
+    """`bench.py run --dry-run --auth subscription` for the none arm, with a planted key.
+
+    Returns {"present": 0} when the tree has no bench.py, else the exit code and the env
+    names of the DRY_RUN env line, and whether the planted key's value was printed."""
+    bench = os.path.join(tree, "scripts", "bench", "bench.py")
+    if not os.path.isfile(bench):
+        return {"present": 0}
+    tmp = tempfile.mkdtemp(prefix="ab-bench-auth-")
+    try:
+        home = os.path.join(tmp, "home")
+        os.makedirs(home)
+        planted = "ab-planted-not-a-key"
+        env = dict(os.environ, HOME=home, BENCH_REAL_HOME=home, ANTHROPIC_API_KEY=planted,
+                   PYTHONDONTWRITEBYTECODE="1")
+        proc = subprocess.run(
+            [sys.executable, bench, "run", "t1", "--arm", "none", "--skills", "none",
+             "--out", os.path.join(tmp, "out"), "--max-budget-usd", "1", "--dry-run",
+             "--auth", "subscription"],
+            capture_output=True, text=True, env=env, timeout=120)
+        m = re.search(r"(?m)^DRY_RUN: t1 none env (.+)$", proc.stdout)
+        return {"present": 1, "rc": proc.returncode,
+                "names": m.group(1).split() if m else [],
+                "leak": planted in proc.stdout + proc.stderr}
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _ba_shown(m):
+    if not m["present"]:
+        return "absent"
+    if m["rc"] != 0:
+        return "exit %d" % m["rc"]
+    keep = [n for n in ("ANTHROPIC_API_KEY", "CLAUDE_CONFIG_DIR", "GIT_CONFIG_GLOBAL")
+            if n in m["names"]]
+    return "exit 0, " + (" ".join(keep) or "none of key/config/git-config")
+
+
+def check_bench_auth(old, new):
+    a, b = bench_auth_dry_run(old), bench_auth_dry_run(new)
+    row("scripts (bench auth)",
+        "bench.py run --auth subscription leaves the API key and config folder out",
+        _ba_shown(a), _ba_shown(b),
+        a.get("rc") != 0 and b.get("rc") == 0 and not b.get("leak")
+        and "ANTHROPIC_API_KEY" not in b["names"] and "CLAUDE_CONFIG_DIR" not in b["names"]
+        and "GIT_CONFIG_GLOBAL" in b["names"] and "HOME" in b["names"],
+        "a dry run of t1's none arm with a planted ANTHROPIC_API_KEY and a scratch HOME. "
+        "The head exits 0 and its session env names have no key and no CLAUDE_CONFIG_DIR, "
+        "but have GIT_CONFIG_GLOBAL; the baseline bench.py has no --auth option",
+        since=SINCE_BENCH_AUTH)
+
+
 USAGE = "usage: ab-validate.py [BASE_REF] [--report-dir DIR | --only SKILL]"
 
 
@@ -14259,6 +14314,7 @@ def _run(base, explicit, report_dir, only):
         check_replay_pins(old, REPO)
         check_pins_monitor(old, REPO)
         check_launcher(old, REPO)
+        check_bench_auth(old, REPO)
         if report_dir:
             # The evals need the baseline tree, so they run before it is removed.
             import ab_report

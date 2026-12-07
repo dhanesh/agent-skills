@@ -96,8 +96,10 @@ class Launch(unittest.TestCase):
 
     def run_t1(self, name, skills=None, arm="cand", budget="2", **kw):
         out = os.path.join(self.tmp, "runs", name)
+        auth = kw.pop("auth", None)
+        extra = ["--auth", auth] if auth else []
         proc = self.run_bench("t1", "--arm", arm, "--skills", skills or STAGE["dir"],
-                              "--out", out, "--max-budget-usd", budget, **kw)
+                              "--out", out, "--max-budget-usd", budget, *extra, **kw)
         return out, proc
 
     def record(self, out):
@@ -300,6 +302,79 @@ class Launch(unittest.TestCase):
         rec = self.record(out)
         self.assertEqual(rec["arm_kind"], "none")
         self.assertIsNone(rec["void"])
+
+    # -- the subscription mode (owner decision 2026-12-07) --------------------------------
+
+    def env_dump_turns(self):
+        turns = self.good_turns()
+        turns[1]["commands"].insert(0, "env | sort > ../env-dump.txt")
+        return turns
+
+    def test_subscription_run(self):
+        self.write_script(self.env_dump_turns())
+        out, proc = self.run_t1("sub", auth="subscription")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertRegex(proc.stdout, r"RUN: t1 cand outcome=1 end=done replies=1 cost=0.75 "
+                                      r"void=no ")
+        rec = self.record(out)
+        self.assertEqual(rec["auth"], "subscription")
+        self.assertEqual(sorted(rec["init_skills"]), sorted(bench.FACTORY_SKILLS))
+        # The skills are in the project, not in the home.
+        self.assertFalse(os.path.exists(os.path.join(out, "home", ".claude", "skills")))
+        self.assertEqual(sorted(os.listdir(os.path.join(out, "work", ".claude", "skills"))),
+                         sorted(bench.FACTORY_SKILLS))
+        # The session had the real home, no key and no config folder.
+        with open(os.path.join(out, "env-dump.txt"), encoding="utf-8") as fh:
+            dump = dict(line.split("=", 1) for line in fh.read().splitlines() if "=" in line)
+        self.assertEqual(dump["HOME"], self.real)
+        self.assertNotIn("ANTHROPIC_API_KEY", dump)
+        self.assertNotIn("CLAUDE_CONFIG_DIR", dump)
+        self.assertEqual(dump["GIT_CONFIG_GLOBAL"], os.path.join(out, "home", ".gitconfig"))
+        # The PR commit has the bench identity and no skills.
+        work = os.path.join(out, "work")
+        author = subprocess.run(["git", "log", "-1", "--format=%an <%ae>", "add-json-flag"],
+                                cwd=work, capture_output=True, text=True, env=self.env)
+        self.assertEqual(author.stdout.strip(), "bench agent <bench-agent@example.invalid>")
+        self.assertFalse(os.path.exists(os.path.join(out, "solution", "tree", ".claude")))
+        self.assert_no_key(out, proc)
+
+    def test_subscription_folder_source_leaves_out_skills(self):
+        self.write_script([{"text": "Nothing to do.\nDONE", "total_cost_usd": 0.1}])
+        out, proc = self.run_t1("subnopr", auth="subscription")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        rec = self.record(out)
+        self.assertEqual(rec["tree_source"], "folder")
+        self.assertTrue(os.path.isfile(os.path.join(out, "solution", "tree", "tally.py")))
+        self.assertFalse(os.path.exists(os.path.join(out, "solution", "tree", ".claude")))
+
+    def test_subscription_none_arm(self):
+        self.write_script([{"text": "DONE", "total_cost_usd": 0.1}])
+        out, proc = self.run_t1("subnone", skills="none", arm="none", auth="subscription")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertFalse(os.path.exists(os.path.join(out, "work", ".claude")))
+        rec = self.record(out)
+        self.assertEqual(rec["init_skills"], [])
+        self.assertIsNone(rec["void"])
+
+    def test_subscription_dry_run(self):
+        out = os.path.join(self.tmp, "runs", "subdry")
+        proc = self.run_bench("t1", "--arm", "cand", "--skills", STAGE["dir"], "--out", out,
+                              "--max-budget-usd", "2", "--dry-run", "--auth", "subscription",
+                              claude=None)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        names = re.search(r"^DRY_RUN: t1 cand env (.+)$", proc.stdout, re.M).group(1).split()
+        self.assertIn("GIT_CONFIG_GLOBAL", names)
+        self.assertIn("HOME", names)
+        self.assertNotIn("ANTHROPIC_API_KEY", names)
+        self.assertNotIn("CLAUDE_CONFIG_DIR", names)
+        self.assertNotIn(self.real, proc.stdout)
+        self.assertFalse(os.path.exists(out))
+
+    def test_default_run_records_api_key_auth(self):
+        self.write_script([{"text": "Nothing to do.\nDONE", "total_cost_usd": 0.1}])
+        out, proc = self.run_t1("defauth")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(self.record(out)["auth"], "api-key")
 
     def test_real_home_changed(self):
         target = os.path.join(self.real, ".claude", "skills", "planted-skill")

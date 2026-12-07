@@ -207,3 +207,9 @@ sections; this file is the cross-spec log.
 - Rulings during the run, each in the PR body: R4 `CLAUDE_CONFIG_DIR=<home>/.claude`; R5 passes `BENCH_FAKE_SCRIPT` and makes a relative `--claude` absolute; R9 wording narrowed to "every test that starts a session".
 - 2026-12-05 ~19:00 IST: the owner merged #150. The owner chose "Yes, after I merge": the agent commits the run report, the run log, the A/B report and this log to `factory/launcher-work`, runs `make gate`, pushes the branch and opens the PR to `main`.
 - Still with the owner: pin `DEFAULT_MODEL` in `scripts/bench/bench.py` (now the placeholder `"opus"`), place the API key, and run the spike within $10 per session and $200 in total. Two old `ab-validate` worktrees at 560418e are the owner's to remove.
+
+## 2026-12-06 to 2026-12-07: after the launcher merged
+
+- 2026-12-06 ~00:26 IST: the owner merged #151 (the launcher and its docs) into `main` at 1cc52f7.
+- 2026-12-06 ~01:33 IST: the owner said "remove them". The agent removed the two old `ab-validate` worktrees at 560418e. Neither had changes.
+- 2026-12-07 ~12:06 IST: the owner chose "The malleo-style route" for spike auth. The benchmark uses the owner's Claude subscription through the owner's own `claude` login, with no API key and no `claude setup-token`. This departs from the launcher spec's isolated config folder (R4, D7) for this mode only. The agent adds an opt-in `--auth subscription` mode to `bench.py run`, and `api-key` stays the default, so the launcher's A/B rows do not move. In the new mode the session gets the real HOME, no `CLAUDE_CONFIG_DIR` and no API key, the staged skills go in the workdir's `.claude/skills/`, and the agent's commits keep the bench git identity. The spike checks 16 to 19 in `scripts/bench/README.md` test the login and the isolation (a none-arm canary) before any pass.
