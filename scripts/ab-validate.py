@@ -1292,7 +1292,9 @@ def check_audit_guardrails(old, new):
     def rewrap_description(dst):
         md = os.path.join(dst, "spec-first-planning", "SKILL.md")
         lines = open(md, encoding="utf-8").read().split("\n")
-        i = next(n for n, l in enumerate(lines) if l.startswith("  Turn a fuzzy feature request"))
+        # The first folded line of the description, found by position, so a rewrite of
+        # the description text (spec-first-planning 2.16.0) does not break the probe.
+        i = next(n for n, l in enumerate(lines) if l.strip() == "description: >-") + 1
         cut = lines[i].index(" ", 30)
         lines[i:i + 1] = [lines[i][:cut], "  " + lines[i][cut + 1:]]
         open(md, "w", encoding="utf-8").write("\n".join(lines))
