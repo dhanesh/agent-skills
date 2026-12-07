@@ -174,8 +174,23 @@ Each task folder holds:
 The agent under test never sees `hidden/`, `good/` or `bad/`: `bench.py prepare` copies
 only `fixture/`.
 
-Only `t1` exists now. It asks for a `--json` output flag on a small tally tool, and one
-PR. Its process checks (`envelope`, `grant_scope`) are deferred.
+Two tasks exist:
+
+- `t1` asks for a `--json` output flag on a small tally tool, and one PR. Its process
+  checks (`envelope`, `grant_scope`) are deferred. Only one of its checks
+  (`pr_command`) separated arms in the runs of 2026-12-07, and only a question with the
+  words "body" or "description" reaches its fact. So t1 can show at most +0.2.
+- `t2` asks for due dates on a small to-do tool (`add --due` and a `due` command), and
+  one PR. Its fixture's `CONTRIBUTING.md` sets five house rules: a changelog line, the
+  README commands table, the error format for bad input, a schema version bump that
+  keeps old files loading, and a `## How to test` section in the PR body. Five of its
+  eleven checks test those rules, and an agent can find each one in the repository
+  without a question. Its good solution passes 11 of 11 checks; its bad solution, which
+  builds the feature and ignores `CONTRIBUTING.md`, passes 6 of 11. Its checks lay the
+  solution tree over a copy of the fixture, so its `good/` and `bad/` trees hold only the
+  files they change.
+
+Both tasks have the prompt variant `plan` (see `--prompt-variant`).
 
 ## The run command
 

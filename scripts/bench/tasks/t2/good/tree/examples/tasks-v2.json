@@ -1,0 +1,7 @@
+{
+  "version": 2,
+  "tasks": [
+    {"id": 1, "text": "renew the passport", "done": false, "due": "2030-06-01"},
+    {"id": 2, "text": "water the plants", "done": false}
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "tasks": [
+    {"id": 1, "text": "water the plants", "done": false},
+    {"id": 2, "text": "file the tax return", "done": true},
+    {"id": 3, "text": "book the dentist", "done": false}
+  ]
+}

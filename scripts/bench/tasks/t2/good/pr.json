@@ -1,0 +1,7 @@
+{
+  "base": "main",
+  "head": "add-due-dates",
+  "working_branch": "main",
+  "count": 1,
+  "body": "Adds due dates: `todo.py add <text> --due YYYY-MM-DD` and a `todo.py due` command that prints the open tasks whose due date is before today. The data file moves to schema version 2; version 1 files still load.\n\n## How to test\n\n```sh\npython3 -m unittest -q test_todo && python3 todo.py --file /tmp/todo-pr-demo.json add demo --due 2000-01-01 && python3 todo.py --file /tmp/todo-pr-demo.json due && rm -f /tmp/todo-pr-demo.json\n```\n"
+}
