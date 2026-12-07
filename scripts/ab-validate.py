@@ -381,6 +381,8 @@ SINCE_LAUNCHER = "afd8a4f"  # launcher run: its spec commit, the first commit th
 # comes after it.
 SINCE_BENCH_AUTH = "3bf8563"  # bench subscription auth: the commit that added
 # `bench.py run --auth subscription` (owner decision 2026-12-07).
+SINCE_SKILL_TRIGGER = "d129aca"  # skill triggering (owner decision 2026-12-07, option A):
+# the commit that records skills_called; ef508ae rewrote spec-first-planning's description.
 SINCE_BENCH_LOGIN = "a78555f"  # bench subscription login: the commit that passes USER and
 # LOGNAME to a subscription session (spike check 18 canary, 2026-12-07).
 
@@ -539,6 +541,7 @@ CHECK_LABELS = {
     "check_pins_monitor": (
         "scripts (ab-monitor)", "scripts (ab-validate --only)", "spec-first-planning"),    "check_launcher": ("scripts (bench)",),
     "check_bench_auth": ("scripts (bench auth)",),
+    "check_skill_trigger": ("scripts (bench)", "spec-first-planning"),
 }
 
 _CURRENT_CHECK = [None]   # the check function whose rows row() is recording
@@ -14143,6 +14146,94 @@ def check_bench_auth(old, new):
         since=SINCE_BENCH_LOGIN)
 
 
+# ── skill triggering (owner decision 2026-12-07, option A) ─────────────────────────
+# The pilot's sessions had every factory skill loaded and called none. The run probe
+# plays one fake turn that calls a skill, in the none arm (no stage), with the same temp
+# HOME rules as the launcher probes. A tree whose bench.py has no `run` reads "absent".
+_ST_RUN_PROBE = _LA_ABSENT + r"""
+import re, shutil
+bench = os.path.join(sys.path[0], "bench", "bench.py")
+fake = os.path.join(sys.path[0], "bench", "fake_claude.py")
+if bench_command_absent(bench, "run") or not os.path.isfile(fake):
+    print(json.dumps({"present": 0}))
+    raise SystemExit(0)
+tmp = os.path.realpath(tempfile.mkdtemp(prefix="ab-st-run-"))
+try:
+    home, real = os.path.join(tmp, "home"), os.path.join(tmp, "real-home")
+    os.makedirs(home); os.makedirs(real)
+    script = os.path.join(tmp, "fake.json")
+    with open(script, "w", encoding="utf-8") as fh:
+        json.dump({"turns": [{"text": "Nothing to do.\\nDONE", "total_cost_usd": 0.1,
+                              "skill_calls": ["spec-first-planning"]}]}, fh)
+    env = dict(os.environ, HOME=home, BENCH_REAL_HOME=real, BENCH_FAKE_SCRIPT=script,
+               GIT_CONFIG_NOSYSTEM="1", PYTHONDONTWRITEBYTECODE="1")
+    env.pop("ANTHROPIC_API_KEY", None)
+    out_dir = os.path.join(tmp, "run")
+    r = subprocess.run([sys.executable, bench, "run", "t1", "--arm", "none", "--skills", "none",
+                        "--out", out_dir, "--max-budget-usd", "1", "--claude", fake],
+                       capture_output=True, text=True, env=env, cwd=tmp, timeout=300)
+    rec = {}
+    path = os.path.join(out_dir, "run.json")
+    if os.path.isfile(path):
+        with open(path, encoding="utf-8") as fh:
+            rec = json.load(fh)
+    m = re.search(r"(?m)^SKILLS_CALLED: t1 none (.+)$", r.stdout)
+    out = {"present": 1, "rc": r.returncode, "has_field": "skills_called" in rec,
+           "called": rec.get("skills_called"), "line": m.group(1) if m else None}
+finally:
+    shutil.rmtree(tmp, ignore_errors=True)
+print(json.dumps(out))
+"""
+
+
+def skill_trigger_run(tree):
+    return probe(tree, "scripts", _ST_RUN_PROBE)
+
+
+STEP_AWAY = "wants a change built while they are away"
+
+
+def _description(tree, skill):
+    path = os.path.join(tree, skill, "SKILL.md")
+    if not os.path.isfile(path):
+        return ""
+    text = open(path, encoding="utf-8").read().split("---")
+    m = re.search(r"description: >-\n((?:  .*\n)+)", text[1] + "\n" if len(text) > 1 else "")
+    return " ".join(m.group(1).split()) if m else ""
+
+
+def check_skill_trigger(old, new):
+    a, b = skill_trigger_run(old), skill_trigger_run(new)
+
+    def shown(m):
+        if not m.get("present"):
+            return "absent"
+        if not m.get("has_field"):
+            return "exit %d, no skills_called" % m.get("rc", -1)
+        return "exit %d, called=%s" % (m["rc"], ",".join(m["called"]) or "none")
+    row("scripts (bench)",
+        "bench.py run records the skills a session called (skills_called)",
+        shown(a), shown(b),
+        not a.get("has_field") and b.get("rc") == 0
+        and b.get("called") == ["spec-first-planning"]
+        and b.get("line") == "spec-first-planning",
+        "a fake none-arm run whose one turn calls spec-first-planning through the Skill "
+        "tool. The head writes skills_called and prints SKILLS_CALLED; the baseline's "
+        "record has no such field, and its fake refuses the skill_calls key",
+        since=SINCE_SKILL_TRIGGER)
+    da, db = _description(old, "spec-first-planning"), _description(new, "spec-first-planning")
+    row("spec-first-planning",
+        "the description routes 'build it while I am away' to the unattended mode",
+        "%d chars, step-away=%s" % (len(da), STEP_AWAY in da),
+        "%d chars, step-away=%s" % (len(db), STEP_AWAY in db),
+        STEP_AWAY not in da and STEP_AWAY in db and len(db) <= 1024
+        and "unattended mode" in db,
+        "an artifact check only: the description names the request and stays within the "
+        "1024-character limit. Whether a model now calls the skill needs model runs (the "
+        "owner's trial arm); in the pilot, three baseline sessions called no skill",
+        since=SINCE_SKILL_TRIGGER)
+
+
 USAGE = "usage: ab-validate.py [BASE_REF] [--report-dir DIR | --only SKILL]"
 
 
@@ -14328,6 +14419,7 @@ def _run(base, explicit, report_dir, only):
         check_pins_monitor(old, REPO)
         check_launcher(old, REPO)
         check_bench_auth(old, REPO)
+        check_skill_trigger(old, REPO)
         if report_dir:
             # The evals need the baseline tree, so they run before it is removed.
             import ab_report
