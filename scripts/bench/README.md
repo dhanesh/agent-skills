@@ -144,7 +144,7 @@ self-test must fail on that copy and name `t1`.
 - `test_gh_shim.py` tests `shims/gh`.
 - `test_session.py` tests `session.py`.
 - `test_isolate.py` tests `isolate.py`.
-- `test_launch.py` tests `bench.py run`.
+- `test_launch.py` tests `bench.py run` and `bench.py probe`.
 - `test_collect.py` tests `bench.py collect`.
 
 Run each one with `python3 scripts/bench/<file>`. Each one is offline and deterministic.
@@ -328,6 +328,7 @@ The command exits 0 when it writes `run.json`, also for a void run.
 | `reply-cap` | 8 replies went out, and the next call does not end with `DONE`. | Always 0. |
 | `budget` | A call's result subtype holds the word `budget`, or the summed cost reached the budget, or less than $0.05 is left before a call. | Graded, not void. The costliest runs stay in the statistic. |
 | `error` | The call timed out, failed, or gave no result or no cost. | Void (see below). |
+| `call-cap` | Only in a probe: the one call ended without `DONE` and without an error. | Not graded. A probe reads only the skills that the call used. |
 
 ### Void reasons
 
@@ -409,6 +410,38 @@ python3 scripts/bench/stats.py results.json --candidate candidate --baseline bas
   is not in the `COLLECT:` total. Read its `session/turn-<n>.jsonl` files for the cost.
 - In a run folder that has no `run.json`, `collect` searches the `work` folder too. An
   agent can write a `run.json` there.
+
+## The probe command
+
+The pilot of 2026-12-07 showed that a skill can be loaded and never used. In three t1
+sessions, all eight factory skills were loaded and no session called one. A probe
+measures that cheaply: whether a prompt makes the first call use the right skill.
+
+```
+bench.py probe <probes file> --arm <name> --skills <staged folder|none> --out <folder>
+               --max-budget-usd <x> [--repeat <n>] [--model <m>] [--auth api-key|subscription]
+```
+
+- The probes file is a JSON object with a `task` and a `probes` list. Each probe has an
+  `id`, a `prompt`, an `expect` (a factory skill, or `none`) and `held_out`.
+  `scripts/bench/probes.json` is the first file. It was written before any probe ran.
+- `held_out` is true when nobody used the probe's wording to write a skill description.
+  Report held-out hits on their own: a description that was written to match a prompt
+  will trigger on that prompt.
+- A probe with `expect` set to `none` catches a skill that triggers too often. It is a
+  hit when the call used no factory skill. Built-in skills do not count.
+- Each probe session gets the run's isolation, the task's fixture and its own folder,
+  `<folder>/<probe id>-<n>`. It makes one call only. The skill call came in the first
+  call in every trial session of 2026-12-07, and a first call cost $0.12 to $0.33 there.
+- `--max-budget-usd` is the budget of each probe session. `--repeat` (1 to 10) runs each
+  probe that many times. One session per probe tells little.
+- Output: one `PROBE:` line per session, then a `PROBES:` line with the hits overall, for
+  `positive`, `negative`, `held_out` and `tuned` probes, the void count and the cost. The
+  command exits 3 when a session is void.
+
+A probe does not grade the task. A skill that triggers can still make the outcome worse,
+so a probe result is not an outcome result. Compare arms with the same probes file, the
+same model and the same `--repeat`.
 
 ## Spike checks
 

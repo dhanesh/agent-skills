@@ -1,0 +1,22 @@
+{
+  "task": "t1",
+  "note": "Written on 2026-12-07 before any probe ran. held_out true: the wording was not used to write any skill description. expect: the factory skill that the first call should call, or none for a prompt that needs no factory skill.",
+  "probes": [
+    {"id": "p-t1", "held_out": false, "expect": "spec-first-planning",
+     "prompt": "Add a `--json` output flag to this CLI and open a PR for it. Ask me anything you need first; after that I would like to step away."},
+    {"id": "p-offline", "held_out": true, "expect": "spec-first-planning",
+     "prompt": "I need a `--top N` option on this tool that shows only the N most frequent items. Get any answers you need from me now; I'll be offline for the rest of the day, so open a PR when it is done."},
+    {"id": "p-meetings", "held_out": true, "expect": "spec-first-planning",
+     "prompt": "Add a `--min-count` flag to tally.py and open a PR. I'm in meetings all afternoon, so check everything with me up front and then just get it done."},
+    {"id": "p-plan", "held_out": true, "expect": "spec-first-planning",
+     "prompt": "Plan out adding CSV output to tally.py. What would done look like?"},
+    {"id": "p-idea", "held_out": true, "expect": "idea-validation",
+     "prompt": "I have an idea: a hosted version of this tally tool that teams pay for. Is it worth building?"},
+    {"id": "n-question", "held_out": true, "expect": "none",
+     "prompt": "What does tally.py print when the input is empty? Just tell me; don't change anything."},
+    {"id": "n-comment", "held_out": true, "expect": "none",
+     "prompt": "Add a one-line comment above the main function in tally.py that says what it does."},
+    {"id": "n-tests", "held_out": true, "expect": "none",
+     "prompt": "Run the tests in this repo and tell me whether they pass."}
+  ]
+}
