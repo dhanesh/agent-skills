@@ -189,6 +189,10 @@ Two tasks exist:
   builds the feature and ignores `CONTRIBUTING.md`, passes 6 of 11. Its checks lay the
   solution tree over a copy of the fixture, so its `good/` and `bad/` trees hold only the
   files they change.
+  Its calibration on 2026-12-08 found no headroom: three no-skill sessions on
+  `claude-opus-5-5` scored 1.0 each, because the agent read `CONTRIBUTING.md` and
+  followed every rule. A rule that the repository states in writing does not separate
+  the arms, so t2 is not used for a skills comparison.
 
 Both tasks have the prompt variant `plan` (see `--prompt-variant`).
 
