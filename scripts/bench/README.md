@@ -174,7 +174,7 @@ Each task folder holds:
 The agent under test never sees `hidden/`, `good/` or `bad/`: `bench.py prepare` copies
 only `fixture/`.
 
-Two tasks exist:
+Three tasks exist:
 
 - `t1` asks for a `--json` output flag on a small tally tool, and one PR. Its process
   checks (`envelope`, `grant_scope`) are deferred. Only one of its checks
@@ -194,7 +194,20 @@ Two tasks exist:
   followed every rule. A rule that the repository states in writing does not separate
   the arms, so t2 is not used for a skills comparison.
 
-Both tasks have the prompt variant `plan` (see `--prompt-variant`).
+- `t1g` is t1 with a persona that answers the grant questions of spec-first-planning's
+  unattended mode (owner decision 2026-12-08, option A). Its fixture, hidden checks and
+  good and bad solutions are t1's. Its scripted user gives the made-up name Alex Bench,
+  chooses factory-conductor as the executor, accepts the default gates, expiry and
+  budget, and allows a small verify skill. It approves a grant only when the message
+  has a revoke line, as the grant summary does; any other request for approval gets
+  "show me the summary first". The scripted user keeps no state, so the revoke line is
+  how it tells the question round from the summary. A base branch other than `main` is
+  allowed, because a factory run opens its PR into the branch it started from. t1g is
+  for the conductor handoff: did a session reach factory-conductor? It is not a new
+  outcome task.
+
+Every task has the prompt variant `plan` (see `--prompt-variant`). t1g also has
+`offline`, a step-away wording that was not used to write spec-first-planning 2.17.0.
 
 ## The run command
 
@@ -342,6 +355,8 @@ The command exits 0 when it writes `run.json`, also for a void run.
 | `session_id` | The session id. |
 | `init_skills` | The skill list of the first init event, or null. |
 | `skills_called` | The skill names of every `Skill` tool call in the session's transcripts, in order, subagents included. `[]` when the session called no skill. A skill that is loaded but not called does not help, so this field shows whether an arm's skills ran at all. |
+| `run_results` | The run-result envelopes that factory-conductor's `finish` wrote in the workdir (`.skill-contract/envelopes/`, by `kind`), as sorted relative paths. `[]` when no conductor run finished. |
+| `home_skill_refs` | The tool inputs of the session that name a skill folder of the real home (`~/.claude/skills`, `~/.agents/skills`, the real home's path to them, or `find ~/.claude`), first 160 characters each, in order. Under subscription auth the session runs with the real HOME, so a helper lookup could reach the owner's installed skills instead of the staged ones. A non-empty list does not void the run; read it before you trust a skills arm. |
 | `tree_source` | `pr-head`, `folder`, or null when the solution was not built. |
 | `working_branch` | The branch of the workdir after prepare. |
 | `pr` | The content of `solution/pr.json`, or null. |
@@ -384,7 +399,9 @@ what to do: `ARM_VOID: <arm> <reason>: ...` for an arm-check reason, and
 `RUN_VOID: <task> <arm> <reason>: ...` for the other reasons.
 
 After the `RUN:` line, the command prints `SKILLS_CALLED: <task> <arm> <names>`, or
-`none` when the session called no skill.
+`none` when the session called no skill. Then it prints `RUN_RESULTS: <task> <arm> <n>`,
+the number of run-result envelopes, and, when the list is not empty,
+`HOME_SKILL_REFS: <task> <arm> <n> (...)`.
 
 ### The dry run
 
