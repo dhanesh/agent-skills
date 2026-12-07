@@ -314,6 +314,7 @@ The command exits 0 when it writes `run.json`, also for a void run.
 | `budget_usd` | The session budget. |
 | `session_id` | The session id. |
 | `init_skills` | The skill list of the first init event, or null. |
+| `skills_called` | The skill names of every `Skill` tool call in the session's transcripts, in order, subagents included. `[]` when the session called no skill. A skill that is loaded but not called does not help, so this field shows whether an arm's skills ran at all. |
 | `tree_source` | `pr-head`, `folder`, or null when the solution was not built. |
 | `working_branch` | The branch of the workdir after prepare. |
 | `pr` | The content of `solution/pr.json`, or null. |
@@ -353,6 +354,9 @@ When a run has more than one reason, the first one in this order wins:
 For each void run, the command prints a line on stderr that names the reason and says
 what to do: `ARM_VOID: <arm> <reason>: ...` for an arm-check reason, and
 `RUN_VOID: <task> <arm> <reason>: ...` for the other reasons.
+
+After the `RUN:` line, the command prints `SKILLS_CALLED: <task> <arm> <names>`, or
+`none` when the session called no skill.
 
 ### The dry run
 

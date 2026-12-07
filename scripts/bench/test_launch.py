@@ -380,6 +380,26 @@ class Launch(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(self.record(out)["auth"], "api-key")
 
+    def test_skills_called_in_order_across_calls(self):
+        self.write_script([
+            {"text": "Which JSON shape do you want?", "total_cost_usd": 0.1,
+             "skill_calls": ["spec-first-planning"]},
+            {"text": "DONE", "total_cost_usd": 0.1,
+             "skill_calls": ["factory-conductor", "spec-first-planning"]}])
+        out, proc = self.run_t1("called")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(self.record(out)["skills_called"],
+                         ["spec-first-planning", "factory-conductor", "spec-first-planning"])
+        self.assertIn("SKILLS_CALLED: t1 cand spec-first-planning factory-conductor "
+                      "spec-first-planning", proc.stdout)
+
+    def test_no_skill_called(self):
+        self.write_script([{"text": "Nothing to do.\nDONE", "total_cost_usd": 0.1}])
+        out, proc = self.run_t1("nocall")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(self.record(out)["skills_called"], [])
+        self.assertIn("SKILLS_CALLED: t1 cand none", proc.stdout)
+
     def test_real_home_changed(self):
         target = os.path.join(self.real, ".claude", "skills", "planted-skill")
         self.write_script([{"text": "DONE", "total_cost_usd": 0.1,

@@ -562,6 +562,32 @@ def build_solution(workdir, origin, pr_log, working_branch, solution, skip=(".gi
     return source, pr
 
 
+def skills_called(session_dir):
+    """The skill names of every Skill tool_use event in the session's turn files, in order.
+
+    A subagent's calls count too. A Skill event with no string `skill` input is left out."""
+    files = sorted((n for n in os.listdir(session_dir) if re.match(r"^turn-\d+\.jsonl$", n)),
+                   key=lambda n: int(n[5:-6]))
+    names = []
+    for name in files:
+        with open(os.path.join(session_dir, name), encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(event, dict) or event.get("type") != "assistant":
+                    continue
+                content = (event.get("message") or {}).get("content")
+                for item in content if isinstance(content, list) else []:
+                    if isinstance(item, dict) and item.get("type") == "tool_use" and \
+                            item.get("name") == "Skill":
+                        skill = (item.get("input") or {}).get("skill")
+                        if isinstance(skill, str) and skill:
+                            names.append(skill)
+    return names
+
+
 def salvage_session(session, session_dir, session_id, exc):
     """A session result for a session that stopped on an OSError (void session-error).
 
@@ -720,6 +746,7 @@ def run(args):
         outcome = round(outcome, 4)
 
     arm_void = isolate.check_arm(result["init_skills"], staged)
+    called = skills_called(session_dir)
     voids = [result["void"], arm_void, VOID_REAL_HOME if before != after else None,
              VOID_CHECK_ERROR if check_failed else None]
     void = next((v for v in voids if v), None)
@@ -734,7 +761,8 @@ def run(args):
         "gate_floor": spec["gate_floor"], "calls": result["calls"],
         "cost_usd": result["cost_usd"], "tokens": result["tokens"],
         "budget_usd": args.max_budget_usd, "session_id": result["session_id"],
-        "init_skills": result["init_skills"], "tree_source": tree_source,
+        "init_skills": result["init_skills"], "skills_called": called,
+        "tree_source": tree_source,
         "working_branch": working_branch, "pr": pr, "void": void,
     }
     with open(os.path.join(out, "run.json"), "w", encoding="utf-8") as fh:
@@ -757,6 +785,7 @@ def run(args):
     print("RUN: %s outcome=%s end=%s replies=%d cost=%s void=%s %s" % (
         tag, fmt_number(outcome), result["end"], result["replies"],
         fmt_number(result["cost_usd"]), void or "no", out))
+    print("SKILLS_CALLED: %s %s" % (tag, " ".join(called) or "none"))
     return 0
 
 
