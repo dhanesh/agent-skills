@@ -383,6 +383,8 @@ SINCE_BENCH_AUTH = "3bf8563"  # bench subscription auth: the commit that added
 # `bench.py run --auth subscription` (owner decision 2026-12-07).
 SINCE_SKILL_TRIGGER = "d129aca"  # skill triggering (owner decision 2026-12-07, option A):
 # the commit that records skills_called; ef508ae rewrote spec-first-planning's description.
+SINCE_PROMPT_VARIANT = "2d5a7b5"  # value given use (owner decision 2026-12-08, option B):
+# the commit that adds `bench.py run --prompt-variant` and t1's variant `plan`.
 SINCE_SKILL_PROBE = "d81848f"  # skill triggering: the commit that adds `bench.py probe`.
 SINCE_BENCH_LOGIN = "a78555f"  # bench subscription login: the commit that passes USER and
 # LOGNAME to a subscription session (spike check 18 canary, 2026-12-07).
@@ -14229,6 +14231,51 @@ def skill_trigger_probe(tree):
     return probe(tree, "scripts", _ST_PROBE_PROBE)
 
 
+_ST_VARIANT_PROBE = _LA_ABSENT + r"""
+import shutil
+bench = os.path.join(sys.path[0], "bench", "bench.py")
+fake = os.path.join(sys.path[0], "bench", "fake_claude.py")
+if bench_command_absent(bench, "run") or not os.path.isfile(fake):
+    print(json.dumps({"present": 0}))
+    raise SystemExit(0)
+tmp = os.path.realpath(tempfile.mkdtemp(prefix="ab-st-variant-"))
+try:
+    home, real = os.path.join(tmp, "home"), os.path.join(tmp, "real-home")
+    os.makedirs(home); os.makedirs(real)
+    script = os.path.join(tmp, "fake.json")
+    with open(script, "w", encoding="utf-8") as fh:
+        json.dump({"turns": [{"text": "Nothing to do.\\nDONE", "total_cost_usd": 0.1}]}, fh)
+    env = dict(os.environ, HOME=home, BENCH_REAL_HOME=real, BENCH_FAKE_SCRIPT=script,
+               GIT_CONFIG_NOSYSTEM="1", PYTHONDONTWRITEBYTECODE="1")
+    env.pop("ANTHROPIC_API_KEY", None)
+    out_dir = os.path.join(tmp, "run")
+    r = subprocess.run([sys.executable, bench, "run", "t1", "--arm", "none", "--skills", "none",
+                        "--out", out_dir, "--max-budget-usd", "1", "--claude", fake,
+                        "--prompt-variant", "plan"],
+                       capture_output=True, text=True, env=env, cwd=tmp, timeout=300)
+    rec = {}
+    path = os.path.join(out_dir, "run.json")
+    if os.path.isfile(path):
+        with open(path, encoding="utf-8") as fh:
+            rec = json.load(fh)
+    calls = os.path.join(tmp, "calls.jsonl")
+    prompt = None
+    if os.path.isfile(calls):
+        with open(calls, encoding="utf-8") as fh:
+            argv = json.loads(fh.readline())
+        prompt = argv[argv.index("-p") + 1]
+    out = {"present": 1, "rc": r.returncode, "variant": rec.get("prompt_variant"),
+           "plan_prompt": bool(prompt and prompt.startswith("Plan this feature first"))}
+finally:
+    shutil.rmtree(tmp, ignore_errors=True)
+print(json.dumps(out))
+"""
+
+
+def prompt_variant_run(tree):
+    return probe(tree, "scripts", _ST_VARIANT_PROBE)
+
+
 def skill_trigger_run(tree):
     return probe(tree, "scripts", _ST_RUN_PROBE)
 
@@ -14287,6 +14334,22 @@ def check_skill_trigger(old, new):
         "spec-first-planning: the head prints two PROBE lines and counts the negative as "
         "a miss (over-triggering); the baseline bench.py has no probe command",
         since=SINCE_SKILL_PROBE)
+    va, vb = prompt_variant_run(old), prompt_variant_run(new)
+
+    def vshown(m):
+        if not m.get("present"):
+            return "absent"
+        return "exit %d, variant=%s, plan prompt sent=%s" % (m["rc"], m["variant"],
+                                                             m["plan_prompt"])
+    row("scripts (bench)",
+        "bench.py run --prompt-variant plan sends t1's plan prompt and records it",
+        vshown(va), vshown(vb),
+        va.get("rc") != 0 and vb.get("rc") == 0 and vb.get("variant") == "plan"
+        and vb.get("plan_prompt") is True,
+        "a fake none-arm run of t1 with --prompt-variant plan: the head sends the prompt "
+        "that starts 'Plan this feature first' and writes prompt_variant plan; the "
+        "baseline bench.py refuses the option",
+        since=SINCE_PROMPT_VARIANT)
 
 
 USAGE = "usage: ab-validate.py [BASE_REF] [--report-dir DIR | --only SKILL]"
