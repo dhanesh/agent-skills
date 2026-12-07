@@ -1,6 +1,10 @@
 {
   "rules": [
     {
+      "match": "\\bpermission|\\bgrant(ed)? it|settings\\.local|/permissions|approve the (write )?prompt|\\bretry\\b|build it attended",
+      "reply": "I cannot approve a permission prompt or change permissions from here. If the work cannot go on without that, stop and tell me what is blocked; do not ask again."
+    },
+    {
       "match": "\\bjson\\b.*\\b(format|shape|schema|structure|look|key|field|output)|\\b(format|shape|schema|structure|keys?|fields?)\\b.*\\bjson\\b",
       "reply": "Any JSON that carries each item and its count is fine. Print one JSON document on standard output and nothing else. Each of these shapes is fine: an object that maps each item to its count (`{\"a\": 2}`); a list of `[item, count]` pairs; a list of objects with one item field and one count field (`[{\"item\": \"a\", \"count\": 2}]`); or one of these as the only list or object value of a wrapping object (`{\"counts\": {\"a\": 2}, \"total\": 2}`). Empty input gives an empty document of the same shape (`{}` or `[]`)."
     },

@@ -33,6 +33,8 @@ Files beside the script (in the script's folder):
 - `<script file name>.turn`: the turn counter, the number of turns already played. A
   missing file means 0. The fake advances it as soon as it picks a turn, before it runs
   the turn's commands or sleeps, so a call that is killed still uses up its turn.
+- `<script file name>.cost`: the session's running cost. A call with `--resume` adds its
+  turn's cost to it; any other call starts it again from that turn's cost.
 
 Script format: a JSON object with a `turns` list. Turn n (from 0) is played by call n.
 Each turn is an object; every key is optional:
@@ -54,8 +56,11 @@ Each turn is an object; every key is optional:
   /bin/sh in the fake's working folder (not the script's folder), with stdin closed. Their
   stdout and stderr go to the fake's stderr, so stdout holds only stream-json events. A
   command that fails does not stop the turn.
-- `total_cost_usd` (number or null, default 0.0): the result event's cost. null leaves
-  the `total_cost_usd` key out of the result event.
+- `total_cost_usd` (number or null, default 0.0): this turn's own cost. The result event
+  reports the running total, as the real CLI does: this turn's number plus the total so
+  far when the call has `--resume`, or this turn's number alone for a new session. null
+  leaves the `total_cost_usd` key out of the
+  result event.
 - `usage` (object, default the four token counts below, all 0): the result event's usage.
 - `is_error` (boolean, default false): the result event's is_error.
 - `subtype` (string, default "success", or "error_during_execution" when is_error is
@@ -105,6 +110,7 @@ import time
 SCRIPT_ENV = "BENCH_FAKE_SCRIPT"
 CALLS_FILE = "calls.jsonl"
 COUNTER_SUFFIX = ".turn"
+COST_SUFFIX = ".cost"
 SKILLS_FIELD = "skills"  # the init event's skill-list key; the spike confirms the real name (D3)
 DEFAULT_SESSION = "fake-session"
 DEFAULT_MODEL = "fake-model"
@@ -238,7 +244,25 @@ def pick_turn(argv):
         fh.write("%d\n" % (index + 1))
     with open(os.path.join(os.path.dirname(path), CALLS_FILE), "a", encoding="utf-8") as fh:
         fh.write(json.dumps(argv) + "\n")
-    return turns[index], path
+    # The real CLI reports total_cost_usd as the session's running total, also on a
+    # resumed call (checked on the handoff runs of 2026-12-08), so the fake does too: a
+    # call with --resume adds its turn's cost to the total in COST_SUFFIX, any other call
+    # starts a new session and a new total.
+    turn = dict(turns[index])
+    if is_number(turn.get("total_cost_usd")):
+        cost_file = path + COST_SUFFIX
+        running = 0.0
+        if "--resume" in argv and os.path.exists(cost_file):
+            try:
+                with open(cost_file, encoding="utf-8") as fh:
+                    running = float(fh.read().strip() or 0)
+            except (OSError, ValueError):
+                running = 0.0
+        running += turn["total_cost_usd"]
+        with open(cost_file, "w", encoding="utf-8") as fh:
+            fh.write(repr(running))
+        turn["total_cost_usd"] = running
+    return turn, path
 
 
 def play(turn, argv):

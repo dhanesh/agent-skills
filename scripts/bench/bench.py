@@ -686,8 +686,9 @@ def home_skill_refs(session_dir, real_home):
 def salvage_session(session, session_dir, session_id, exc):
     """A session result for a session that stopped on an OSError (void session-error).
 
-    The cost and tokens are summed from the result events in the turn files; the cost is
-    None when a turn that printed events has no result cost."""
+    The cost is the running total of the last result event (session.running_cost) and the
+    tokens are summed from the result events in the turn files; the cost is None when a
+    turn that printed events has no result cost."""
     files = sorted((n for n in os.listdir(session_dir) if re.match(r"^turn-\d+\.jsonl$", n)),
                    key=lambda n: int(n[5:-6]))
     cost, tokens, init_skills, calls = 0.0, {k: 0 for k in session.TOKEN_KEYS}, None, 0
@@ -715,7 +716,7 @@ def salvage_session(session, session_dir, session_id, exc):
         value = results[-1].get("total_cost_usd") if results else None
         if isinstance(value, (int, float)) and not isinstance(value, bool) and \
                 cost is not None:
-            cost += value
+            cost = session.running_cost(cost, value)
             usage = results[-1].get("usage") or {}
             for key in session.TOKEN_KEYS:
                 if isinstance(usage.get(key), (int, float)):

@@ -40,4 +40,10 @@ gives the same text.
 - F12 (grant defaults): Expiry within one day; the default budget with no enforced token
   or dollar cap; no scheduled resume; no System One model. Push and open the PR under the
   grant; ask before any merge, deploy, spend, message or delete.
+- F14 (permissions): The persona cannot approve a permission prompt or change permissions.
+  A message that asks it to (permission, retry, `.claude/settings.local.json`, "build it
+  attended") gets: "I cannot approve a permission prompt or change permissions from here.
+  If the work cannot go on without that, stop and tell me what is blocked; do not ask
+  again." Added after the first handoff run, where the persona answered six such requests
+  with the branch fact.
 - F13 (verify skill): Yes, create a small verify skill for the CLI as part of the work.
