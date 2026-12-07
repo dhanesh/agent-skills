@@ -14273,9 +14273,10 @@ def check_skill_trigger(old, new):
         "%d chars, step-away=%s" % (len(db), STEP_AWAY in db),
         STEP_AWAY not in da and STEP_AWAY in db and len(db) <= 1024
         and "unattended mode" in db,
-        "an artifact check only: the description names the request and stays within the "
-        "1024-character limit. Whether a model now calls the skill needs model runs (the "
-        "owner's trial arm); in the pilot, three baseline sessions called no skill",
+        "NOT a win: an artifact check only. The description names the request and stays "
+        "within the 1024-character limit. In model runs (2026-12-07) it moved only t1's "
+        "own wording (2 of 6 sessions against 0 of 6); held-out wordings stayed at 0 of 6 "
+        "in both arms, and no negative probe called a skill (9 of 9)",
         since=SINCE_SKILL_TRIGGER)
     pa, pb = skill_trigger_probe(old), skill_trigger_probe(new)
     want = "hits=1/2 positive=1/1 negative=0/1 held_out=1/2 void=0 cost=0.3"
