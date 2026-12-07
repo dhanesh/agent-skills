@@ -39,7 +39,8 @@ session_env(home, shims_dir, pr_log, environ=None, auth=AUTH_API_KEY, real_home=
       owner's own `claude` login, so ANTHROPIC_API_KEY is left out (in print mode a key
       wins over the login). HOME and CLAUDE_CONFIG_DIR follow SUBSCRIPTION_LOGIN, the one
       place the spike corrects: now HOME is `real_home` and CLAUDE_CONFIG_DIR is not set,
-      the pair that an Agent SDK project on this machine uses. GIT_CONFIG_GLOBAL is
+      the pair that an Agent SDK project on this machine uses. USER and LOGNAME are
+      copied when set (LOGIN_VARS): the macOS Keychain lookup needs them. GIT_CONFIG_GLOBAL is
       `<home>/.gitconfig`, so the agent's commits keep the bench identity. `real_home` is
       required in this mode.
 
@@ -96,6 +97,10 @@ AUTH_MODES = (AUTH_API_KEY, AUTH_SUBSCRIPTION)
 # CLAUDE_CONFIG_DIR (even to the real folder) can make the CLI look up another Keychain
 # entry. The spike checks the pair with `claude auth status` and corrects it here only.
 SUBSCRIPTION_LOGIN = {"home": "real", "config_dir": None}
+# Variables the subscription mode also copies when set. On macOS the CLI finds the login in
+# the Keychain by the user name: without USER, `claude auth status` says loggedIn false
+# (spike check 18, 2026-12-07). The api-key mode does not copy them.
+LOGIN_VARS = ("USER", "LOGNAME")
 # Variables copied from the caller's environment when they are set (D7). PATH is built.
 ALLOWLIST = ("LANG", "LC_ALL", "TERM", "TMPDIR", KEY_VAR)
 VOID_ARM_MISMATCH = "arm-mismatch"
@@ -170,6 +175,7 @@ def session_env(home, shims_dir, pr_log, environ=None, auth=AUTH_API_KEY, real_h
             raise IsolateError("ISOLATE_ERROR: the subscription mode needs the real home; "
                                "set HOME (or BENCH_REAL_HOME for a test)")
         env.pop(KEY_VAR, None)
+        env.update({name: src[name] for name in LOGIN_VARS if src.get(name)})
         env["HOME"] = real_home if SUBSCRIPTION_LOGIN["home"] == "real" else home
         if SUBSCRIPTION_LOGIN["config_dir"] is not None:
             env["CLAUDE_CONFIG_DIR"] = SUBSCRIPTION_LOGIN["config_dir"]

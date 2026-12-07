@@ -381,6 +381,8 @@ SINCE_LAUNCHER = "afd8a4f"  # launcher run: its spec commit, the first commit th
 # comes after it.
 SINCE_BENCH_AUTH = "3bf8563"  # bench subscription auth: the commit that added
 # `bench.py run --auth subscription` (owner decision 2026-12-07).
+SINCE_BENCH_LOGIN = "a78555f"  # bench subscription login: the commit that passes USER and
+# LOGNAME to a subscription session (spike check 18 canary, 2026-12-07).
 
 
 def _git_out(*args):
@@ -14092,7 +14094,7 @@ def bench_auth_dry_run(tree):
         os.makedirs(home)
         planted = "ab-planted-not-a-key"
         env = dict(os.environ, HOME=home, BENCH_REAL_HOME=home, ANTHROPIC_API_KEY=planted,
-                   PYTHONDONTWRITEBYTECODE="1")
+                   PYTHONDONTWRITEBYTECODE="1", USER="ab-user", LOGNAME="ab-user")
         proc = subprocess.run(
             [sys.executable, bench, "run", "t1", "--arm", "none", "--skills", "none",
              "--out", os.path.join(tmp, "out"), "--max-budget-usd", "1", "--dry-run",
@@ -14128,6 +14130,17 @@ def check_bench_auth(old, new):
         "The head exits 0 and its session env names have no key and no CLAUDE_CONFIG_DIR, "
         "but have GIT_CONFIG_GLOBAL; the baseline bench.py has no --auth option",
         since=SINCE_BENCH_AUTH)
+    login = [n for n in ("USER", "LOGNAME") if n in b.get("names", [])]
+    row("scripts (bench auth)",
+        "bench.py run --auth subscription passes USER and LOGNAME for the Keychain login",
+        " ".join(n for n in ("USER", "LOGNAME") if n in a.get("names", [])) or "neither",
+        " ".join(login) or "neither",
+        b.get("rc") == 0 and login == ["USER", "LOGNAME"]
+        and not any(n in a.get("names", []) for n in ("USER", "LOGNAME")),
+        "the same dry run with USER and LOGNAME set in the caller. The head's session env "
+        "names have both, so the macOS Keychain lookup finds the owner's login; the "
+        "baseline has neither, and its canary said 'Not logged in'",
+        since=SINCE_BENCH_LOGIN)
 
 
 USAGE = "usage: ab-validate.py [BASE_REF] [--report-dir DIR | --only SKILL]"
