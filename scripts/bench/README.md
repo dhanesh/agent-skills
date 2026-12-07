@@ -207,7 +207,7 @@ The command refuses a bad option with exit 2 and an error that names the option.
 
 The owner chose this mode on 2026-12-07, so that the benchmark can use a Claude
 subscription with no API key and no `claude setup-token`. An Agent SDK project on this
-machine uses the same method. `--auth subscription` changes four things:
+machine uses the same method. `--auth subscription` changes five things:
 
 1. The session gets the real HOME, and `CLAUDE_CONFIG_DIR` is not set, so the `claude`
    program finds the owner's login. The pair is in the `SUBSCRIPTION_LOGIN` constant in
@@ -220,6 +220,10 @@ machine uses the same method. `--auth subscription` changes four things:
    the skills, and a folder-source tree leaves out `.claude`.
 4. `GIT_CONFIG_GLOBAL` is `home/.gitconfig`, so the agent's commits keep the bench
    identity and not the owner's.
+5. `USER` and `LOGNAME` are passed to the session when they are set (the `LOGIN_VARS`
+   constant in `isolate.py`). On macOS the `claude` program finds the login in the
+   Keychain by the user name. Without `USER`, the session says "Not logged in". The first
+   canary (2026-12-07) found this. The `api-key` mode does not pass them.
 
 The command adds no flag: `--setting-sources project` and `--strict-mcp-config` are in
 every call. The hidden checks always run with the isolated home and no key. `run.json`
@@ -441,6 +445,8 @@ For `--auth subscription`, also do these checks. Checks 16 and 17 start no model
     `CLAUDE_CONFIG_DIR`. Make sure that it shows the subscription login. If it does not,
     correct `SUBSCRIPTION_LOGIN` in `isolate.py`.
 18. The canary: run the none arm first. Its init skill list must hold no factory skill.
+    The session must also log in: "Not logged in" means that the login variables are
+    missing (see item 5 of "The subscription mode").
     If it holds one, the owner's user skills load under `--setting-sources project`, and
     the arms are not isolated. Stop and do not run a pass.
 19. In the none arm, ask the session what instructions and hooks it has. Make sure that

@@ -153,6 +153,24 @@ class Isolate(unittest.TestCase):
         self.assertEqual(env["LANG"], "C")
         self.assertEqual(env["BENCH_PR_LOG"], "/p")
 
+    def test_subscription_env_keeps_the_login_user(self):
+        # Spike check 18: without USER the macOS Keychain lookup fails ("Not logged in").
+        caller = {"PATH": "/usr/bin", "USER": "owner", "LOGNAME": "owner"}
+        env = isolate.session_env("/h", "/s", "/p", caller, auth="subscription",
+                                  real_home=self.real)
+        self.assertEqual(env["USER"], "owner")
+        self.assertEqual(env["LOGNAME"], "owner")
+        bare = isolate.session_env("/h", "/s", "/p", {"PATH": "/usr/bin"},
+                                   auth="subscription", real_home=self.real)
+        self.assertNotIn("USER", bare)
+        self.assertNotIn("LOGNAME", bare)
+
+    def test_api_key_env_leaves_out_the_login_user(self):
+        caller = {"PATH": "/usr/bin", "USER": "owner", "LOGNAME": "owner"}
+        env = isolate.session_env("/h", "/s", "/p", caller)
+        self.assertNotIn("USER", env)
+        self.assertNotIn("LOGNAME", env)
+
     def test_subscription_env_needs_real_home(self):
         with self.assertRaises(isolate.IsolateError) as ctx:
             isolate.session_env("/h", "/s", "/p", {}, auth="subscription")

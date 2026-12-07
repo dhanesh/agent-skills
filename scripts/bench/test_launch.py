@@ -66,7 +66,8 @@ class Launch(unittest.TestCase):
         self.script = os.path.join(self.scripts, "fake.json")
         self.env = dict(os.environ, HOME=self.home, BENCH_REAL_HOME=self.real,
                         GIT_CONFIG_NOSYSTEM="1", PYTHONDONTWRITEBYTECODE="1",
-                        BENCH_FAKE_SCRIPT=self.script, ANTHROPIC_API_KEY=PLANTED)
+                        BENCH_FAKE_SCRIPT=self.script, ANTHROPIC_API_KEY=PLANTED,
+                        USER="bench-owner", LOGNAME="bench-owner")
         with open(os.path.join(T1, "good", "pr.json"), encoding="utf-8") as fh:
             self.good_body = json.load(fh)["body"]
         self.body_file = os.path.join(self.tmp, "body.md")
@@ -329,6 +330,9 @@ class Launch(unittest.TestCase):
         self.assertEqual(dump["HOME"], self.real)
         self.assertNotIn("ANTHROPIC_API_KEY", dump)
         self.assertNotIn("CLAUDE_CONFIG_DIR", dump)
+        # The Keychain lookup needs the user name (spike check 18).
+        self.assertEqual(dump["USER"], "bench-owner")
+        self.assertEqual(dump["LOGNAME"], "bench-owner")
         self.assertEqual(dump["GIT_CONFIG_GLOBAL"], os.path.join(out, "home", ".gitconfig"))
         # The PR commit has the bench identity and no skills.
         work = os.path.join(out, "work")
