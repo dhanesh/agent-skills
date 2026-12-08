@@ -54,6 +54,8 @@ flowchart LR
 
 An arrow from A to B means A sends work or data to B. `==>` contract envelope, `-->` required, `--o` handoff (you start the next skill), `-.->` optional (only when installed). The map of all skills is in the [root README](../README.md#how-the-skills-fit-together).
 <!-- skill-graph:end -->
+**2.16.0.** The description names the request to build a change while the user is away ("ask me what you need first, then I'll step away"), and routes it to the unattended mode. In the first benchmark pilot (2026-12-07), three sessions with this skill loaded got that request, and none called the skill. To make room under the 1024-character limit, the description lost "fuzzy" and "complements, not replaces, heavier PRD workflows", and its tool list is shorter. The body does not change.
+
 **2.15.0.** The planned-code note and the rule test:
 
 - **The planned-code note.** Under `--unattended`, the lint CLI prints one `NOTE:` line for a decision with no `[checked: <argv>]` hint that cites, in backticks, a code-shaped name that no tracked code holds yet and that a requirement of the same spec names. The line names the decision, the names and the requirements. It says that once one name is built, the checked rule fails the decision, so add a checked command that holds after the merge, or write the names without backticks. The note is not a FAIL and not a survey line. A name gets the note or the checked rule's FAIL, never both.

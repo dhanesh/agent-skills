@@ -34,6 +34,8 @@ drive_session(program, prompt, *, workdir, out_dir, answers, allowed_tools, mode
     - `env`: the program's whole environment (from isolate.session_env), passed as given.
     - `turn_timeout`: the seconds one call may run before it is killed (D14).
     - `session_id`: the session id; a new uuid4 when None.
+    - `max_calls`: None (no cap, the run command), or a whole number of 1 or more. A
+      probe passes 1. See rule 11 below.
 
     The first call gets the prompt and the session-id flag; every later call gets the
     scripted user's reply and the resume flag with the same id. Every call gets the fixed
@@ -56,14 +58,15 @@ drive_session(program, prompt, *, workdir, out_dir, answers, allowed_tools, mode
     8. the last non-empty line of the result text is `DONE` -> end `done`
     9. MAX_REPLIES replies were already sent -> end `reply-cap`
     10. less than MIN_LEFT_USD of the budget is left -> end `budget` (no next call)
-    11. otherwise the scripted user replies and the session resumes.
+    11. `max_calls` calls were made -> end `call-cap` (not void, no reply sent)
+    12. otherwise the scripted user replies and the session resumes.
 
     The `budget` end is graded, not void (D6). Before the first call, a budget below
     MIN_LEFT_USD ends the session with end `budget` and no call.
 
     Returns a JSON-ready dict:
 
-    - `end`: `done`, `reply-cap`, `budget` or `error` (ENDS).
+    - `end`: `done`, `reply-cap`, `budget`, `error` or `call-cap` (ENDS).
     - `void`: None, or for an `error` end `turn-timeout`, `session-error`, `no-result` or
       `no-cost` (VOIDS).
     - `replies`: the number of replies sent; `reply_texts`: their texts in order.
@@ -147,7 +150,8 @@ DEFAULT_TURN_TIMEOUT = 5400
 BUDGET_DIGITS = 4
 
 END_DONE, END_REPLY_CAP, END_BUDGET, END_ERROR = "done", "reply-cap", "budget", "error"
-ENDS = (END_DONE, END_REPLY_CAP, END_BUDGET, END_ERROR)
+END_CALL_CAP = "call-cap"
+ENDS = (END_DONE, END_REPLY_CAP, END_BUDGET, END_ERROR, END_CALL_CAP)
 VOID_TIMEOUT, VOID_SESSION_ERROR = "turn-timeout", "session-error"
 VOID_NO_RESULT, VOID_NO_COST = "no-result", "no-cost"
 VOIDS = (VOID_TIMEOUT, VOID_SESSION_ERROR, VOID_NO_RESULT, VOID_NO_COST)
@@ -264,9 +268,14 @@ def _number(value):
 
 
 def drive_session(program, prompt, *, workdir, out_dir, answers, allowed_tools, model,
-                  budget, env, turn_timeout=DEFAULT_TURN_TIMEOUT, session_id=None):
+                  budget, env, turn_timeout=DEFAULT_TURN_TIMEOUT, session_id=None,
+                  max_calls=None):
     """Drive one session; see the module docstring for the inputs, the rules and the result."""
     _check_inputs(workdir, out_dir, allowed_tools, budget, turn_timeout)
+    if max_calls is not None and (isinstance(max_calls, bool) or not isinstance(max_calls, int)
+                                  or max_calls < 1):
+        raise SessionError("max_calls %r is not a whole number of 1 or more; pass None for "
+                           "no cap" % (max_calls,))
     try:
         rules = scripted_user.load_rules(answers)
     except scripted_user.InputError as exc:
@@ -349,6 +358,9 @@ def drive_session(program, prompt, *, workdir, out_dir, answers, allowed_tools, 
             return finish(END_BUDGET, None, "%s USD left of %s after call %d, below %s"
                           % (budget_arg(budget - state["cost_usd"]), budget, n,
                              MIN_LEFT_USD))
+        if max_calls is not None and n >= max_calls:
+            return finish(END_CALL_CAP, None, "call %d reached the call cap %d"
+                          % (n, max_calls))
         text = scripted_user.reply(message, rules)
         state["replies"] += 1
         state["reply_texts"].append(text)

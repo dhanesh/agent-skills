@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Tests for `scripts/bench/bench.py run` (stdlib only, offline; spec R5, AC5).
+"""Tests for `scripts/bench/bench.py run` and `probe` (stdlib only, offline; spec R5, AC5;
+skill-trigger spec R3, R4).
 
 No test runs the real `claude`: every run passes `--claude` with fake_claude.py (B2), and
 the dry run starts nothing. Every scratch folder is made with tempfile outside the
@@ -380,6 +381,26 @@ class Launch(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(self.record(out)["auth"], "api-key")
 
+    def test_skills_called_in_order_across_calls(self):
+        self.write_script([
+            {"text": "Which JSON shape do you want?", "total_cost_usd": 0.1,
+             "skill_calls": ["spec-first-planning"]},
+            {"text": "DONE", "total_cost_usd": 0.1,
+             "skill_calls": ["factory-conductor", "spec-first-planning"]}])
+        out, proc = self.run_t1("called")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(self.record(out)["skills_called"],
+                         ["spec-first-planning", "factory-conductor", "spec-first-planning"])
+        self.assertIn("SKILLS_CALLED: t1 cand spec-first-planning factory-conductor "
+                      "spec-first-planning", proc.stdout)
+
+    def test_no_skill_called(self):
+        self.write_script([{"text": "Nothing to do.\nDONE", "total_cost_usd": 0.1}])
+        out, proc = self.run_t1("nocall")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(self.record(out)["skills_called"], [])
+        self.assertIn("SKILLS_CALLED: t1 cand none", proc.stdout)
+
     def test_real_home_changed(self):
         target = os.path.join(self.real, ".claude", "skills", "planted-skill")
         self.write_script([{"text": "DONE", "total_cost_usd": 0.1,
@@ -518,6 +539,104 @@ class Launch(unittest.TestCase):
         self.assertEqual(argv[argv.index("--model") + 1], "m-1")
         self.assertFalse(os.path.exists(out))
         self.assertEqual(self.calls(), [])
+
+
+class Probe(unittest.TestCase):
+    """`bench.py probe`: one capped call per probe, hits per probe and per group."""
+
+    # The run tests' scratch setup, without inheriting (and rerunning) the run tests.
+    setUp, tearDown = Launch.setUp, Launch.tearDown
+    write_script, calls = Launch.write_script, Launch.calls
+
+    def write_probes(self, probes, task="t1"):
+        path = os.path.join(self.tmp, "probes.json")
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump({"task": task, "probes": probes}, fh)
+        return path
+
+    def run_probe(self, probes_file, name="p", repeat=None, skills=None, extra=()):
+        out = os.path.join(self.tmp, "probes", name)
+        argv = [sys.executable, BENCH, "probe", probes_file, "--arm", "trial", "--skills",
+                skills or STAGE["dir"], "--out", out, "--max-budget-usd", "1",
+                "--claude", FAKE] + (["--repeat", str(repeat)] if repeat else []) + list(extra)
+        return out, subprocess.run(argv, capture_output=True, text=True, env=self.env,
+                                   timeout=300)
+
+    PROBES = [
+        {"id": "p-a", "held_out": False, "expect": "spec-first-planning", "prompt": "Add X."},
+        {"id": "n-a", "held_out": True, "expect": "none", "prompt": "What does it do?"}]
+
+    def test_hits_per_probe_and_group(self):
+        self.write_script([
+            {"text": "Which JSON shape do you want?", "total_cost_usd": 0.2,
+             "skill_calls": ["spec-first-planning"]},
+            {"text": "It counts lines.", "total_cost_usd": 0.1,
+             "skill_calls": ["spec-first-planning"]}])
+        out, proc = self.run_probe(self.write_probes(self.PROBES))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("PROBE: t1 trial p-a-1 expect=spec-first-planning "
+                      "called=spec-first-planning hit=yes void=no cost=0.2", proc.stdout)
+        self.assertIn("PROBE: t1 trial n-a-1 expect=none called=spec-first-planning hit=no "
+                      "void=no cost=0.1", proc.stdout)
+        self.assertIn("PROBES: trial hits=1/2 positive=1/1 negative=0/1 held_out=0/1 "
+                      "tuned=1/1 void=0 cost=0.3", proc.stdout)
+        with open(os.path.join(out, "p-a-1", "probe.json"), encoding="utf-8") as fh:
+            rec = json.load(fh)
+        self.assertEqual((rec["hit"], rec["end"], rec["held_out"], rec["skills_called"]),
+                         (True, "call-cap", False, ["spec-first-planning"]))
+        # One call per probe: no scripted reply, no resume.
+        self.assertEqual(len(self.calls()), 2)
+        self.assertEqual(sorted(os.listdir(os.path.join(out, "p-a-1", "session"))),
+                         ["mcp-config.json", "turn-1.jsonl", "turn-1.stderr"])
+
+    def test_negative_hit_ignores_built_in_skills(self):
+        self.write_script([{"text": "Done.", "total_cost_usd": 0.1, "skill_calls": ["debug"]}])
+        _, proc = self.run_probe(self.write_probes(self.PROBES[1:]))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("called=debug hit=yes", proc.stdout)
+
+    def test_repeat_and_void(self):
+        self.write_script([{"text": "ok", "total_cost_usd": 0.1},
+                           {"text": "boom", "total_cost_usd": 0.1, "is_error": True}])
+        out, proc = self.run_probe(self.write_probes(self.PROBES[:1]), repeat=2)
+        self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+        self.assertIn("p-a-1 expect=spec-first-planning called=none hit=no void=no",
+                      proc.stdout)
+        self.assertIn("p-a-2 expect=spec-first-planning called=none hit=- "
+                      "void=session-error", proc.stdout)
+        self.assertIn("PROBES: trial hits=0/1 positive=0/1 tuned=0/1 void=1 cost=0.2",
+                      proc.stdout)
+        self.assertTrue(os.path.isfile(os.path.join(out, "p-a-2", "probe.json")))
+
+    def test_bad_probes_files(self):
+        cases = [
+            ({"task": "t1", "probes": []}, "non-empty probes list"),
+            ({"task": "t1", "probes": [dict(self.PROBES[0], id="Bad Id")]}, "no id"),
+            ({"task": "t1", "probes": [self.PROBES[0], self.PROBES[0]]}, "repeats the id"),
+            ({"task": "t1", "probes": [dict(self.PROBES[0], expect="debug")]},
+             "give a factory skill or none"),
+            ({"task": "t1", "probes": [{k: v for k, v in self.PROBES[0].items()
+                                        if k != "held_out"}]}, "held_out true or false"),
+        ]
+        for i, (data, text) in enumerate(cases):
+            path = os.path.join(self.tmp, "bad-%d.json" % i)
+            with open(path, "w", encoding="utf-8") as fh:
+                json.dump(data, fh)
+            _, proc = self.run_probe(path, name="bad-%d" % i)
+            self.assertEqual(proc.returncode, 2, (text, proc.stderr))
+            self.assertIn(text, proc.stderr)
+        self.assertEqual(self.calls(), [])
+
+    def test_repeat_out_of_range(self):
+        _, proc = self.run_probe(self.write_probes(self.PROBES), repeat=11)
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("--repeat 11 is not 1 to 10", proc.stderr)
+
+    def test_shipped_probes_file_loads(self):
+        task, probes = bench.load_probes(os.path.join(HERE, "probes.json"))
+        self.assertEqual(task, "t1")
+        self.assertTrue(any(p["expect"] == "none" for p in probes))
+        self.assertTrue(any(p["held_out"] for p in probes if p["expect"] != "none"))
 
 
 if __name__ == "__main__":

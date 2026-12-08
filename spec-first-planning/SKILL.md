@@ -1,23 +1,22 @@
 ---
 name: spec-first-planning
 description: >-
-  Turn a fuzzy feature request into a testable spec, then into a verifier-anchored task plan —
-  every requirement a falsifiable must-statement, every task naming the check that proves it
-  done. Plans with a manifold-style loop (constrain → tension → anchor → choose): a light pass
-  by default, the full loop to convergence on request. Use when the user says "plan this
-  feature", "write a spec for X", "break this down into tasks", "what would done look like", or
-  hands over a vague idea that needs requirements before code. Opt-in unattended mode asks
-  every human decision upfront and, after the user's explicit yes, writes an autonomy-grant
-  envelope that covers only reversible work. Ships a deterministic spec linter and a spec→tasks compiler
-  that reports the requirement↔task coverage map. Not the executor — hands a skill-contract
-  task-plan envelope to the implementing session or a loop built with
-  crafting-self-prompting-loops; not a project-management tracker; complements, not replaces,
-  heavier PRD workflows.
+  Turn a feature request into a testable spec, then into a verifier-anchored task plan — every
+  requirement a falsifiable must-statement, every task naming the check that proves it done.
+  Use when the user says "plan this feature", "write a spec for X", "break this down into
+  tasks", "what would done look like", hands over a vague idea that needs requirements before
+  code, or wants a change built while they are away ("ask me what you need first, then I'll step
+  away"): that is the unattended mode, which asks every decision upfront and, after the user's
+  explicit yes, writes an autonomy-grant envelope for reversible work only. Plans with a
+  manifold-style loop (constrain → tension → anchor → choose), a light pass by default. Ships a
+  deterministic spec linter and a spec→tasks compiler with a requirement↔task coverage map. Not
+  the executor — hands a skill-contract task-plan envelope to the implementing session or a
+  crafting-self-prompting-loops loop; not a project-management tracker.
 license: MIT
 compatibility: Requires Python 3.10+ (`python3`, `python`, `py -3` or `$SKILL_PYTHON`), stdlib only, and a POSIX-like shell; fully offline, no network.
 metadata:
   author: dhanesh
-  version: "2.15.0"
+  version: "2.16.0"
   skill-contract: "1"
   tags: "planning,spec,requirements,acceptance-criteria,task-decomposition,verification,coverage"
 ---

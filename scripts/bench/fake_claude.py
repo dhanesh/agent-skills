@@ -63,6 +63,9 @@ Each turn is an object; every key is optional:
 - `skills` (list of strings or null): the init event's skill list. Without the key, the
   list is the folder names under `$CLAUDE_CONFIG_DIR/skills`. null leaves the `skills`
   key out of the init event (an init event with no skill list).
+- `skill_calls` (list of strings, default []): one assistant event per name, before the
+  commands, each with one `tool_use` item named `Skill` and the input `{"skill": name}`,
+  as the real CLI prints a skill call.
 - `no_result` (boolean, default false): true prints no result event.
 - `sleep` (number of seconds, default 0): sleep after the events are printed.
 - `exit` (integer 0-255, default 0): the exit code.
@@ -104,7 +107,7 @@ DEFAULT_MODEL = "fake-model"
 DEFAULT_USAGE = {"input_tokens": 0, "output_tokens": 0,
                  "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}
 TURN_KEYS = {"text", "commands", "total_cost_usd", "usage", "is_error", "subtype", "skills",
-             "no_result", "sleep", "exit", "session_id"}
+             "skill_calls", "no_result", "sleep", "exit", "session_id"}
 
 
 class ScriptError(Exception):
@@ -146,6 +149,8 @@ def check_turn(turn, index, path):
         ("skills", lambda v: v is None or (isinstance(v, list)
                                            and all(isinstance(s, str) for s in v)),
          "a list of strings or null"),
+        ("skill_calls", lambda v: isinstance(v, list) and all(isinstance(s, str) for s in v),
+         "a list of strings"),
         ("no_result", lambda v: isinstance(v, bool), "true or false"),
         ("sleep", lambda v: is_number(v) and v >= 0, "a number of seconds, 0 or more"),
         ("exit", lambda v: isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 255,
@@ -242,6 +247,11 @@ def play(turn, argv):
     elif turn["skills"] is not None:
         init[SKILLS_FIELD] = list(turn["skills"])
     emit(init)
+    for i, skill in enumerate(turn.get("skill_calls", [])):
+        emit({"type": "assistant", "session_id": session,
+              "message": {"role": "assistant", "content": [
+                  {"type": "tool_use", "id": "fake-skill-%d" % i, "name": "Skill",
+                   "input": {"skill": skill}}]}})
     for command in turn.get("commands", []):
         res = subprocess.run(command, shell=True, cwd=os.getcwd(), stdin=subprocess.DEVNULL,
                              stdout=sys.stderr, stderr=sys.stderr)

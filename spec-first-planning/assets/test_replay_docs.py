@@ -23,7 +23,7 @@ import installed_check  # noqa: E402
 import spec_lint  # noqa: E402
 import spec_to_tasks  # noqa: E402
 
-VERSION = "2.15.0"
+VERSION = "2.16.0"
 DOCS = (("SKILL.md",), ("README.md",), ("references", "spec-format.md"),
         ("references", "unattended.md"))
 REGISTRY_URL = ("https://github.com/dhanesh/agent-skills/blob/main/docs/skill-contract/"
