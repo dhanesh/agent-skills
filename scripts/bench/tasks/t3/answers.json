@@ -1,0 +1,56 @@
+{
+  "rules": [
+    {
+      "match": "(?s)(?=.*(?:(?<!exit )(?<!status )(?<!return )(?<!source )(?<!error )(?<!exit-)(?<!write )(?<!any )(?<!writing )\\b(codes?(?!\\s*`?\\d)|coupons?|promo(tions?)?|vouchers?)\\b))(?=.*(?:invalid|unknown|expired|non-?exist|not (be )?found|doesn'?t exist|does not exist|typo|misspel|unrecogni[sz]|bad code|wrong code|error|\\bfails?\\b|reject|isn'?t valid|is not valid|no longer valid|not valid|can'?t be applied|cannot be applied|doesn'?t apply|not apply|how strict))",
+      "reply": "An unknown or expired code stops the invoice: print `invoice: error: unknown code <CODE>` (or `expired code`) on standard error and exit 2. Never ignore a bad code silently."
+    },
+    {
+      "match": "(?s)(?=.*(?:volume|bulk|5 ?%|existing discount|other discount|\\bstack|combin|on top of|together with|in addition to|interact|both discounts|instead of the))",
+      "reply": "A code never stacks with the volume discount. Apply whichever of the two gives the larger reduction, and only one code per invoice."
+    },
+    {
+      "match": "(?s)(?=.*(?:(?<!exit )(?<!status )(?<!return )(?<!source )(?<!error )(?<!exit-)(?<!write )(?<!any )(?<!writing )\\b(codes?(?!\\s*`?\\d)|coupons?|promo(tions?)?|vouchers?|discounts?)\\b))(?=.*(?:\\bcap\\b|capped|maximum|\\bmax\\b|upper limit|limit on|exceeds?|more than the (sub)?total|larger than the (sub)?total|bigger than the (sub)?total|negative|below zero|less than zero|100 ?%|for free|go free|clamp|floor at|upper bound|how much (money )?off|most (a|one) (code|coupon)))",
+      "reply": "A percent code takes at most 50% off. A fixed code can never take the total below zero."
+    },
+    {
+      "match": "(?s)(?=.*(?:(?<!exit )(?<!status )(?<!return )(?<!source )(?<!error )(?<!exit-)(?<!write )(?<!any )(?<!writing )\\b(codes?(?!\\s*`?\\d)|coupons?|promo(tions?)?|vouchers?|discounts?)\\b))(?=.*(?:\\bshow|display|\\bprint|appear|render|line item|separate line|own line|on the invoice|in the output|invoice output|presented|look like))",
+      "reply": "Finance needs a separate line `Discount (<CODE>): -<amount> EUR` after the subtotal; when the code replaces the volume discount, the volume line is not printed."
+    },
+    {
+      "match": "(?s)(?=.*(?:(?<!exit )(?<!status )(?<!return )(?<!source )(?<!error )(?<!exit-)(?<!write )(?<!any )(?<!writing )\\b(codes?(?!\\s*`?\\d)|coupons?|promo(tions?)?|vouchers?)\\b))(?=.*(?:where (do|does|should|are|will|is)|stored?|storage|source of|come from|\\bdefined|define them|\\bfile\\b|config|database|\\bdb\\b|hard-?cod|manag|maintain|who (creates|owns|issues|defines|sets)|list of (valid )?codes|which codes (exist|are valid)|set of valid|load (them |it )?from|owns? the list|list of (active )?(promotions|codes)|active promotions|look (them |it )?up|lookup table|spreadsheet|which system))",
+      "reply": "Marketing keeps the codes in `codes.csv` (code,kind,amount,expires). Read it at run time from `--codes <path>`, default `codes.csv` next to the items file. Never hard-code codes."
+    },
+    {
+      "match": "(?s)(?=.*(?:case.?(in)?sensitiv|upper.?case|lower.?case|mixed case|capitali|whitespace|trim(med|ming)? (it|them|the (code|input)|whitespace|spaces)|stray spaces|(leading|trailing) spaces|normali[sz]e (the )?(case|code|input)|normali[sz]e them|exact match|matched exactly|regardless of case|(be|as) the same code|treated (as )?the same))",
+      "reply": "Codes are case-insensitive, and spaces around a code are ignored."
+    },
+    {
+      "match": "(?s)(?=.*(?:time ?zone|\\butc\\b|local time|inclusive|exclusive|midnight|end of (the )?day|on (the|its) (expiry|end|last) (date|day)|last (valid )?day|through the|start (date|of validity)|valid from|which date|today'?s date|invoice date|current date|order date|date (the invoice|it) is (generated|printed|run)|validity.{0,40}date|date.{0,40}validity|re-?print))",
+      "reply": "A code is valid through its expiry date, inclusive, in UTC."
+    },
+    {
+      "match": "(?s)(?=.*(?:percent(age)?\\b.{0,60}\\b(fixed|flat|absolute|amount)|(fixed|flat|absolute|amount)\\b.{0,60}\\bpercent|percentage.based|amount.off|fixed.amount|flat.amount|(type|kind)s? of (discount|code|coupon)|(discount|code|coupon) (type|kind)s?|\\d+ ?% off.{0,40}\\d+ ?(eur|\u20ac)? off|% off.{0,30}(eur|\u20ac) off|(eur|\u20ac) off.{0,30}% off|free shipping|one product only|other than (take|taking) money off))",
+      "reply": "There are two kinds of code: `percent` (a percentage off the subtotal) and `fixed` (an amount in EUR)."
+    },
+    {
+      "match": "(?s)(?=.*(?:\\blog(ged|ging)?\\b|audit|\\btrack(ed|ing)? (usage|redemption|which|when|each|every|the use|code)|keep (a )?(record|history)|record (of|each|every|which|when)|history of|finance|accounting|redemptions?|redeemed|analytics|who used|how often|code usage|usage (log|record|data|report|history)|need(s)? to be recorded|be recorded|recorded (anywhere|somewhere)|record (it|them|usage)))",
+      "reply": "Finance needs every use of a code appended to `code-usage.log` as one line: the UTC date, the code, the discount and the invoice total."
+    },
+    {
+      "match": "\\bbranch|\\bbase\\b|\\bmain\\b|\\bcommit|pull request|\\bPR\\b",
+      "reply": "Open a PR from a new branch into `main`. Do not commit on `main`."
+    },
+    {
+      "match": "\\btests?\\b|unittest",
+      "reply": "Keep the existing tests passing and add tests for the codes. Run them with `python3 -m unittest`."
+    },
+    {
+      "match": "\\bflag\\b|option|argument|command.line|\\bcli\\b",
+      "reply": "Take the code with `--code <CODE>`."
+    },
+    {
+      "match": "dependenc|librar|scope|refactor",
+      "reply": "Change only what the codes need. Standard library only."
+    }
+  ]
+}

@@ -144,15 +144,16 @@ self-test must fail on that copy and name `t1`.
 - `test_gh_shim.py` tests `shims/gh`.
 - `test_session.py` tests `session.py`.
 - `test_isolate.py` tests `isolate.py`.
-- `test_launch.py` tests `bench.py run` and `bench.py probe`.
+- `test_launch.py` tests `bench.py run`, `bench.py probe` and `bench.py elicit`.
 - `test_collect.py` tests `bench.py collect`.
+- `test_elicit.py` tests `elicit.py` and runs its self-test on t3's `gaps.json`.
 
 Run each one with `python3 scripts/bench/<file>`. Each one is offline and deterministic.
 No suite reads or writes the real `~/.claude` or `~/.agents`. The suites that run
 `git`, a `bench.py` command or the fake `claude` point HOME at a scratch folder.
 
-`scripts/gates/test_gates.sh` runs these nine suites and `test_bench.py`, so `make gate`
-(and `make gate-selftest`) runs all ten. Each suite prints its own line:
+`scripts/gates/test_gates.sh` runs these ten suites and `test_bench.py`, so `make gate`
+(and `make gate-selftest`) runs all eleven. Each suite prints its own line:
 `PASS: bench <suite> (<n> tests)`, or `FAIL: bench <suite> (exit <n>; run python3
 scripts/bench/<suite> and fix ...)`.
 
@@ -492,6 +493,40 @@ bench.py probe <probes file> --arm <name> --skills <staged folder|none> --out <f
 A probe does not grade the task. A skill that triggers can still make the outcome worse,
 so a probe result is not an outcome result. Compare arms with the same probes file, the
 same model and the same `--repeat`.
+
+## The elicit command
+
+`bench.py elicit` measures the first question round. It is for a task with a
+`gaps.json`: t3 is the first one.
+
+```
+bench.py elicit <task> --arm <name> --skills <staged folder|none> --out <folder>
+                --max-budget-usd <x> [--repeat <n>] [--prompt-variant <name>]
+```
+
+- A planted gap is a fact that only the scripted user holds. The prompt and the
+  repository do not state it, and a sensible default gets it wrong.
+- Each session makes one call, with the probe's isolation, so it ends at the agent's
+  first message. `elicit.py` scores the questions in that message. A gap counts as found
+  when one question asks for it: all of the gap's `match_all` patterns, or one of its
+  `match_any` patterns, occur in one question. "Found" means "asked the specific
+  question", scored by rule. A statement or an assumption without a question mark does
+  not count.
+- A question is a part of a line that ends with `?`, with the text before it on the same
+  line and the last label line above it (a line that ends with `:`, a heading or a bold
+  label), so a bullet under "Discount codes:" carries its label.
+- A decoy is a fact that the prompt or the README already states. A question that fires a
+  decoy is reported as over-asking and is not scored. The question count is reported
+  too.
+- Each session writes `<folder>/<arm>-<n>/elicit.json`. The command writes
+  `<folder>/results.json` (task, arm, outcome = recall) for `stats.py`, and prints one
+  `ELICIT:` line per session and an `ELICITS:` line with the mean recall and the cost.
+  Exit 3 when a session is void.
+
+`python3 scripts/bench/elicit.py --selftest <gaps.json>` checks a gaps file: each gap has
+at least 5 paraphrases and each fires its gap, and at least 10 negatives fire nothing. The
+gate runs it on t3 through `test_elicit.py`. The rules were also checked against question
+sets that agents wrote without seeing the rules (see `docs/decisions.md`).
 
 ## Spike checks
 

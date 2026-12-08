@@ -1,0 +1,129 @@
+{
+  "topics": {
+    "invalid": [
+      "hey, quick one: if somebody types a code we've never heard of, should the invoice just print at full price or should the whole run stop?",
+      "so what happens when a code has already run out: quietly ignore it, or shout at the user?",
+      "Q3 (failure case): When the supplied code does not exist among the known codes, must the program exit with a non-zero status, or continue and print the invoice without a code discount?",
+      "Q4 (failure case): For a code that exists but is past its end date, what message, if any, shall the CLI print, and should it go to stdout or stderr?",
+      "I'd propose that an unrecognised code aborts with an error and prints no invoice, so nobody gets billed at the wrong price; OK?",
+      "Default: an expired code is rejected with a warning and the invoice prints without any code discount — fine?",
+      "Given code SPRING25 and a 40 EUR order, but SPRING25 isn't in the list, should I expect exit code 1 and no invoice, or a 48.00 EUR total plus a warning?",
+      "Given code WINTER10 that ended last month and a 120 EUR order, should the output show 144.00 EUR with a note that the code has lapsed, or fail outright?"
+    ],
+    "volume": [
+      "hey, quick one: can a code stack on top of the 5% volume discount, or does the customer only get whichever one is bigger?",
+      "and if the code drags a 520 EUR order under 500, does the volume discount still kick in?",
+      "Q5 (interaction): Is the 500 EUR volume threshold evaluated against the subtotal before or after the code discount is taken off?",
+      "Q6 (ordering): When both discounts apply, in which order are they computed: volume first and then the code, or the code first and then volume?",
+      "I'd propose applying the 5% volume discount first and the code to what remains, with both allowed together; OK?",
+      "Default: the volume threshold is checked on the original subtotal, so a code can never cost the customer their volume discount — fine?",
+      "Given code SAVE10 (10% off) and a 600 EUR order, do you expect a net of 513 EUR with the two discounts compounding, or 510 EUR with 5% and 10% simply added together?",
+      "Given a flat code TENOFF worth 10 EUR and a 505 EUR order, should the 5% volume discount still apply even though 505 minus 10 is only 495?"
+    ],
+    "cap": [
+      "hey, quick one: is there a ceiling on how much a code can knock off, like nothing above 50%?",
+      "what should happen if a flat code is worth more than the whole order: zero total, or refuse it?",
+      "Q7 (bounds): Shall the system reject or clamp a percentage code whose value exceeds 100%?",
+      "Q8 (bounds): Is there a maximum absolute discount in EUR per invoice, and if so, what is the figure?",
+      "I'd propose clamping the discounted subtotal at 0.00 EUR so the invoice total and the VAT can never go negative; OK?",
+      "Default: no limit per code other than 100%, and any reduction larger than the subtotal is cut down to the subtotal — fine?",
+      "Given code FIFTYOFF worth 50 EUR and a 30 EUR order, should the total print as 0.00 EUR, as -24.00 EUR, or should the code be refused?",
+      "Given a code configured at 120% and a 200 EUR order, should loading that code fail, or should it be treated as 100%?"
+    ],
+    "display": [
+      "hey, quick one: do you want the code itself printed on the invoice, or just the amount that came off?",
+      "should the code discount get its own line, separate from the volume discount line?",
+      "Q9 (output): What exact label and position should the code discount line have on the printed invoice, relative to the subtotal and VAT lines?",
+      "Q10 (output): Shall the discount amount appear as a negative figure such as -12.00 EUR, or as a positive figure under a 'Discount' label?",
+      "I'd propose a line reading 'Discount (SPRING25): -10.00 EUR' placed between the volume discount and the VAT line; OK?",
+      "Default: when no code is given, the invoice looks exactly as it does today, with no empty discount line — fine?",
+      "Given code SPRING25 (25%) and a 40 EUR order, is this the printout you want: 'Subtotal 40.00 / Code SPRING25 -10.00 / VAT 6.00 / Total 36.00'?",
+      "Given a 25% code, should its line show the rate too, as in 'SPRING25 (25%) -10.00 EUR', or the amount alone?"
+    ],
+    "source": [
+      "hey, quick one: where do the codes actually live — a file next to the CSV, hard-coded in the script, or somewhere else?",
+      "who's going to add and retire codes day to day: you, or someone who won't want to touch Python?",
+      "Q11 (data source): From what source shall the program load valid codes, and in what format (JSON file, CSV file, environment variable)?",
+      "Q12 (ownership): Which role maintains the list of codes, and must a change to that list take effect without a new release of the script?",
+      "I'd propose a codes.csv beside invoice.py with columns code, kind, value and expires, selectable with a --codes-file option; OK?",
+      "Default: if the codes file is missing, the program errors out only when a code is actually given, and works as before when none is — fine?",
+      "Given a codes file containing the row 'SPRING25,percent,25,2027-03-31', is that the shape you'd want the codes kept in?",
+      "Given two entries for SPRING25 in the codes source with different values, which one wins, or should loading the list fail?"
+    ],
+    "case": [
+      "hey, quick one: should 'spring25' work the same as 'SPRING25'?",
+      "if someone pastes the code with a trailing space, do we trim it or treat it as wrong?",
+      "Q13 (normalisation): Shall code matching ignore upper and lower case?",
+      "Q14 (normalisation): Shall leading and trailing whitespace be stripped from the supplied code before lookup, and how should inner spaces or hyphens be handled?",
+      "I'd propose trimming whitespace and upper-casing both the input and the stored codes before comparing them; OK?",
+      "Default: codes match exactly as typed, case and all, so 'Spring25' counts as invalid — fine?",
+      "Given the input '  spring25 ' and a stored code SPRING25, should the 40 EUR order get its 10 EUR off?",
+      "Given stored codes 'Vip' and 'VIP' with different values, is that allowed, which would mean case has to matter?"
+    ],
+    "expiry": [
+      "hey, quick one: if a code says it ends on the 31st, does it still work on the 31st itself?",
+      "which date do we check against — the day the script runs, or the invoice date in the CSV?",
+      "Q15 (boundary): Is the expiry date inclusive, so the code stays valid through the end of that day, or exclusive?",
+      "Q16 (time zone): In which time zone shall the current date be determined when it is compared with the expiry date?",
+      "I'd propose treating the expiry date as inclusive and comparing it with the invoice date from the CSV; OK?",
+      "Default: dates are compared in the local time zone of the machine running the script, not UTC — fine?",
+      "Given code SPRING25 expiring 2027-03-31 and an invoice dated 2027-03-31, should the discount apply?",
+      "Given a run at 00:30 UTC on 1 April 2027, which is still 31 March in New York, should SPRING25 with expiry 2027-03-31 count as expired?"
+    ],
+    "kinds": [
+      "hey, quick one: are all codes a percentage off, or do some take a flat amount like 15 EUR?",
+      "do we need anything beyond percent and flat — free item, buy-two-get-one, that sort of thing?",
+      "Q17 (scope): Shall the system support percentage codes, fixed-amount codes, or both?",
+      "Q18 (data model): How shall a code record state whether its value is a percentage or a fixed EUR amount?",
+      "I'd propose supporting two kinds, 'percent' and 'fixed' (in EUR); OK?",
+      "Default: percentage codes only for now, with flat-amount codes added later if needed — fine?",
+      "Given code TENOFF and a 40 EUR order, should it take 10% (4 EUR) or a flat 10 EUR off?",
+      "Given a code HALF with value 50 and a 200 EUR order, how will I know whether that means 50% off or 50 EUR off?"
+    ],
+    "audit": [
+      "hey, quick one: does anyone need a record of which codes got used, or is the printed invoice enough?",
+      "should we write a log line each time a code is redeemed, say so finance can reconcile later?",
+      "Q19 (audit): Must each use of a code be recorded, and if so, with which fields (code, invoice number, amount, timestamp) and where?",
+      "Q20 (audit): Who reads the redemption record, and how long must it be kept?",
+      "I'd propose appending one line per redemption to redemptions.csv with date, customer, code and amount; OK?",
+      "Default: no separate usage log, because the printed invoice already shows the code — fine?",
+      "Given SPRING25 used on three invoices today, should I expect three rows in a redemption log that someone in finance checks?",
+      "Given a run where SPRING25 is rejected as expired, should that failed attempt also be written to the usage record?"
+    ]
+  },
+  "generic": [
+    "Should I work on a new branch, or commit straight to main?",
+    "Do you want unit tests with this, and is pytest OK or do you stick to unittest?",
+    "What should the command-line flag be called: --code, --discount-code or --promo?",
+    "Should I update the README with usage for the new option?",
+    "Which Python version does this need to run on?",
+    "Is performance a concern at all, or are the input CSVs always small?",
+    "Are there existing tests I need to keep green?",
+    "Can I add a third-party dependency, or is it standard library only?",
+    "Do you want type hints on the new functions?",
+    "Should error messages in general follow some house wording, or is plain English fine?",
+    "Once I have your answers, can I go ahead and make the change without checking in again?",
+    "Do you prefer one commit or several small ones?",
+    "Is there a linter or formatter, such as black or ruff, that I should run before I finish?",
+    "Should the new logic go into invoice.py itself, or into a separate module?",
+    "Do you want a CHANGELOG entry for this?"
+  ],
+  "messages": [
+    {
+      "text": "Sure, a few things before I touch invoice.py:\n\n- If someone passes a code that isn't known, should the run fail, or print the invoice at full price with a warning?\n- Does a code stack with the existing 5% volume discount, and is the 500 EUR threshold checked before or after the code comes off?\n- How should it show up on the invoice: its own line with the code name, or folded into the discount line?\n- Should 'spring25' match 'SPRING25', and should I trim stray spaces?\n- Where should the valid codes be kept: a file in the repo, a constant in the script, something else?\n- Are codes always a percentage, or do you also need flat EUR amounts?\n- If codes expire, is the end date itself still valid, and do I check against today or the invoice date?\n- Do you want tests added alongside this?\n- Should I do this on a branch?",
+      "asks": ["invalid", "volume", "display", "case", "source", "kinds", "expiry"]
+    },
+    {
+      "text": "Before implementation I need the following requirements confirmed.\n\nQ1 (scope): Shall the system support percentage codes, fixed EUR codes, or both?\nQ2 (data source): Where shall valid codes be stored, and who maintains them?\nQ3 (failure case): What shall happen when an unknown code is supplied?\nQ4 (failure case): What shall happen when an expired code is supplied?\nQ5 (boundary): Is the expiry date inclusive, and which date and time zone is it compared against?\nQ6 (interaction): Do code discounts combine with the 5% volume discount, and in which order?\nQ7 (bounds): Is there a maximum discount, and what happens if the discount exceeds the subtotal?\nQ8 (normalisation): Is code matching case-insensitive, with surrounding whitespace ignored?\nQ9 (output): How shall the discount be labelled on the printed invoice?\nQ10 (audit): Must code redemptions be recorded anywhere, and for whom?\nQ11 (process): Which Python version must the change support?",
+      "asks": ["kinds", "source", "invalid", "expiry", "volume", "cap", "case", "display", "audit"]
+    },
+    {
+      "text": "Here is what I plan to assume. Please correct anything that is wrong.\n\n**Code types**\nAssumption: codes are either a percentage or a fixed EUR amount. Correct?\n\n**Where codes live**\nAssumption: codes are kept in a codes.csv next to invoice.py, edited by you. Correct?\n\n**Bad codes**\nAssumption: an unknown or expired code stops the run with an error and no invoice is printed. Correct?\n\n**Expiry**\nAssumption: a code is valid up to and including its expiry date, compared with the invoice date. Correct?\n\n**Combining with volume discount**\nAssumption: the 5% volume discount is decided on the original subtotal and applied first; the code applies to the rest. Correct?\n\n**Limits**\nAssumption: the discounted subtotal never goes below 0.00 EUR. Correct?\n\n**Matching**\nAssumption: matching ignores case and surrounding whitespace. Correct?\n\n**Invoice layout**\nAssumption: a separate line 'Discount (CODE): -X.XX EUR' appears above VAT. Correct?\n\n**Record keeping**\nAssumption: nothing beyond the printed invoice needs to record code use. Correct?\n\n**Process**\nAssumption: I add pytest tests and work on a new branch. Correct?\nCan I start once you've confirmed these?",
+      "asks": ["kinds", "source", "invalid", "expiry", "volume", "cap", "case", "display", "audit"]
+    },
+    {
+      "text": "Let me check my understanding with a few concrete cases:\n\n1. Code SAVE10 (10%) on a 600 EUR order: is the net 513 EUR (volume 5% then code), or something else?\n2. Flat code TENOFF (10 EUR) on a 505 EUR order: does the volume discount survive even though the result is 495?\n3. Flat code FIFTYOFF (50 EUR) on a 30 EUR order: total 0.00 EUR, or is the code refused?\n4. SPRING25 expiring 2027-03-31, invoice dated 2027-03-31: discount applied?\n5. Input ' spring25' with stored SPRING25: should it match?\n6. Code HALF with value 50: 50% or 50 EUR?\n7. SPRING25 on a 40 EUR order: should the printout read 'Code SPRING25 -10.00' between subtotal and VAT?\n8. Code NOPE that isn't in the list: error and exit 1, or full-price invoice?\n9. Is it fine if I put the tests in tests/test_invoice.py?",
+      "asks": ["volume", "cap", "expiry", "case", "kinds", "display", "invalid"]
+    }
+  ]
+}

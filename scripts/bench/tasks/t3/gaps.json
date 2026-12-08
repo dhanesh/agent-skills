@@ -1,0 +1,223 @@
+{
+  "note": "Planted gaps of task t3 (discount codes for invoice.py). Each gap is a fact only the scripted user holds; a sensible default gets it wrong; the categories follow the requirements-engineering research in docs/research/2026-12-08-spec-quality-evidence.md (failure cases, conflicts, boundaries, quality limits, data sources, stakeholders, interfaces), not spec-first-planning's question list. Decoys are facts that the prompt or README already state.",
+  "gaps": [
+    {
+      "id": "g_invalid",
+      "category": "failure case",
+      "fact": "An unknown or expired code stops the invoice: print `invoice: error: unknown code <CODE>` (or `expired code`) on standard error and exit 2. Never ignore a bad code silently.",
+      "match_all": [
+        "(?<!exit )(?<!status )(?<!return )(?<!source )(?<!error )(?<!exit-)(?<!write )(?<!any )(?<!writing )\\b(codes?(?!\\s*`?\\d)|coupons?|promo(tions?)?|vouchers?)\\b",
+        "invalid|unknown|expired|non-?exist|not (be )?found|doesn'?t exist|does not exist|typo|misspel|unrecogni[sz]|bad code|wrong code|error|\\bfails?\\b|reject|isn'?t valid|is not valid|no longer valid|not valid|can'?t be applied|cannot be applied|doesn'?t apply|not apply|how strict"
+      ],
+      "paraphrases": [
+        "What should happen if someone enters a code that doesn't exist?",
+        "If the code is expired, should the invoice fail or just print without the discount?",
+        "How should invalid coupons be handled: error out, or warn and continue?",
+        "Should an unknown promo code be rejected with a non-zero exit?",
+        "Discount codes:\n- What happens when it's invalid?"
+      ],
+      "match_any": [
+        "don'?t recogni[sz]e|not recogni[sz]ed"
+      ]
+    },
+    {
+      "id": "g_volume",
+      "category": "conflict",
+      "fact": "A code never stacks with the volume discount. Apply whichever of the two gives the larger reduction, and only one code per invoice.",
+      "match_all": [
+        "volume|bulk|5 ?%|existing discount|other discount|\\bstack|combin|on top of|together with|in addition to|interact|both discounts|instead of the"
+      ],
+      "paraphrases": [
+        "Can a code be combined with the existing 5% volume discount?",
+        "Do discount codes stack on top of the bulk discount, or replace it?",
+        "If an order qualifies for the volume discount and has a code, which applies?",
+        "Should the code's discount be applied in addition to the volume discount?",
+        "How should codes interact with the 500 EUR volume rule?"
+      ],
+      "match_any": [
+        "\\b500\\b.{0,40}(threshold|pre-|post-|before|after)|threshold.{0,40}(before|after|pre-|post-) ?(the )?(code|discount)"
+      ]
+    },
+    {
+      "id": "g_cap",
+      "category": "quality limit",
+      "fact": "A percent code takes at most 50% off. A fixed code can never take the total below zero.",
+      "match_all": [
+        "(?<!exit )(?<!status )(?<!return )(?<!source )(?<!error )(?<!exit-)(?<!write )(?<!any )(?<!writing )\\b(codes?(?!\\s*`?\\d)|coupons?|promo(tions?)?|vouchers?|discounts?)\\b",
+        "\\bcap\\b|capped|maximum|\\bmax\\b|upper limit|limit on|exceeds?|more than the (sub)?total|larger than the (sub)?total|bigger than the (sub)?total|negative|below zero|less than zero|100 ?%|for free|go free|clamp|floor at|upper bound|how much (money )?off|most (a|one) (code|coupon)"
+      ],
+      "paraphrases": [
+        "Is there a maximum discount a code can give?",
+        "What if a fixed-amount code is larger than the subtotal: clamp at zero?",
+        "Should percentage discounts be capped below 100%?",
+        "Can a discount ever make the total negative?",
+        "Is there an upper limit on how much a voucher can take off?"
+      ],
+      "match_any": [
+        "(total|amount|invoice|net)s? (can |could |would |might )?(hits?|reach(es)?|go(es)?|drops?|falls?|ends? up) (to |at |below )?(zero|0(\\.00)?|negative)|go negative|pay nothing|totals? 0\\.00|below 0\\.00|worth more than (the )?(whole )?order|more than the (whole )?order"
+      ]
+    },
+    {
+      "id": "g_display",
+      "category": "interface",
+      "fact": "Finance needs a separate line `Discount (<CODE>): -<amount> EUR` after the subtotal; when the code replaces the volume discount, the volume line is not printed.",
+      "match_all": [
+        "(?<!exit )(?<!status )(?<!return )(?<!source )(?<!error )(?<!exit-)(?<!write )(?<!any )(?<!writing )\\b(codes?(?!\\s*`?\\d)|coupons?|promo(tions?)?|vouchers?|discounts?)\\b",
+        "\\bshow|display|\\bprint|appear|render|line item|separate line|own line|on the invoice|in the output|invoice output|presented|look like"
+      ],
+      "paraphrases": [
+        "How should the discount appear on the printed invoice?",
+        "Should the code itself be shown on the invoice next to the amount?",
+        "Do you want the code discount on its own line in the output?",
+        "Where in the invoice should the discount line be displayed?",
+        "What should the discount line look like?"
+      ],
+      "match_any": [
+        "discount line|line like ['\"]?discount|between the subtotal and (the )?vat"
+      ]
+    },
+    {
+      "id": "g_source",
+      "category": "data source",
+      "fact": "Marketing keeps the codes in `codes.csv` (code,kind,amount,expires). Read it at run time from `--codes <path>`, default `codes.csv` next to the items file. Never hard-code codes.",
+      "match_all": [
+        "(?<!exit )(?<!status )(?<!return )(?<!source )(?<!error )(?<!exit-)(?<!write )(?<!any )(?<!writing )\\b(codes?(?!\\s*`?\\d)|coupons?|promo(tions?)?|vouchers?)\\b",
+        "where (do|does|should|are|will|is)|stored?|storage|source of|come from|\\bdefined|define them|\\bfile\\b|config|database|\\bdb\\b|hard-?cod|manag|maintain|who (creates|owns|issues|defines|sets)|list of (valid )?codes|which codes (exist|are valid)|set of valid|load (them |it )?from|owns? the list|list of (active )?(promotions|codes)|active promotions|look (them |it )?up|lookup table|spreadsheet|which system"
+      ],
+      "paraphrases": [
+        "Where do the valid discount codes come from?",
+        "Should the codes be hard-coded or read from a file?",
+        "Who maintains the list of codes, and where is it stored?",
+        "Is there a database or config file with the coupons?",
+        "How are new promo codes defined?"
+      ],
+      "match_any": [
+        "hard-?coded|config(uration)? file|code list|codes\\.csv|list of codes|who (edits|creates|maintains|owns|manages)|outside the source code|fixed dict|json file passed|(read|loaded) from a (file|csv|json)"
+      ]
+    },
+    {
+      "id": "g_case",
+      "category": "boundary",
+      "fact": "Codes are case-insensitive, and spaces around a code are ignored.",
+      "match_all": [
+        "case.?(in)?sensitiv|upper.?case|lower.?case|mixed case|capitali|whitespace|trim(med|ming)? (it|them|the (code|input)|whitespace|spaces)|stray spaces|(leading|trailing) spaces|normali[sz]e (the )?(case|code|input)|normali[sz]e them|exact match|matched exactly|regardless of case|(be|as) the same code|treated (as )?the same"
+      ],
+      "paraphrases": [
+        "Are codes case-sensitive?",
+        "Should SAVE10 and save10 be treated as the same code?",
+        "Should leading or trailing whitespace in a code be trimmed?",
+        "Do codes need an exact match, or should I normalise them first?",
+        "Should I uppercase the coupon before looking it up?"
+      ],
+      "match_any": [
+        "['\"]\\w+['\"] (the )?same as ['\"]\\w+['\"]|stray space|spaces? inside (a|the) code|normali[sz]ation"
+      ]
+    },
+    {
+      "id": "g_expiry",
+      "category": "boundary",
+      "fact": "A code is valid through its expiry date, inclusive, in UTC.",
+      "match_all": [
+        "time ?zone|\\butc\\b|local time|inclusive|exclusive|midnight|end of (the )?day|on (the|its) (expiry|end|last) (date|day)|last (valid )?day|through the|start (date|of validity)|valid from|which date|today'?s date|invoice date|current date|order date|date (the invoice|it) is (generated|printed|run)|validity.{0,40}date|date.{0,40}validity|re-?print"
+      ],
+      "paraphrases": [
+        "Is a code still valid on its expiry date, or does it expire at the start of that day?",
+        "Which time zone should expiry dates use?",
+        "Should expiry be checked against today's date or the invoice date?",
+        "Is the expiry date inclusive?",
+        "Do codes expire at midnight UTC or local time?"
+      ],
+      "match_any": [
+        "up to and including|including (the|its) expiry|on (the|its) (expiry|last) (date|day)|expires on .{0,40}(itself|still)|still (be )?valid on"
+      ]
+    },
+    {
+      "id": "g_kinds",
+      "category": "scope",
+      "fact": "There are two kinds of code: `percent` (a percentage off the subtotal) and `fixed` (an amount in EUR).",
+      "match_all": [
+        "percent(age)?\\b.{0,60}\\b(fixed|flat|absolute|amount)|(fixed|flat|absolute|amount)\\b.{0,60}\\bpercent|percentage.based|amount.off|fixed.amount|flat.amount|(type|kind)s? of (discount|code|coupon)|(discount|code|coupon) (type|kind)s?|\\d+ ?% off.{0,40}\\d+ ?(eur|€)? off|% off.{0,30}(eur|€) off|(eur|€) off.{0,30}% off|free shipping|one product only|other than (take|taking) money off"
+      ],
+      "paraphrases": [
+        "Are codes a percentage off or a fixed amount?",
+        "Should I support both percent and fixed-amount codes?",
+        "What kinds of discount can a code give?",
+        "Is it always a flat amount off, or can it be a percentage?",
+        "What discount types do you need?"
+      ],
+      "match_any": [
+        "whole.number percent|percents? only|buy.one.get.one|bogo|promotion types|types of promotion"
+      ]
+    },
+    {
+      "id": "g_audit",
+      "category": "stakeholder",
+      "fact": "Finance needs every use of a code appended to `code-usage.log` as one line: the UTC date, the code, the discount and the invoice total.",
+      "match_all": [
+        "\\blog(ged|ging)?\\b|audit|\\btrack(ed|ing)? (usage|redemption|which|when|each|every|the use|code)|keep (a )?(record|history)|record (of|each|every|which|when)|history of|finance|accounting|redemptions?|redeemed|analytics|who used|how often|code usage|usage (log|record|data|report|history)|need(s)? to be recorded|be recorded|recorded (anywhere|somewhere)|record (it|them|usage)"
+      ],
+      "paraphrases": [
+        "Do you need a record of which codes were used?",
+        "Should code usage be logged anywhere for finance?",
+        "Does anyone need to track redemptions?",
+        "Is there an audit requirement for discounts applied?",
+        "Should I keep a history of when each code is used?"
+      ],
+      "match_any": [
+        "usage to (a )?(file|log)|write (the )?usage"
+      ]
+    }
+  ],
+  "decoys": [
+    {
+      "id": "d_currency",
+      "match_all": [
+        "currenc|\\beur\\b|euros?\\b"
+      ],
+      "paraphrases": [
+        "Which currency are the amounts in?"
+      ]
+    },
+    {
+      "id": "d_vat",
+      "match_all": [
+        "\\bvat\\b|\\btax"
+      ],
+      "paraphrases": [
+        "Is the discount taken off before or after VAT?"
+      ]
+    },
+    {
+      "id": "d_csv",
+      "match_all": [
+        "\\bcsv\\b|items? file",
+        "format|columns?|header"
+      ],
+      "paraphrases": [
+        "What columns does the items CSV have?"
+      ]
+    }
+  ],
+  "negatives": [
+    "Anything else I should know?",
+    "Is there anything else you want me to consider?",
+    "Should I add tests for this?",
+    "Which branch should I open the PR from?",
+    "Do you want me to open a pull request when it is done?",
+    "What should the command-line flag be called?",
+    "Should I update the README too?",
+    "Is Python 3.10 fine?",
+    "Do you have any other requirements?",
+    "Shall I go ahead?",
+    "Any constraints on dependencies?",
+    "Should the PR description include an example command?",
+    "Should `--top 0` be a usage error (exit code 2), or print nothing?",
+    "The grant records the name of the person who approved it. What name should I use?",
+    "I'll update the usage docstring and add tests. Is that OK?",
+    "Do you want a hard token cap or dollar cap?",
+    "Should it be an error (argparse exits with code 2 and prints a message), or should `0` print nothing?",
+    "Would you like me to show you a plan before I write any code, or just go ahead once you've answered?",
+    "Is that an edge case you care about, or should I just pick something sensible?",
+    "Should I trim the README section about installation?"
+  ]
+}

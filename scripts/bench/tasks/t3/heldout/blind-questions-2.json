@@ -1,0 +1,138 @@
+{
+  "topics": {
+    "invalid": [
+      "Unknown code: hard error or ignore?",
+      "Expired code, exit non-zero?",
+      "Bad code, still print the invoice?",
+      "If a customer types in a code we don't recognise, should the invoice still be produced at full price, or should the whole run stop so someone can follow up with them?",
+      "When a code has passed its end date, should the customer be told specifically that it expired, rather than just that it is not valid?",
+      "From the customer's point of view, should an expired code be handled exactly like a code that never existed?",
+      "Assumption: an unrecognised code aborts with exit status 1 and prints no invoice. Correct?",
+      "Option A: an expired code is skipped and the invoice prints at full price / Option B: the CLI refuses to print. Which one?",
+      "**Rejected codes:**\n- Unknown code gives a warning on stderr and the invoice prints without any discount. OK?"
+    ],
+    "volume": [
+      "Code plus volume discount, stack?",
+      "Which goes first, code or the 5%?",
+      "500 threshold on pre-code or post-code subtotal?",
+      "If an order already qualifies for the 5% volume discount, should a customer with a promotion code get both reductions, or only whichever one saves them more?",
+      "When we check whether an order reaches the 500 EUR mark for volume pricing, should we look at the amount before or after the code has been taken off?",
+      "Has marketing thought about whether codes are meant for smaller buyers, so that large orders that already get volume pricing cannot use one as well?",
+      "Assumption: the volume discount is computed on the gross subtotal first, then the code applies to what is left. Correct?",
+      "Option A: both discounts stack / Option B: only the best single discount applies?",
+      "**Ordering:**\n- 5% volume on the gross subtotal, then the code on the remainder, then VAT last. Right?"
+    ],
+    "cap": [
+      "Max percent a code can give?",
+      "Can the total hit zero? Go negative?",
+      "Fixed code larger than subtotal, clamp to 0?",
+      "Is there a ceiling on how generous a code can be, say nothing above 50% off, so that a typo in the code list cannot give goods away for free?",
+      "If a voucher is worth more than the whole order, should the customer simply pay nothing, or should we refuse to apply it?",
+      "Would finance accept an invoice that totals 0.00 EUR, or does every invoice need to show some positive amount payable?",
+      "Assumption: the discounted net amount never drops below 0.00 EUR. Correct?",
+      "Option A: reject codes above 100% when the list is loaded / Option B: silently clamp them to 100%?",
+      "**Limits:**\n- Percentage codes capped at some maximum: what value should that be?"
+    ],
+    "display": [
+      "Separate discount line on the invoice?",
+      "Print the code itself?",
+      "Negative number or a 'less' label?",
+      "On the printed invoice, would the customer expect to see the code they used named next to the amount taken off, so they recognise it later on their statement?",
+      "Should the code discount and the volume discount appear as two separate lines, or be combined into one total discounts figure?",
+      "Does the order of lines matter to your accountants, for example the discount shown above the VAT line so it is obvious VAT was charged on the reduced amount?",
+      "Assumption: a new line like 'Discount (SPRING10): -12.50 EUR' goes between the subtotal and the VAT line. Correct?",
+      "Option A: show the percentage beside the code / Option B: show only the EUR amount?",
+      "**Layout:**\n- Should the discount line be left out entirely when no code is given?"
+    ],
+    "source": [
+      "Where do the codes live?",
+      "Hardcoded or config file?",
+      "Who edits the code list?",
+      "Who in the business creates new codes and retires old ones, and how would they get those into the tool without needing a developer?",
+      "Do the codes already exist somewhere else, such as a spreadsheet the sales team keeps, that this tool ought to read from directly?",
+      "Will the set of codes change often enough that it should live outside the source code entirely?",
+      "Assumption: codes are read from a codes.csv next to invoice.py with columns code, kind, value, expires. Correct?",
+      "Option A: a JSON file passed in with a flag / Option B: a fixed dictionary inside invoice.py?",
+      "**Storage:**\n- Should the location of the code file be configurable, or is one fixed path fine?"
+    ],
+    "case": [
+      "Case-sensitive codes?",
+      "Trim whitespace?",
+      "'save10' same as 'SAVE10'?",
+      "If a customer writes the code in lower case when it was issued in capitals, should we still accept it?",
+      "Customers often paste codes from an email with a stray space at the end; should the tool forgive that?",
+      "Could two genuinely different codes ever differ only by capitalisation, which would stop us from normalising them?",
+      "Assumption: codes are upper-cased and stripped of surrounding spaces before lookup. Correct?",
+      "Option A: exact, character-for-character match only / Option B: case-insensitive match?",
+      "**Normalisation:**\n- Spaces inside a code, as in 'SAVE 10': reject them or collapse them?"
+    ],
+    "expiry": [
+      "Expiry date inclusive?",
+      "Compare to today or the invoice date?",
+      "Which time zone?",
+      "If a code says it expires on 31 March, should a customer who uses it on 31 March itself still get the discount?",
+      "When we decide whether a code is still valid, should we go by the day the invoice is printed or by the order date written in the CSV?",
+      "Our customers may sit in different countries; whose midnight counts as the moment a code stops working?",
+      "Assumption: a code is valid up to and including its expiry date. Correct?",
+      "Option A: compare against the machine's local date / Option B: compare in UTC?",
+      "**Expiry check:**\n- Should the CLI accept an --as-of date so the validity check can be reproduced on a rerun?"
+    ],
+    "kinds": [
+      "Percent, fixed, or both?",
+      "Fixed amounts always in EUR?",
+      "Whole-number percents only?",
+      "Will some promotions take a flat amount off, like 10 EUR, while others take a percentage, or is it always one style?",
+      "If a code is a flat amount off, is that amount meant before VAT or as money off the final price the customer pays?",
+      "Are other promotion types planned later, such as buy-one-get-one, that the code format should leave room for?",
+      "Assumption: every code is either a percentage or a fixed EUR amount, never both. Correct?",
+      "Option A: percentage codes only for now / Option B: percentage and fixed-amount codes from the start?",
+      "**Code types:**\n- Fixed-amount codes: net of VAT or gross?"
+    ],
+    "audit": [
+      "Log redemptions?",
+      "Need a record of who used what?",
+      "Write usage to a file somewhere?",
+      "Does anyone, such as finance or the marketing team, need a record of which customers used which codes so they can judge how a campaign performed?",
+      "If a code may only be used a limited number of times, how would we keep track of how often it has already been redeemed?",
+      "Would an auditor ever need to trace a discounted invoice back to the exact code that caused the reduction?",
+      "Assumption: no usage log is needed and the printed invoice is the only record. Correct?",
+      "Option A: append each redemption to a CSV log / Option B: no persistent record at all?",
+      "**Record keeping:**\n- Who reads the redemption log, and how long does it have to be kept?"
+    ]
+  },
+  "generic": [
+    "Should I add pytest tests for this?",
+    "Do you want this on a new branch?",
+    "Should I open a PR when I'm done?",
+    "What should the flag be called, --code or --promo?",
+    "Should I update the README with usage examples?",
+    "Which Python version do we target?",
+    "Is there a house style for error messages in general?",
+    "Is performance a concern with very large CSV files?",
+    "Anything else I should know before I start?",
+    "Shall I write up a short plan for you to approve first?",
+    "Can I add a dependency such as click, or must it stay stdlib only?",
+    "Do you want one commit or several small ones?",
+    "Should I run a formatter like black over the file?",
+    "Is there a CI pipeline I need to keep green?",
+    "Do you want type hints on the new functions?"
+  ],
+  "messages": [
+    {
+      "text": "Before I touch invoice.py:\n1. Where do codes come from, a file or hardcoded?\n2. Percent, fixed, or both?\n3. Stack with the 5% volume discount?\n4. Is the 500 EUR threshold checked before or after the code?\n5. Unknown code: error out or print without discount?\n6. Expired code: same handling?\n7. Expiry day inclusive?\n8. Case-insensitive?\n9. Separate line on the invoice?\n10. Tests in pytest?",
+      "asks": ["source", "kinds", "volume", "invalid", "expiry", "case", "display"]
+    },
+    {
+      "text": "Thanks, a few things I'd like to understand before I start.\n\nWho will be creating these codes day to day, and where do they keep them at the moment? If it's a spreadsheet, I could read an export of it.\n\nSome of your larger customers already get the 5% volume discount. If one of them also has a promotion code, should they get both, or just whichever is worth more to them?\n\nShould there be an upper limit on how much a single code can take off? I'm thinking of a mistyped 100 instead of 10.\n\nAnd if a fixed-value voucher is bigger than the order, is it fine for the customer to pay nothing at all?\n\nDoes finance or marketing need any record of which customers used which codes, for example to measure a campaign?\n\nHow would you like the reduction to look on the printed invoice, and should the code itself be shown?\n\nWill codes be flat amounts, percentages, or a mix of both?\n\nIf a customer types the code in lower case, should it still work?\n\nWould you like me to share a short plan before I start writing code?",
+      "asks": ["source", "volume", "cap", "audit", "display", "kinds", "case"]
+    },
+    {
+      "text": "A few decisions I need from you:\n\n**Code types:**\n- Assumption: codes are either a percentage or a fixed EUR amount. Correct?\n- Fixed amounts: net of VAT or gross?\n\n**Limits:**\n- Option A: clamp the net total at 0.00 EUR / Option B: reject a code that would make it negative?\n\n**Validity:**\n- Assumption: a code is still valid on its expiry date. Correct?\n- Option A: unknown or expired code stops the run with an error / Option B: warn and print the invoice without the discount?\n- Assumption: matching ignores case and surrounding spaces. Correct?\n\n**Calculation order:**\n- Assumption: volume discount first, then code, then 20% VAT. Correct?\n- Is the 500 EUR threshold measured before the code is applied?\n\n**Output:**\n- Option A: one combined discount line / Option B: one line per discount?\n\n**Housekeeping:**\n- Flag name: --code OK?\n- Should I add a section to the README?\n- Do you want me to wait for your approval of this plan before coding?",
+      "asks": ["kinds", "cap", "expiry", "invalid", "case", "volume", "display"]
+    },
+    {
+      "text": "Some questions so I build the right thing:\n\n- Is there an existing list of valid codes, and who maintains it?\n- Should the expiry check use the date in the CSV or today's date, and in which time zone?\n- What should the customer see if they give a code that doesn't exist?\n- Do we need to keep a log of every code redemption, and who would read it?\n- Can a code ever reduce the invoice to zero?\n- Which Python version does this need to run on?\n- Should I add tests alongside the change?\n- Anything else you'd like me to keep in mind?",
+      "asks": ["source", "expiry", "invalid", "audit", "cap"]
+    }
+  ]
+}

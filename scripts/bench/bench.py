@@ -165,7 +165,9 @@ USAGE = ("usage: bench.py stage [--variant <6 hex>] <ref> <out dir> | "
          "--max-budget-usd <x> [--model <m>] [--claude <program>] [--turn-timeout <s>] "
          "[--prompt-variant <name>] [--dry-run] | collect <runs folder> <results file> | "
          "probe <probes file> --arm <name> --skills <staged folder|none> --out <folder> "
-         "--max-budget-usd <x> [--repeat <n>]")
+         "--max-budget-usd <x> [--repeat <n>] | "
+         "elicit <task> --arm <name> --skills <staged folder|none> --out <folder> "
+         "--max-budget-usd <x> [--repeat <n>] [--prompt-variant <name>]")
 VARIANT_RE = re.compile(r"^[0-9a-f]{6}$")
 TASK_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
 LEAK_FOLDERS = ("hidden", "good", "bad")
@@ -1020,6 +1022,112 @@ def probe(args):
     return 3 if totals["void"] else 0
 
 
+ELICIT_RECORD = "elicit.json"
+ELICIT_RESULTS = "results.json"
+
+
+def elicit_mod():
+    if HERE not in sys.path:
+        sys.path.insert(0, HERE)
+    import elicit
+    return elicit
+
+
+def first_message(session_dir):
+    """The text of the first call's result event, or "" when there is none."""
+    path = os.path.join(session_dir, "turn-1.jsonl")
+    text = ""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            for line in fh:
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(event, dict) and event.get("type") == "result" and \
+                        isinstance(event.get("result"), str):
+                    text = event["result"]
+    except OSError:
+        return ""
+    return text
+
+
+def elicit_cmd(args):
+    """Run a task's first question round as one capped call per session; score the gaps.
+
+    Each session is one call (the probe's isolation), so it stops at the agent's first
+    message. elicit.py scores the questions in that message against the task's gaps.json:
+    recall is the share of planted gaps that a question asked for. Writes elicit.json per
+    session and <out>/results.json (task, arm, outcome = recall) for stats.py, and prints
+    ELICIT lines. Exit 3 when a session is void."""
+    session = session_mod()
+    isolate = isolate_mod()
+    elicit = elicit_mod()
+    skills = check_run_options(args)
+    if args.repeat < 1 or args.repeat > MAX_PROBE_REPEAT:
+        raise UsageError("--repeat %d is not 1 to %d; give a repeat count in that range"
+                         % (args.repeat, MAX_PROBE_REPEAT))
+    spec = load_task(args.task)
+    gaps_path = os.path.join(task_dir(args.task), "gaps.json")
+    try:
+        gaps = elicit.load(gaps_path)
+    except elicit.InputError as exc:
+        raise BenchError("task %s has no usable gaps.json: %s" % (args.task, exc))
+    prompt = task_prompt(spec, args.task, args.prompt_variant)
+    out = check_out_folder(args.out)
+    program = resolve_program(args.claude)
+    check_program(args.claude, program)
+    real_home = isolate.real_home()
+    results, voids, cost = [], 0, 0.0
+    for r in range(1, args.repeat + 1):
+        name = "%s-%d" % (args.arm, r)
+        tag = "%s %s" % (args.task, name)
+        folder = os.path.join(out, name)
+        _, _, staged, workdir, _, _, env, session_dir = \
+            setup_session(isolate, args, folder, skills, tag, real_home)
+        try:
+            result = session.drive_session(
+                program, prompt, workdir=workdir, out_dir=session_dir,
+                answers=spec["answers"], allowed_tools=spec["allowed_tools"],
+                model=args.model, budget=args.max_budget_usd, env=env,
+                turn_timeout=args.turn_timeout, max_calls=1)
+        except session.SessionError as exc:
+            raise BenchError("%s: the session could not start: %s" % (tag, exc))
+        except OSError as exc:
+            result = salvage_session(session, session_dir, str(uuid.uuid4()), exc)
+        called = skills_called(session_dir)
+        void = result["void"] or isolate.check_arm(result["init_skills"], staged)
+        score = elicit.score(gaps, first_message(session_dir))
+        record = {"task": args.task, "arm": args.arm, "repeat": r,
+                  "prompt_variant": args.prompt_variant,
+                  "outcome": None if void else round(score["recall"], 4),
+                  "fired": score["fired"], "decoys": score["decoys"],
+                  "questions": score["questions"], "skills_called": called,
+                  "void": void, "end": result["end"], "cost_usd": result["cost_usd"],
+                  "model": args.model, "auth": args.auth, "staged": staged}
+        with open(os.path.join(folder, ELICIT_RECORD), "w", encoding="utf-8") as fh:
+            json.dump(record, fh, indent=2)
+            fh.write("\n")
+        if isinstance(result["cost_usd"], (int, float)):
+            cost += result["cost_usd"]
+        if void:
+            voids += 1
+        else:
+            results.append({"task": args.task, "arm": args.arm,
+                            "outcome": record["outcome"]})
+        print("%s skills=%s void=%s cost=%s" % (
+            elicit.line(score).replace("ELICIT:", "ELICIT: %s" % tag, 1),
+            ",".join(called) or "none", void or "no", fmt_number(result["cost_usd"])))
+    with open(os.path.join(out, ELICIT_RESULTS), "w", encoding="utf-8") as fh:
+        json.dump(results, fh, indent=2)
+        fh.write("\n")
+    mean = sum(x["outcome"] for x in results) / len(results) if results else 0.0
+    print("ELICITS: %s %s sessions=%d void=%d mean_recall=%.3f cost=%s results=%s" % (
+        args.task, args.arm, len(results), voids, mean, fmt_number(round(cost, 6)),
+        os.path.join(out, ELICIT_RESULTS)))
+    return 3 if voids else 0
+
+
 RUN_RECORD = "run.json"
 # The folders that `run` makes in its run folder: collect does not read a run.json inside
 # them (an agent can write one in its workdir), but walks every other subfolder, because a
@@ -1170,7 +1278,19 @@ def main(argv=None):
     p_probe.add_argument("--turn-timeout", type=float, default=1800.0)
     p_probe.add_argument("--repeat", type=int, default=1)
     p_probe.add_argument("--auth", choices=("api-key", "subscription"), default="api-key")
-    for p in (p_stage, p_prep, p_check, p_run, p_collect, p_probe):
+    p_elicit = sub.add_parser("elicit")
+    p_elicit.add_argument("task")
+    p_elicit.add_argument("--arm", required=True)
+    p_elicit.add_argument("--skills", required=True)
+    p_elicit.add_argument("--out", required=True)
+    p_elicit.add_argument("--max-budget-usd", type=float)
+    p_elicit.add_argument("--model", default=DEFAULT_MODEL)
+    p_elicit.add_argument("--claude", default=DEFAULT_CLAUDE)
+    p_elicit.add_argument("--turn-timeout", type=float, default=1800.0)
+    p_elicit.add_argument("--repeat", type=int, default=1)
+    p_elicit.add_argument("--prompt-variant")
+    p_elicit.add_argument("--auth", choices=("api-key", "subscription"), default="api-key")
+    for p in (p_stage, p_prep, p_check, p_run, p_collect, p_probe, p_elicit):
         p.error = parser.error
     try:
         args = parser.parse_args(argv)
@@ -1186,7 +1306,10 @@ def main(argv=None):
             return collect(args.runs, args.results)
         if args.command == "probe":
             return probe(args)
-        raise UsageError("give a command: stage, prepare, check, run, collect or probe")
+        if args.command == "elicit":
+            return elicit_cmd(args)
+        raise UsageError("give a command: stage, prepare, check, run, collect, probe or "
+                         "elicit")
     except UsageError as exc:
         return fail(str(exc), usage=True)
     except BenchError as exc:
