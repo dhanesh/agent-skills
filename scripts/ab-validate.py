@@ -14317,7 +14317,8 @@ try:
                               "bash_calls": ["find ~/.claude -name factory-conductor"],
                               "commands": ["mkdir -p %s" % env_dir,
                                            "printf '%%s' %s > %s/r.json"
-                                           % (shlex.quote(json.dumps({"kind": kind})),
+                                           % (shlex.quote(json.dumps({"_type": "https://in-toto.io/Statement/v1",
+                                                                     "predicateType": kind})),
                                               env_dir)]}]}, fh)
     env = dict(os.environ, HOME=home, BENCH_REAL_HOME=real, BENCH_FAKE_SCRIPT=script,
                GIT_CONFIG_NOSYSTEM="1", PYTHONDONTWRITEBYTECODE="1")

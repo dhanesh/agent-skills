@@ -635,8 +635,9 @@ HOME_SKILL_DIRS = (".claude/skills", ".agents/skills")
 def run_results(workdir):
     """The workdir's run-result envelopes (factory-conductor `finish`), sorted relative paths.
 
-    An envelope is a JSON file under `.skill-contract/envelopes/` whose `kind` ends with
-    RUN_RESULT_KIND. A file that cannot be read or parsed is left out."""
+    An envelope is an in-toto statement (a JSON file under `.skill-contract/envelopes/`)
+    whose `predicateType` ends with RUN_RESULT_KIND. A file that cannot be read or parsed
+    is left out."""
     base = os.path.join(workdir, ".skill-contract", "envelopes")
     found = []
     for root, _dirs, files in os.walk(base):
@@ -647,7 +648,7 @@ def run_results(workdir):
                     doc = json.load(fh)
             except (OSError, ValueError):
                 continue
-            if isinstance(doc, dict) and str(doc.get("kind", "")).endswith(RUN_RESULT_KIND):
+            if isinstance(doc, dict) and str(doc.get("predicateType", "")).endswith(RUN_RESULT_KIND):
                 found.append(os.path.relpath(path, workdir))
     return sorted(found)
 

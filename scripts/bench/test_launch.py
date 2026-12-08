@@ -447,8 +447,10 @@ class Launch(unittest.TestCase):
 
     def test_run_results_and_home_skill_refs(self):
         env_dir = ".skill-contract/envelopes"
-        envelope = ('{"kind": "https://github.com/dhanesh/agent-skills/skill-contract/'
-                    'run-result/v1"}')
+        # The shape factory-conductor writes: an in-toto statement, not a `kind` field.
+        envelope = ('{"_type": "https://in-toto.io/Statement/v1", "subject": [], '
+                    '"predicateType": "https://github.com/dhanesh/agent-skills/'
+                    'skill-contract/run-result/v1", "predicate": {}}')
         self.write_script([{
             "text": "DONE", "total_cost_usd": 0.1,
             "bash_calls": ["SKILL_DIR=$(find ~/.claude ~/.agents -name factory-conductor)",
@@ -456,7 +458,9 @@ class Launch(unittest.TestCase):
                            "python3 -m unittest"],
             "commands": ["mkdir -p %s" % env_dir,
                          "printf '%%s' %s > %s/run.json" % (shlex.quote(envelope), env_dir),
-                         "printf '%%s' '{\"kind\": \"other\"}' > %s/plan.json" % env_dir,
+                         "printf '%%s' '{\"predicateType\": \"other\"}' > %s/plan.json" % env_dir,
+                         "printf '%%s' '{\"kind\": \"https://github.com/dhanesh/agent-skills/"
+                         "skill-contract/run-result/v1\"}' > %s/kind.json" % env_dir,
                          "printf 'not json' > %s/bad.json" % env_dir]}])
         out, proc = self.run_t1("finish")
         self.assertEqual(proc.returncode, 0, proc.stderr)
