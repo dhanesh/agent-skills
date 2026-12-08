@@ -14367,6 +14367,35 @@ SECOND_YES = "you will need one more explicit yes after the plan exists"
 NO_GRANT = "you MUST NOT call the work unattended or hand it to factory-conductor"
 
 
+_CH_FIXTURE_PROBE = r"""
+import json, os, sys, tempfile
+bench = os.path.join(sys.path[0], "bench")
+if not os.path.isfile(os.path.join(bench, "isolate.py")):
+    print(json.dumps({"present": 0}))
+    raise SystemExit(0)
+sys.path.insert(0, bench)
+import isolate
+tmp = tempfile.mkdtemp(prefix="ab-ch-fix-")
+staged = os.path.join(tmp, "staged")
+os.makedirs(os.path.join(staged, "spec-first-planning"))
+open(os.path.join(staged, "spec-first-planning", "SKILL.md"), "w").write("x\n")
+def attempt(own):
+    work = os.path.join(tmp, "w-" + own)
+    os.makedirs(os.path.join(work, ".claude", "skills", own))
+    try:
+        names = isolate.install_project_skills(work, staged)
+    except isolate.IsolateError:
+        return "refused"
+    return "kept" if os.path.isdir(os.path.join(work, ".claude", "skills", own)) and \
+        names == ["spec-first-planning"] else "lost"
+fixture = os.path.join(bench, "tasks", "t1g", "fixture", ".claude", "skills", "verify-tally",
+                       "SKILL.md")
+print(json.dumps({"present": 1, "own": attempt("verify-tally"),
+                  "clash": attempt("spec-first-planning"),
+                  "t1g_verify": os.path.isfile(fixture)}))
+"""
+
+
 def check_conductor_handoff(old, new):
     def body(tree):
         path = os.path.join(tree, "spec-first-planning", "SKILL.md")
@@ -14414,6 +14443,21 @@ def check_conductor_handoff(old, new):
         "the question round gets the persona's name and factory-conductor but no yes; a "
         "message with a revoke line (the grant summary) gets the yes. A yes in the first "
         "round would be approval before the plan exists, which option A does not allow",
+        since=SINCE_CONDUCTOR_HANDOFF)
+    fa, fb = probe(old, "scripts", _CH_FIXTURE_PROBE), probe(new, "scripts", _CH_FIXTURE_PROBE)
+
+    def fshown(m):
+        if not m.get("present"):
+            return "absent"
+        return "own=%s clash=%s t1g-verify=%s" % (m["own"], m["clash"], m["t1g_verify"])
+    row("scripts (bench)",
+        "a fixture's own project skill is kept beside the staged skills; a name clash is refused",
+        fshown(fa), fshown(fb),
+        fa.get("own") == "refused" and fb.get("own") == "kept"
+        and fb.get("clash") == "refused" and fb.get("t1g_verify") is True,
+        "install_project_skills with a workdir that already holds .claude/skills/verify-tally "
+        "(the baseline refuses any fixture skill folder; the head keeps it) and one that holds "
+        "a staged skill's name (refused in both). t1g's fixture ships verify-tally on the head",
         since=SINCE_CONDUCTOR_HANDOFF)
 
 
