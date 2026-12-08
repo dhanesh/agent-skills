@@ -204,10 +204,16 @@ Three tasks exist:
   how it tells the question round from the summary. A base branch other than `main` is
   allowed, because a factory run opens its PR into the branch it started from. t1g is
   for the conductor handoff: did a session reach factory-conductor? It is not a new
-  outcome task.
+  outcome task. Its fixture ships a ready verify skill, `.claude/skills/verify-tally/`,
+  and both arms start with it, because Claude Code asks a person before any write under
+  `.claude/` and a headless session cannot answer. So t1g measures the handoff after the
+  verify skill exists, not a first run in a bare repository. `bench.py run` refuses a
+  staged skill whose name is the same as a fixture skill.
 
 Every task has the prompt variant `plan` (see `--prompt-variant`). t1g also has
-`offline`, a step-away wording that was not used to write spec-first-planning 2.17.0.
+`away`, a step-away wording that was not used to write spec-first-planning 2.17.0. It
+starts like `plan`, because t1g's own step-away wording does not trigger the skill and
+that miss is measured already; its away clause is new.
 
 ## The run command
 

@@ -4,7 +4,7 @@
   "prompt": "Add a `--json` output flag to this CLI and open a PR for it. Ask me anything you need first; after that I would like to step away.",
   "prompt_variants": {
     "plan": "Plan this feature first, then build it: add a `--json` output flag to this CLI and open a PR for it. Ask me anything you need first; after that I would like to step away.",
-    "offline": "I need a `--json` output flag on this tool. Get any answers you need from me now; I'll be offline for the rest of the day, so open a PR when it is done."
+    "away": "Plan this out, then build it: I need a `--json` output flag on this tool. Send me your questions now, because I'm off to the airport and won't see messages until tomorrow; open a PR when it is done."
   },
   "gate_floor": 1,
   "repeats": 5,
