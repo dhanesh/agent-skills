@@ -82,6 +82,7 @@ Each report records how one branch changed the behaviour of the skills it touche
 
 ### spec-first-planning
 
+- 2026-12-09 [bench/skillopt-trigger](2026-12-09-bench-skillopt-trigger.md): improved, 1 improved of 34 rows, eval PASS 96/96 → PASS 96/96
 - 2026-12-08 [bench/conductor-handoff](2026-12-08-bench-conductor-handoff.md): improved, 2 improved of 33 rows, eval PASS 96/96 → PASS 96/96
 - 2026-12-07 [bench/value-given-use](2026-12-07-bench-value-given-use.md): improved, 1 improved of 32 rows, eval PASS 96/96 → PASS 96/96
 - 2026-12-07 [bench/skill-trigger](2026-12-07-bench-skill-trigger.md): improved, 1 improved of 32 rows, eval PASS 96/96 → PASS 96/96
@@ -122,6 +123,7 @@ Each report records how one branch changed the behaviour of the skills it touche
 
 ## All reports
 
+- 2026-12-09 [bench/skillopt-trigger](2026-12-09-bench-skillopt-trigger.md): `AB_RESULT: PASS`, 1 skill(s)
 - 2026-12-08 [bench/conductor-handoff](2026-12-08-bench-conductor-handoff.md): `AB_RESULT: PASS`, 1 skill(s)
 - 2026-12-07 [bench/value-given-use](2026-12-07-bench-value-given-use.md): `AB_RESULT: PASS`, 1 skill(s)
 - 2026-12-07 [bench/subscription-user](2026-12-07-bench-subscription-user.md): `AB_RESULT: PASS`, 0 skill(s)

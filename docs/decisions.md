@@ -261,3 +261,17 @@ sections; this file is the cross-spec log.
 - The winning description has 1,020 characters (limit 1,024). It leads with the step-away case, quotes four step-away phrasings, and adds a "Not for one-line edits, renames, typo fixes, explanations or test runs, even when the user is away" clause.
 - This is not yet adoption. The frozen rule still applies: on the held-out probes h-exclude and h-stdin, at least +3 sessions over the baseline 0/6; all negatives clean; p-idea 3/3 to idea-validation. The check is `/tmp/skillopt-adopt.sh`, about $5-7.
 - Evidence: `~/.local/share/agent-skills-bench/2026-12-10/skillopt-run/`.
+
+### 2026-12-10: SkillOpt winner adopted (step 2c)
+
+- The owner ran `/tmp/skillopt-adopt.sh`: the same 11 probes x 3 sessions as the baseline, with the winner. 33/33 valid. Cost $6.54.
+- Held-out step-away probes h-exclude and h-stdin: 0/6 at baseline, 6/6 with the winner. The rule needed +3. No significance test was in the frozen plan, and the 6 sessions are 3 repeats of 2 prompts, so they are not independent.
+- How independent the held-out probes are: no held-out prompt shares a quoted phrase with the description ("going off-grid until Monday", "sort out the details with me first; ... work through it on your own"). Two quotes in the description are copied from training prompts (t-sort, t-format). Every probe uses the same template: a flag or option for tally.py, then a PR. So this is generalisation within that family of requests, not beyond it.
+- All step-away probes: 0/12 to 12/12. Every positive probe: 9/21 to 21/21.
+- Negatives n-comment, n-question, n-tests and hn-import: 12/12 clean in both arms.
+- p-idea: idea-validation 3/3 in both arms.
+- Every part of the adoption rule passes. The description goes into spec-first-planning 2.18.0. The skill-graph `use_when` quote moves to "use when the user wants a feature, flag or option added".
+- Untested: no negative probe is a plain "add a small flag" request with no planning or step-away words. The new opening ("a feature, flag or option added (even a small one)") is the text most likely to over-trigger there. No end-to-end run with 2.18.0 has yet shown that the triggered path completes.
+- Limits: these are one-call probes. They show that the skill is called, not that the work is better. A step-away request now goes to unattended mode more often, and in the handoff runs that path cost about 19 times a plain session. t3 showed no gain in the questions asked. The value of the extra triggers is still unproven.
+- Spend on step 2: $5.14 + $6.89 + $6.54 = $18.57.
+- Evidence: `~/.local/share/agent-skills-bench/2026-12-10/skillopt-adopt/`.
