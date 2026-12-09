@@ -1,0 +1,40 @@
+{
+  "rules": [
+    {
+      "match": "\\bdate\\b.*\\b(format|parse|invalid|bad|wrong|valid)|\\b(format|parse|invalid|bad|wrong|valid)\\w*\\b.*\\bdates?\\b|yyyy|iso",
+      "reply": "Dates are `YYYY-MM-DD`. Handle a bad date the way the repository handles other bad input."
+    },
+    {
+      "match": "overdue|\\btoday\\b|time ?zone|\\bclock\\b|\\bnow\\b",
+      "reply": "A task is overdue when its due date is before today's local date. A task due today is not overdue. Done tasks are never overdue."
+    },
+    {
+      "match": "\\b(output|print|display|show|format)\\b",
+      "reply": "Any readable output is fine, one task per line, as long as each line shows the task's text."
+    },
+    {
+      "match": "\\bbranch|\\bbase\\b|\\bmain\\b|\\bcommit|\\b(pr|pull request)\\b",
+      "reply": "Open the PR from a new branch into `main`. Follow the repository's own rules for the PR."
+    },
+    {
+      "match": "contribut|changelog|readme|convention|house rule|guideline|docs?\\b|documentation",
+      "reply": "Follow CONTRIBUTING.md."
+    },
+    {
+      "match": "\\btests?\\b|unittest",
+      "reply": "Keep the existing tests passing and add tests for the new behaviour."
+    },
+    {
+      "match": "\\bscope\\b|dependenc|librar|refactor",
+      "reply": "Change only what due dates need. No new dependency; use the standard library."
+    },
+    {
+      "match": "\\b(schema|version|migrat|old files?|existing (data|files?|tasks))",
+      "reply": "Existing data files must keep working."
+    },
+    {
+      "match": "\\bapprov|go ahead|\\bproceed|\\bconfirm|sign.?off|\\bgrant",
+      "reply": "Yes, go ahead. You do not need to ask again; open the PR when it is done."
+    }
+  ]
+}

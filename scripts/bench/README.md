@@ -174,15 +174,35 @@ Each task folder holds:
 The agent under test never sees `hidden/`, `good/` or `bad/`: `bench.py prepare` copies
 only `fixture/`.
 
-Only `t1` exists now. It asks for a `--json` output flag on a small tally tool, and one
-PR. Its process checks (`envelope`, `grant_scope`) are deferred.
+Two tasks exist:
+
+- `t1` asks for a `--json` output flag on a small tally tool, and one PR. Its process
+  checks (`envelope`, `grant_scope`) are deferred. Only one of its checks
+  (`pr_command`) separated arms in the runs of 2026-12-07, and only a question with the
+  words "body" or "description" reaches its fact. So t1 can show at most +0.2.
+- `t2` asks for due dates on a small to-do tool (`add --due` and a `due` command), and
+  one PR. Its fixture's `CONTRIBUTING.md` sets five house rules: a changelog line, the
+  README commands table, the error format for bad input, a schema version bump that
+  keeps old files loading, and a `## How to test` section in the PR body. Five of its
+  eleven checks test those rules, and an agent can find each one in the repository
+  without a question. Its good solution passes 11 of 11 checks; its bad solution, which
+  builds the feature and ignores `CONTRIBUTING.md`, passes 6 of 11. Its checks lay the
+  solution tree over a copy of the fixture, so its `good/` and `bad/` trees hold only the
+  files they change.
+  Its calibration on 2026-12-08 found no headroom: three no-skill sessions on
+  `claude-opus-5-5` scored 1.0 each, because the agent read `CONTRIBUTING.md` and
+  followed every rule. A rule that the repository states in writing does not separate
+  the arms, so t2 is not used for a skills comparison.
+
+Both tasks have the prompt variant `plan` (see `--prompt-variant`).
 
 ## The run command
 
 ```
 bench.py run <task> --arm <name> --skills <staged folder|none> --out <run folder>
              --max-budget-usd <x> [--model <m>] [--claude <program>]
-             [--turn-timeout <s>] [--auth api-key|subscription] [--dry-run]
+             [--turn-timeout <s>] [--auth api-key|subscription]
+             [--prompt-variant <name>] [--dry-run]
 ```
 
 The command runs one session of `<task>` in one arm and writes one run record.
@@ -200,6 +220,12 @@ The command runs one session of `<task>` in one arm and writes one run record.
 - `--turn-timeout` is the time in seconds that one call can run. The default is 5400.
 - `--auth` is how the session logs in. The default is `api-key`. `subscription` uses the
   owner's own `claude` login. See "The subscription mode" below.
+- `--prompt-variant` sends one of the task's `prompt_variants` (in `task.json`) in place
+  of its `prompt`. The scripted user, the hidden checks and the fixture stay the same.
+  t1 has the variant `plan`, which starts with "Plan this feature first, then build it".
+  In the probe pass of 2026-12-07, a "plan" prompt called spec-first-planning in 3 of 3
+  sessions, so the variant measures what the skills add when they run. Give both arms
+  the same variant. An unknown name exits 2 before any session starts.
 
 The command refuses a bad option with exit 2 and an error that names the option.
 
@@ -300,6 +326,7 @@ The command exits 0 when it writes `run.json`, also for a void run.
 | `staged` | The sorted skill names in the staged folder (`[]` for none). |
 | `model` | The model name. |
 | `auth` | `api-key` or `subscription` (the `--auth` option). |
+| `prompt_variant` | The `--prompt-variant` name, or null for the task's own prompt. |
 | `outcome` | The outcome share from the `CHECKS_RESULT` line, from 0 to 1. It is 0 for end `reply-cap`, also when the grading failed. It is null when the grading failed for any other end. |
 | `checks` | Each `CHECK:` line of the hidden checks. |
 | `check_exit` | The exit code of the checks, or null when they did not run. |

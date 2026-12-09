@@ -99,7 +99,7 @@ class Launch(unittest.TestCase):
     def run_t1(self, name, skills=None, arm="cand", budget="2", **kw):
         out = os.path.join(self.tmp, "runs", name)
         auth = kw.pop("auth", None)
-        extra = ["--auth", auth] if auth else []
+        extra = (["--auth", auth] if auth else []) + list(kw.pop("extra_args", []))
         proc = self.run_bench("t1", "--arm", arm, "--skills", skills or STAGE["dir"],
                               "--out", out, "--max-budget-usd", budget, *extra, **kw)
         return out, proc
@@ -374,6 +374,50 @@ class Launch(unittest.TestCase):
         self.assertNotIn("CLAUDE_CONFIG_DIR", names)
         self.assertNotIn(self.real, proc.stdout)
         self.assertFalse(os.path.exists(out))
+
+    def test_prompt_variant(self):
+        self.write_script([{"text": "Nothing to do.\nDONE", "total_cost_usd": 0.1}])
+        out, proc = self.run_t1("variant", extra_args=["--prompt-variant", "plan"])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(self.record(out)["prompt_variant"], "plan")
+        argv = self.calls()[0]
+        with open(os.path.join(T1, "task.json"), encoding="utf-8") as fh:
+            want = json.load(fh)["prompt_variants"]["plan"]
+        self.assertEqual(argv[argv.index("-p") + 1], want)
+
+    def test_default_prompt_records_no_variant(self):
+        self.write_script([{"text": "Nothing to do.\nDONE", "total_cost_usd": 0.1}])
+        out, proc = self.run_t1("novariant")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIsNone(self.record(out)["prompt_variant"])
+        argv = self.calls()[0]
+        self.assertTrue(argv[argv.index("-p") + 1].startswith("Add a `--json` output flag"))
+
+    def test_unknown_prompt_variant(self):
+        out, proc = self.run_t1("badvariant", extra_args=["--prompt-variant", "nope"])
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("--prompt-variant 'nope' is not in task t1's prompt_variants (plan)",
+                      proc.stderr)
+        self.assertEqual(self.calls(), [])
+        self.assertFalse(os.path.exists(out))
+
+    def test_bad_prompt_variants_field(self):
+        task = os.path.join(self.tmp, "task")
+        shutil.copytree(T1, task)
+        orig = bench.task_dir
+        bench.task_dir = lambda name: task
+        try:
+            for bad in ([], {"Bad Name": "x"}, {"plan": ""}, {"plan": 3}):
+                with open(os.path.join(task, "task.json"), encoding="utf-8") as fh:
+                    spec = json.load(fh)
+                spec["prompt_variants"] = bad
+                with open(os.path.join(task, "task.json"), "w", encoding="utf-8") as fh:
+                    json.dump(spec, fh)
+                with self.assertRaises(bench.BenchError) as ctx:
+                    bench.load_task("t1")
+                self.assertIn("prompt_variants", str(ctx.exception))
+        finally:
+            bench.task_dir = orig
 
     def test_default_run_records_api_key_auth(self):
         self.write_script([{"text": "Nothing to do.\nDONE", "total_cost_usd": 0.1}])
