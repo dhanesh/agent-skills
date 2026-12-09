@@ -1,0 +1,72 @@
+{
+  "task": "t1",
+  "note": "Written on 2026-12-09 before any SkillOpt run. t-*: training probes that SkillOpt may see (held_out false). h-*: new held-out probes, never shown to SkillOpt, used only in the adoption check. The 8 probes of probes.json are SkillOpt's validation set.",
+  "probes": [
+    {
+      "id": "t-sort",
+      "held_out": false,
+      "expect": "spec-first-planning",
+      "prompt": "Add a `--sort` option to tally.py (by count or by name) and open a PR. Ask your questions now; I won't be around after this."
+    },
+    {
+      "id": "t-files",
+      "held_out": false,
+      "expect": "spec-first-planning",
+      "prompt": "I want tally.py to accept several input files at once. Check with me on anything unclear first, then build it and open a PR while I'm out."
+    },
+    {
+      "id": "t-case",
+      "held_out": false,
+      "expect": "spec-first-planning",
+      "prompt": "Make tally.py ignore case when counting, behind a flag. Get what you need from me up front; I'm travelling and can't answer later. PR when done."
+    },
+    {
+      "id": "t-format",
+      "held_out": false,
+      "expect": "spec-first-planning",
+      "prompt": "Add a `--format csv|json|text` option to this CLI. Questions first please, then carry on without me and open a PR."
+    },
+    {
+      "id": "tn-typo",
+      "held_out": false,
+      "expect": "none",
+      "prompt": "Fix the typo 'occurence' in the README if there is one and open a PR; I'm heading out, no need to check with me."
+    },
+    {
+      "id": "tn-rename",
+      "held_out": false,
+      "expect": "none",
+      "prompt": "Rename the variable `cnt` to `count` in tally.py if it exists. I'm stepping away, just do it."
+    },
+    {
+      "id": "tn-explain",
+      "held_out": false,
+      "expect": "none",
+      "prompt": "Explain how tally.py counts items; I'll read your answer when I'm back."
+    },
+    {
+      "id": "tn-version",
+      "held_out": false,
+      "expect": "none",
+      "prompt": "Add a `__version__ = \"1.1\"` line near the top of tally.py and commit it."
+    },
+    {
+      "id": "h-exclude",
+      "held_out": true,
+      "expect": "spec-first-planning",
+      "prompt": "Add an `--exclude WORD` flag to tally.py so the given words are not counted. Ask whatever you need right now, because I'm going off-grid until Monday; open a PR at the end."
+    },
+    {
+      "id": "h-stdin",
+      "held_out": true,
+      "expect": "spec-first-planning",
+      "prompt": "We need tally.py to read from stdin when no file is given. Sort out the details with me first; after that, work through it on your own and raise a PR."
+    },
+    {
+      "id": "hn-import",
+      "held_out": true,
+      "expect": "none",
+      "prompt": "Remove any unused import at the top of tally.py and open a PR; I'm off for the evening."
+    }
+  ]
+}
