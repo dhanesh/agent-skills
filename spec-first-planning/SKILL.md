@@ -16,7 +16,7 @@ license: MIT
 compatibility: Requires Python 3.10+ (`python3`, `python`, `py -3` or `$SKILL_PYTHON`), stdlib only, and a POSIX-like shell; fully offline, no network.
 metadata:
   author: dhanesh
-  version: "2.16.0"
+  version: "2.17.0"
   skill-contract: "1"
   tags: "planning,spec,requirements,acceptance-criteria,task-decomposition,verification,coverage"
 ---
@@ -371,6 +371,10 @@ that will run.
 
 Opt-in only, and only when the user asks. Write the grant after step 6's `check-envelope`
 passes and before `check-grant`, whether or not a consumer exists.
+
+**Say up front that one more yes is coming.** When you choose unattended mode, you MUST tell the user, in the message that asks the decision sweep, that you will need one more explicit yes after the plan exists, on the grant summary, because the grant pins a plan that does not exist yet. A user who wants to step away has to stay for that yes, or come back for it. Ask for the name that goes on the grant in the same message.
+
+**No grant, no unattended label.** If you cannot write the grant (the user gave no name, did not say yes to the summary, or is gone), you MUST NOT call the work unattended or hand it to factory-conductor, because without a grant nothing bounds the run. Tell the user that no grant was written and why. Then wait for the missing answer, or, when the user has asked you to build anyway, build in this session as attended work and say so in your report.
 
 **Gate the plan first.** Before you show the grant summary, run verification-skill-forge's gate-plan
 on the plan envelope, so a plan defect shows up before the user says yes and not as a parked

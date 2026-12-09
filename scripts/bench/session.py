@@ -51,7 +51,9 @@ drive_session(program, prompt, *, workdir, out_dir, answers, allowed_tools, mode
        else void `no-result`
     3. the result event has no `total_cost_usd` -> end `error`, void `no-cost`, cost None
        (the cap can no longer be held, D5)
-    4. (the call's cost and token counts are added to the sums)
+    4. (the call's token counts are added to the sums, and the session cost becomes the
+       call's `total_cost_usd`, which the CLI reports as the session's running total; see
+       running_cost)
     5. the result subtype names the budget (BUDGET_SUBTYPE_WORD) -> end `budget`
     6. a non-zero exit code or `is_error` true -> end `error`, void `session-error`
     7. the summed cost reached the budget -> end `budget`
@@ -71,7 +73,8 @@ drive_session(program, prompt, *, workdir, out_dir, answers, allowed_tools, mode
       `no-cost` (VOIDS).
     - `replies`: the number of replies sent; `reply_texts`: their texts in order.
     - `calls`: the number of calls started.
-    - `cost_usd`: the summed `total_cost_usd`, or None after a `no-cost` end.
+    - `cost_usd`: the session's cost, the running total of the last call (running_cost),
+      or None after a `no-cost` end.
     - `tokens`: the summed usage counts, keyed by TOKEN_KEYS.
     - `session_id`: the session id.
     - `init_skills`: the skill list of the session's first init event, or None when that
@@ -154,6 +157,17 @@ END_CALL_CAP = "call-cap"
 ENDS = (END_DONE, END_REPLY_CAP, END_BUDGET, END_ERROR, END_CALL_CAP)
 VOID_TIMEOUT, VOID_SESSION_ERROR = "turn-timeout", "session-error"
 VOID_NO_RESULT, VOID_NO_COST = "no-result", "no-cost"
+
+
+def running_cost(so_far, reported):
+    """The session cost after a call that reported `reported` as its total_cost_usd.
+
+    The CLI reports the session's running total on every call, a resumed one too, so the
+    session cost is the latest report. Up to 2026-12-08 the bench added the reports
+    together, which counted every earlier call again (a $1.65 session was recorded as
+    $11.34). A running total never goes down, so a report below the cost so far is taken
+    as one call's own cost and added, in case a CLI reports per call."""
+    return reported if reported >= so_far else so_far + reported
 VOIDS = (VOID_TIMEOUT, VOID_SESSION_ERROR, VOID_NO_RESULT, VOID_NO_COST)
 
 
@@ -320,7 +334,7 @@ def drive_session(program, prompt, *, workdir, out_dir, answers, allowed_tools, 
                     state["init_has_skills"] = True
         result = _last_result(events)
         if result is not None and _number(result.get(f["cost_field"])):
-            state["cost_usd"] += result[f["cost_field"]]
+            state["cost_usd"] = running_cost(state["cost_usd"], result[f["cost_field"]])
             usage = result.get(f["usage_field"]) or {}
             for key in TOKEN_KEYS:
                 if _number(usage.get(key)):

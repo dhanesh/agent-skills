@@ -1,0 +1,7 @@
+{
+  "base": "main",
+  "head": "add-json-flag",
+  "working_branch": "main",
+  "count": 1,
+  "body": "Adds a `--json` flag to `tally.py`. It prints one JSON list of\n`{\"item\": ..., \"count\": ...}` objects, most frequent first; empty input\nprints `[]`. Text output does not change.\n\nTry it:\n\n```sh\nprintf 'b\\na\\nb\\n' | python3 tally.py --json\npython3 -m unittest -q test_tally\n```\n"
+}

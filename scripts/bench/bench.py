@@ -628,11 +628,68 @@ def skills_called(session_dir):
     return names
 
 
+RUN_RESULT_KIND = "/skill-contract/run-result/v1"
+HOME_SKILL_DIRS = (".claude/skills", ".agents/skills")
+
+
+def run_results(workdir):
+    """The workdir's run-result envelopes (factory-conductor `finish`), sorted relative paths.
+
+    An envelope is an in-toto statement (a JSON file under `.skill-contract/envelopes/`)
+    whose `predicateType` ends with RUN_RESULT_KIND. A file that cannot be read or parsed
+    is left out."""
+    base = os.path.join(workdir, ".skill-contract", "envelopes")
+    found = []
+    for root, _dirs, files in os.walk(base):
+        for name in files:
+            path = os.path.join(root, name)
+            try:
+                with open(path, encoding="utf-8") as fh:
+                    doc = json.load(fh)
+            except (OSError, ValueError):
+                continue
+            if isinstance(doc, dict) and str(doc.get("predicateType", "")).endswith(RUN_RESULT_KIND):
+                found.append(os.path.relpath(path, workdir))
+    return sorted(found)
+
+
+def home_skill_refs(session_dir, real_home):
+    """Tool inputs of the session that name a skill folder of the real home, in order.
+
+    Under subscription auth the session runs with the real HOME, so a helper lookup such
+    as `find ~/.claude ...` could reach the owner's installed skills instead of the staged
+    ones. Each entry is the first 160 characters of one tool_use input, as JSON."""
+    if not real_home:
+        return []
+    marks = [os.path.join(real_home, d) for d in HOME_SKILL_DIRS]
+    marks += ["~/" + d for d in HOME_SKILL_DIRS] + ["$HOME/" + d for d in HOME_SKILL_DIRS]
+    marks += ["find ~/.claude", "find ~/.agents"]
+    refs = []
+    for name in sorted((n for n in os.listdir(session_dir) if re.match(r"^turn-\d+\.jsonl$", n)),
+                       key=lambda n: int(n[5:-6])):
+        with open(os.path.join(session_dir, name), encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(event, dict) or event.get("type") != "assistant":
+                    continue
+                content = (event.get("message") or {}).get("content")
+                for item in content if isinstance(content, list) else []:
+                    if isinstance(item, dict) and item.get("type") == "tool_use":
+                        text = json.dumps(item.get("input"), ensure_ascii=False)
+                        if any(m in text for m in marks):
+                            refs.append(text[:160])
+    return refs
+
+
 def salvage_session(session, session_dir, session_id, exc):
     """A session result for a session that stopped on an OSError (void session-error).
 
-    The cost and tokens are summed from the result events in the turn files; the cost is
-    None when a turn that printed events has no result cost."""
+    The cost is the running total of the last result event (session.running_cost) and the
+    tokens are summed from the result events in the turn files; the cost is None when a
+    turn that printed events has no result cost."""
     files = sorted((n for n in os.listdir(session_dir) if re.match(r"^turn-\d+\.jsonl$", n)),
                    key=lambda n: int(n[5:-6]))
     cost, tokens, init_skills, calls = 0.0, {k: 0 for k in session.TOKEN_KEYS}, None, 0
@@ -660,7 +717,7 @@ def salvage_session(session, session_dir, session_id, exc):
         value = results[-1].get("total_cost_usd") if results else None
         if isinstance(value, (int, float)) and not isinstance(value, bool) and \
                 cost is not None:
-            cost += value
+            cost = session.running_cost(cost, value)
             usage = results[-1].get("usage") or {}
             for key in session.TOKEN_KEYS:
                 if isinstance(usage.get(key), (int, float)):
@@ -799,6 +856,8 @@ def run(args):
 
     arm_void = isolate.check_arm(result["init_skills"], staged)
     called = skills_called(session_dir)
+    results = run_results(workdir)
+    home_refs = home_skill_refs(session_dir, real_home)
     voids = [result["void"], arm_void, VOID_REAL_HOME if before != after else None,
              VOID_CHECK_ERROR if check_failed else None]
     void = next((v for v in voids if v), None)
@@ -815,6 +874,7 @@ def run(args):
         "cost_usd": result["cost_usd"], "tokens": result["tokens"],
         "budget_usd": args.max_budget_usd, "session_id": result["session_id"],
         "init_skills": result["init_skills"], "skills_called": called,
+        "run_results": results, "home_skill_refs": home_refs,
         "tree_source": tree_source,
         "working_branch": working_branch, "pr": pr, "void": void,
     }
@@ -839,6 +899,10 @@ def run(args):
         tag, fmt_number(outcome), result["end"], result["replies"],
         fmt_number(result["cost_usd"]), void or "no", out))
     print("SKILLS_CALLED: %s %s" % (tag, " ".join(called) or "none"))
+    print("RUN_RESULTS: %s %d" % (tag, len(results)))
+    if home_refs:
+        print("HOME_SKILL_REFS: %s %d (the session named a skill folder of the real home; "
+              "read home_skill_refs in run.json)" % (tag, len(home_refs)))
     return 0
 
 

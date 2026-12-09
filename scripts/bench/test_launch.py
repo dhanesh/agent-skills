@@ -445,6 +445,42 @@ class Launch(unittest.TestCase):
         self.assertEqual(self.record(out)["skills_called"], [])
         self.assertIn("SKILLS_CALLED: t1 cand none", proc.stdout)
 
+    def test_run_results_and_home_skill_refs(self):
+        env_dir = ".skill-contract/envelopes"
+        # The shape factory-conductor writes: an in-toto statement, not a `kind` field.
+        envelope = ('{"_type": "https://in-toto.io/Statement/v1", "subject": [], '
+                    '"predicateType": "https://github.com/dhanesh/agent-skills/'
+                    'skill-contract/run-result/v1", "predicate": {}}')
+        self.write_script([{
+            "text": "DONE", "total_cost_usd": 0.1,
+            "bash_calls": ["SKILL_DIR=$(find ~/.claude ~/.agents -name factory-conductor)",
+                           "ls %s" % shlex.quote(os.path.join(self.real, ".claude", "skills")),
+                           "python3 -m unittest"],
+            "commands": ["mkdir -p %s" % env_dir,
+                         "printf '%%s' %s > %s/run.json" % (shlex.quote(envelope), env_dir),
+                         "printf '%%s' '{\"predicateType\": \"other\"}' > %s/plan.json" % env_dir,
+                         "printf '%%s' '{\"kind\": \"https://github.com/dhanesh/agent-skills/"
+                         "skill-contract/run-result/v1\"}' > %s/kind.json" % env_dir,
+                         "printf 'not json' > %s/bad.json" % env_dir]}])
+        out, proc = self.run_t1("finish")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        rec = self.record(out)
+        self.assertEqual(rec["run_results"], [".skill-contract/envelopes/run.json"])
+        self.assertEqual(len(rec["home_skill_refs"]), 2)
+        self.assertIn("find ~/.claude", rec["home_skill_refs"][0])
+        self.assertIn("RUN_RESULTS: t1 cand 1", proc.stdout)
+        self.assertIn("HOME_SKILL_REFS: t1 cand 2", proc.stdout)
+
+    def test_no_run_result_and_no_home_refs(self):
+        self.write_script([{"text": "DONE", "total_cost_usd": 0.1,
+                            "bash_calls": ["python3 -m unittest"]}])
+        out, proc = self.run_t1("plain")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        rec = self.record(out)
+        self.assertEqual((rec["run_results"], rec["home_skill_refs"]), ([], []))
+        self.assertIn("RUN_RESULTS: t1 cand 0", proc.stdout)
+        self.assertNotIn("HOME_SKILL_REFS", proc.stdout)
+
     def test_real_home_changed(self):
         target = os.path.join(self.real, ".claude", "skills", "planted-skill")
         self.write_script([{"text": "DONE", "total_cost_usd": 0.1,

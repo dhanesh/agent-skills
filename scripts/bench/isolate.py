@@ -193,10 +193,13 @@ def install_project_skills(workdir, skills_dir):
                            "stage the skills again, or pass None (no folder) for the none arm"
                            % skills_dir)
     target = os.path.join(workdir, ".claude", "skills")
-    if os.path.exists(target):
-        raise IsolateError("ISOLATE_ERROR: %s exists already; the task's fixture must not "
-                           "hold a .claude/skills folder" % target)
-    os.makedirs(target)
+    # A fixture can ship its own project skills (t1g ships a verify skill). Both arms then
+    # start with them; a staged skill must not replace one, or the arms would differ.
+    clash = sorted(n for n in names if os.path.lexists(os.path.join(target, n)))
+    if clash:
+        raise IsolateError("ISOLATE_ERROR: %s holds %s already; a staged skill must not "
+                           "replace a skill of the task's fixture" % (target, ", ".join(clash)))
+    os.makedirs(target, exist_ok=True)
     for name in names:
         shutil.copytree(os.path.join(skills_dir, name), os.path.join(target, name),
                         symlinks=True)

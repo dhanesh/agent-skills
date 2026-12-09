@@ -116,7 +116,8 @@ class FakeClaude(unittest.TestCase):
         events = self.events(second)
         self.assertEqual(events[0]["session_id"], "sess-123")
         self.assertEqual(events[-1]["result"], "All done.\nDONE")
-        self.assertEqual(events[-1]["total_cost_usd"], 0.5)
+        # A resumed call reports the session's running total, as the real CLI does.
+        self.assertEqual(events[-1]["total_cost_usd"], 0.75)
 
         calls = self.calls()
         self.assertEqual(calls, [D3_FIRST, ["-p", "Use main.", "--resume", "sess-123",
