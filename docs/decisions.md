@@ -253,3 +253,11 @@ sections; this file is the cross-spec log.
 - The kill rule needs 10/12 on the step-away probes. The result is 0/12, so the kill rule does not fire. The SkillOpt run goes ahead, under the frozen plan.
 - Note: the "ask me first, then I'll step away" clause in the current description did not trigger the skill once.
 - Evidence: `~/.local/share/agent-skills-bench/2026-12-10/skillopt-baseline/`.
+
+### 2026-12-10: SkillOpt run result (step 2b)
+
+- The owner ran `/tmp/skillopt-run/run.sh`. Probe spend $6.89 of the $18 cap. Wall time 9 minutes. Three steps: one accept, one skip, one reject.
+- Validation (7 probes, h-* not included): baseline 5/7, the winner from step 1 7/7. The step-3 candidate scored 0 and was rejected.
+- The winning description has 1,020 characters (limit 1,024). It leads with the step-away case, quotes four step-away phrasings, and adds a "Not for one-line edits, renames, typo fixes, explanations or test runs, even when the user is away" clause.
+- This is not yet adoption. The frozen rule still applies: on the held-out probes h-exclude and h-stdin, at least +3 sessions over the baseline 0/6; all negatives clean; p-idea 3/3 to idea-validation. The check is `/tmp/skillopt-adopt.sh`, about $5-7.
+- Evidence: `~/.local/share/agent-skills-bench/2026-12-10/skillopt-run/`.
