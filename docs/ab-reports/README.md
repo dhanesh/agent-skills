@@ -83,6 +83,8 @@ Each report records how one branch changed the behaviour of the skills it touche
 ### spec-first-planning
 
 - 2026-12-08 [bench/conductor-handoff](2026-12-08-bench-conductor-handoff.md): improved, 2 improved of 33 rows, eval PASS 96/96 → PASS 96/96
+- 2026-12-07 [bench/value-given-use](2026-12-07-bench-value-given-use.md): improved, 1 improved of 32 rows, eval PASS 96/96 → PASS 96/96
+- 2026-12-07 [bench/skill-trigger](2026-12-07-bench-skill-trigger.md): improved, 1 improved of 32 rows, eval PASS 96/96 → PASS 96/96
 - 2026-12-07 [bench/conductor-handoff](2026-12-07-bench-conductor-handoff.md): improved, 2 improved of 33 rows, eval PASS 96/96 → PASS 96/96
 - 2026-12-04 [factory/the-model-free-benchmark-harness-full-verifier-briefs-and-planned-code-notes](2026-12-04-factory-the-model-free-benchmark-harness-full-verifier-briefs-and-planned-code-notes.md): improved, 1 improved of 31 rows, eval PASS 96/96 → PASS 96/96
 - 2026-12-04 [factory/pin-scope-a-passing-a-b-gate-and-a-repo-monitor](2026-12-04-factory-pin-scope-a-passing-a-b-gate-and-a-repo-monitor.md): improved, 4 improved of 30 rows, eval PASS 81/81 → PASS 96/96
@@ -121,8 +123,10 @@ Each report records how one branch changed the behaviour of the skills it touche
 ## All reports
 
 - 2026-12-08 [bench/conductor-handoff](2026-12-08-bench-conductor-handoff.md): `AB_RESULT: PASS`, 1 skill(s)
+- 2026-12-07 [bench/value-given-use](2026-12-07-bench-value-given-use.md): `AB_RESULT: PASS`, 1 skill(s)
 - 2026-12-07 [bench/subscription-user](2026-12-07-bench-subscription-user.md): `AB_RESULT: PASS`, 0 skill(s)
 - 2026-12-07 [bench/subscription-auth](2026-12-07-bench-subscription-auth.md): `AB_RESULT: PASS`, 0 skill(s)
+- 2026-12-07 [bench/skill-trigger](2026-12-07-bench-skill-trigger.md): `AB_RESULT: PASS`, 1 skill(s)
 - 2026-12-07 [bench/conductor-handoff](2026-12-07-bench-conductor-handoff.md): `AB_RESULT: PASS`, 1 skill(s)
 - 2026-12-05 [factory/launcher-work](2026-12-05-factory-launcher-work.md): `AB_RESULT: PASS`, 0 skill(s)
 - 2026-12-04 [factory/the-model-free-benchmark-harness-full-verifier-briefs-and-planned-code-notes](2026-12-04-factory-the-model-free-benchmark-harness-full-verifier-briefs-and-planned-code-notes.md): `AB_RESULT: PASS`, 2 skill(s)
