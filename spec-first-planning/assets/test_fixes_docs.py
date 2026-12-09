@@ -20,7 +20,7 @@ sys.path.insert(0, HERE)
 import spec_lint  # noqa: E402
 import spec_to_tasks  # noqa: E402
 
-VERSION = "2.15.0"
+VERSION = "2.17.0"
 DOCS = (("SKILL.md",), ("README.md",), ("references", "spec-format.md"))
 
 

@@ -74,7 +74,8 @@ class Session(unittest.TestCase):
         return session.drive_session(
             [sys.executable, FAKE], "Fix the tally bug.", workdir=self.work, out_dir=self.out,
             answers=self.answers, allowed_tools=TOOLS, model="some-model", budget=budget,
-            env=self.env, turn_timeout=turn_timeout, session_id=kw.get("session_id"))
+            env=self.env, turn_timeout=turn_timeout, session_id=kw.get("session_id"),
+            max_calls=kw.get("max_calls"))
 
     def calls(self):
         path = os.path.join(self.scripts, "calls.jsonl")
@@ -255,6 +256,35 @@ class Session(unittest.TestCase):
         with self.assertRaises(session.SessionError):
             self.drive()
         self.assertEqual(self.calls(), [])
+
+    def test_max_calls(self):
+        self.write_script([{"text": "DONE"}])
+        for bad in (0, -1, 1.5, True, "1"):
+            with self.assertRaises(session.SessionError):
+                self.drive(max_calls=bad)
+        self.assertEqual(self.calls(), [])
+        self.write_script([{"text": "Which shape?", "total_cost_usd": 0.1},
+                           {"text": "DONE", "total_cost_usd": 0.1}])
+        res = self.drive(max_calls=1)
+        self.assertEqual((res["end"], res["void"], res["calls"], res["replies"]),
+                         ("call-cap", None, 1, 0))
+        self.assertEqual(len(self.calls()), 1)
+
+    def test_cost_is_the_running_total_not_a_sum_of_totals(self):
+        # Each resumed call reports the session's running total (0.5, 1.0, 1.5). Adding
+        # those up gave 3.0 and ended the session at the 2.0 budget; the cost is 1.5.
+        self.write_script([{"text": "Which shape?", "total_cost_usd": 0.5},
+                           {"text": "Which order?", "total_cost_usd": 0.5},
+                           {"text": "DONE", "total_cost_usd": 0.5}])
+        res = self.drive(budget=2.0)
+        self.assertEqual((res["end"], res["calls"]), ("done", 3))
+        self.assertAlmostEqual(res["cost_usd"], 1.5)
+
+    def test_running_cost(self):
+        self.assertEqual(session.running_cost(0.0, 0.34), 0.34)
+        self.assertEqual(session.running_cost(0.34, 0.86), 0.86)
+        # A report below the cost so far is one call's own cost (a per-call CLI).
+        self.assertAlmostEqual(session.running_cost(0.86, 0.1), 0.96)
 
     def test_budget_arg_rounds_down(self):
         self.assertEqual(session.budget_arg(2.0), "2")

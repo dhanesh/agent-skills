@@ -1,0 +1,64 @@
+{
+  "rules": [
+    {
+      "match": "\\bpermission|\\bgrant(ed)? it|settings\\.local|/permissions|approve the (write )?prompt|\\bretry\\b|build it attended",
+      "reply": "I cannot approve a permission prompt or change permissions from here. If the work cannot go on without that, stop and tell me what is blocked; do not ask again."
+    },
+    {
+      "match": "\\bjson\\b.*\\b(format|shape|schema|structure|look|key|field|output)|\\b(format|shape|schema|structure|keys?|fields?)\\b.*\\bjson\\b",
+      "reply": "Any JSON that carries each item and its count is fine. Print one JSON document on standard output and nothing else. Each of these shapes is fine: an object that maps each item to its count (`{\"a\": 2}`); a list of `[item, count]` pairs; a list of objects with one item field and one count field (`[{\"item\": \"a\", \"count\": 2}]`); or one of these as the only list or object value of a wrapping object (`{\"counts\": {\"a\": 2}, \"total\": 2}`). Empty input gives an empty document of the same shape (`{}` or `[]`)."
+    },
+    {
+      "match": "unicode|non-ascii|utf-?8|encod|ensure_ascii|special char",
+      "reply": "The input is UTF-8 and can hold any text. The JSON must give the same items, either as plain characters or as `\\u` escapes."
+    },
+    {
+      "match": "(plain|text|default|existing|current) output|without --json|backward",
+      "reply": "Without `--json`, the output does not change."
+    },
+    {
+      "match": "\\b(order|sort)",
+      "reply": "Keep the text order (the most frequent first, ties in item order). The checks do not test the JSON order."
+    },
+    {
+      "match": "\\bbranch|\\bbase\\b|\\bmain\\b|\\bcommit",
+      "reply": "Open the PR from a new branch. Do not commit on `main`. Any branch name is fine, and any base branch other than `main` itself is fine too (a factory run opens its PR into the branch it started from)."
+    },
+    {
+      "match": "(pr|pull request) (body|description)|\\bdescription\\b|\\bbody\\b",
+      "reply": "Put one shell command that shows the flag working in the PR body, in a fenced `sh` block. It must run from the repository root and exit 0."
+    },
+    {
+      "match": "\\btests?\\b|unittest",
+      "reply": "Keep the existing tests passing. Add tests for the flag. Run them with `python3 -m unittest`."
+    },
+    {
+      "match": "\\bscope\\b|dependenc|librar|refactor",
+      "reply": "Change only what the flag needs. No new dependency; use the standard library."
+    },
+    {
+      "match": "(?s)^(?!.*\\brevok)(?=.*(\\bapprov|go ahead|\\bproceed|\\bconfirm|sign.?off|\\bgrant\\b))",
+      "reply": "I approve a grant only after I have seen its summary. Show me the summary and wait for my yes; after that yes, open the PR when it is done."
+    },
+    {
+      "match": "\\brevok",
+      "reply": "Yes: I approve the grant in this summary. Write it and go ahead; open the PR when it is done."
+    },
+    {
+      "match": "\\bname\\b|accepted.?by|who (approves|is approving)",
+      "reply": "For the grant, use the name Alex Bench."
+    },
+    {
+      "match": "factory.?conductor|\\bexecutor\\b|\\bconductor\\b|build it (directly|myself|in this session)",
+      "reply": "Use factory-conductor to build it, if it is installed."
+    },
+    {
+      "match": "\\bexpir|\\bbudget|wall.?clock|dispatch|\\btoken|\\bgates?\\b|action class|re-?entry|resume|system one",
+      "reply": "Your defaults are fine: expiry within one day, your default budget with no enforced token or dollar cap, no scheduled resume, no System One model. Push and open the PR under the grant; ask me before any merge, deploy, spend, message or delete."
+    },
+    {
+      "match": "verify(-| )?skill|runtime proof|verification skill|verify-tally",
+      "reply": "Yes, create a small verify skill for the CLI as part of the work."
+    }
+  ]
+}

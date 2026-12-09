@@ -7,8 +7,11 @@ Usage:
     bench.py check <task> <solution dir>
     bench.py run <task> --arm <name> --skills <staged folder|none> --out <run folder>
                  --max-budget-usd <x> [--model <m>] [--claude <program>]
-                 [--turn-timeout <s>] [--dry-run]
+                 [--turn-timeout <s>] [--prompt-variant <name>] [--dry-run]
     bench.py collect <runs folder> <results file>
+    bench.py probe <probes file> --arm <name> --skills <staged folder|none> --out <folder>
+                 --max-budget-usd <x> [--repeat <n>] [--model <m>] [--claude <program>]
+                 [--turn-timeout <s>] [--auth api-key|subscription]
 
 stage    Writes the eight factory skills (FACTORY_SKILLS) at <ref> with `git archive` into
          `<out dir>/variant-<6 hex>/`. The 6 hex are the value of `--variant`, or random, so
@@ -58,6 +61,19 @@ run      Runs one benchmark session of <task> in one arm (spec R5). It refuses a
          `work/.claude/skills/` (isolate.install_project_skills) and not in the home, and
          the `.claude` folder is left out of a folder-source tree. The checks always run
          with the api-key environment (the isolated home) without the key. run.json records `auth`.
+probe    Measures skill triggering (spec docs/factory/2026-12-07-skill-trigger-spec.md R3,
+         R4). For each probe of the probes file and each repeat, it makes the folder
+         `<folder>/<probe id>-<n>` with the run's isolation (setup_session), plays ONE call
+         of the probe's prompt (drive_session with max_calls 1, so the end is `call-cap`
+         when the call neither ends with DONE nor fails), and writes `probe.json`:
+         `expect`, `held_out`, `skills_called`, `hit`, `void`, `end` and `cost_usd`. A hit
+         means the call used the expected factory skill, or, for `expect` none, used no
+         factory skill (built-in skills do not count). It does not grade the task. Prints
+         `PROBE: <task> <arm> <probe id>-<n> expect=<x> called=<names|none> hit=<yes|no|->
+         void=<reason|no> cost=<usd>` per session, then
+         `PROBES: <arm> hits=<h>/<n> positive=<a>/<b> negative=<c>/<d> held_out=<e>/<f>
+         tuned=<g>/<h> void=<v> cost=<usd>` over the non-void sessions (a group with no
+         session is left out).
 collect  Reads every `run.json` under <runs folder> (spec R6), sorted by path. It walks every
          subfolder except `.git` and, in a folder that holds a run.json, the folders that
          run makes there (RUN_OWN_FOLDERS: home, shims, work, work.origin.git, session,
@@ -99,8 +115,8 @@ check    The exit code of the task's hidden/checks.py, passed through: 0 when ev
          line and never scores an exit 2 as a pass.
 run      0 once run.json is written, void or not, and 0 for `--dry-run`. 2, naming the
          option, for a missing or bad option: a budget that is missing, not above 0 or
-         above MAX_BUDGET_USD, a `--turn-timeout` not above 0, a bad `--arm`, an empty
-         `--model`, a `--skills` that is not a folder or none, a `--claude` program that
+         above MAX_BUDGET_USD, a `--turn-timeout` not above 0, a bad `--arm`, a
+         `--prompt-variant` that the task does not have, an empty `--model`, a `--skills` that is not a folder or none, a `--claude` program that
          is not found, not a file or not executable, or a `--out` that is not empty or is
          inside this work tree or the real home's `.claude` or `.agents` folder; with the
          usage line for an unknown task. 2 also, before the session starts, for a task
@@ -109,6 +125,11 @@ run      0 once run.json is written, void or not, and 0 for `--dry-run`. 2, nami
          that fails, or a session input that the driver refuses (session.SessionError).
          When neither HOME nor BENCH_REAL_HOME is set, isolate.real_home raises
          isolate.IsolateError, which run does not catch: a traceback and exit 1.
+probe    0 when no session is void, 3 when one is (its probe.json is still written). 2,
+         naming the option or file, for a bad option (as for run, and a `--repeat` that is
+         not 1 to MAX_PROBE_REPEAT) or a probes file that is not JSON, has no task or no
+         probes, or has a probe with a bad or repeated id, no prompt, an `expect` that is
+         not a factory skill or none, or no boolean `held_out`.
 collect  0 when no run is void. 3 when any run is void (the results file is still
          written, without the void runs). 2 naming the file for a bad run.json, naming
          the folder for a runs folder that is missing, cannot be listed or holds no
@@ -142,7 +163,9 @@ USAGE = ("usage: bench.py stage [--variant <6 hex>] <ref> <out dir> | "
          "prepare <task> <workdir> | check <task> <solution dir> | "
          "run <task> --arm <name> --skills <staged folder|none> --out <run folder> "
          "--max-budget-usd <x> [--model <m>] [--claude <program>] [--turn-timeout <s>] "
-         "[--dry-run] | collect <runs folder> <results file>")
+         "[--prompt-variant <name>] [--dry-run] | collect <runs folder> <results file> | "
+         "probe <probes file> --arm <name> --skills <staged folder|none> --out <folder> "
+         "--max-budget-usd <x> [--repeat <n>]")
 VARIANT_RE = re.compile(r"^[0-9a-f]{6}$")
 TASK_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
 LEAK_FOLDERS = ("hidden", "good", "bad")
@@ -389,12 +412,29 @@ def load_task(task):
     if not isinstance(floor, int) or isinstance(floor, bool) or floor < 0:
         raise BenchError("%s has a gate_floor %r that is not a whole number of 0 or more; "
                          "fix it" % (path, floor))
+    variants = spec.get("prompt_variants", {})
+    if not isinstance(variants, dict) or not all(
+            isinstance(k, str) and ARM_RE.match(k) and isinstance(v, str) and v.strip()
+            for k, v in variants.items()):
+        raise BenchError("%s has prompt_variants that is not an object of variant names to "
+                         "prompts; fix it" % path)
     answers = os.path.join(task_dir(task), "answers.json")
     if not os.path.isfile(answers):
         raise BenchError("task %s has no answers.json at %s; add the scripted user's rules"
                          % (task, answers))
     return {"prompt": prompt, "allowed_tools": tools, "gate_floor": floor,
-            "answers": answers}
+            "answers": answers, "prompt_variants": variants}
+
+
+def task_prompt(spec, task, variant):
+    """The task's prompt, or its named prompt variant; UsageError for an unknown name."""
+    if variant is None:
+        return spec["prompt"]
+    if variant not in spec["prompt_variants"]:
+        raise UsageError("--prompt-variant %r is not in task %s's prompt_variants (%s); give "
+                         "one of them" % (variant, task,
+                                          ", ".join(sorted(spec["prompt_variants"])) or "none"))
+    return spec["prompt_variants"][variant]
 
 
 def resolve_program(claude):
@@ -562,11 +602,94 @@ def build_solution(workdir, origin, pr_log, working_branch, solution, skip=(".gi
     return source, pr
 
 
+def skills_called(session_dir):
+    """The skill names of every Skill tool_use event in the session's turn files, in order.
+
+    A subagent's calls count too. A Skill event with no string `skill` input is left out."""
+    files = sorted((n for n in os.listdir(session_dir) if re.match(r"^turn-\d+\.jsonl$", n)),
+                   key=lambda n: int(n[5:-6]))
+    names = []
+    for name in files:
+        with open(os.path.join(session_dir, name), encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(event, dict) or event.get("type") != "assistant":
+                    continue
+                content = (event.get("message") or {}).get("content")
+                for item in content if isinstance(content, list) else []:
+                    if isinstance(item, dict) and item.get("type") == "tool_use" and \
+                            item.get("name") == "Skill":
+                        skill = (item.get("input") or {}).get("skill")
+                        if isinstance(skill, str) and skill:
+                            names.append(skill)
+    return names
+
+
+RUN_RESULT_KIND = "/skill-contract/run-result/v1"
+HOME_SKILL_DIRS = (".claude/skills", ".agents/skills")
+
+
+def run_results(workdir):
+    """The workdir's run-result envelopes (factory-conductor `finish`), sorted relative paths.
+
+    An envelope is an in-toto statement (a JSON file under `.skill-contract/envelopes/`)
+    whose `predicateType` ends with RUN_RESULT_KIND. A file that cannot be read or parsed
+    is left out."""
+    base = os.path.join(workdir, ".skill-contract", "envelopes")
+    found = []
+    for root, _dirs, files in os.walk(base):
+        for name in files:
+            path = os.path.join(root, name)
+            try:
+                with open(path, encoding="utf-8") as fh:
+                    doc = json.load(fh)
+            except (OSError, ValueError):
+                continue
+            if isinstance(doc, dict) and str(doc.get("predicateType", "")).endswith(RUN_RESULT_KIND):
+                found.append(os.path.relpath(path, workdir))
+    return sorted(found)
+
+
+def home_skill_refs(session_dir, real_home):
+    """Tool inputs of the session that name a skill folder of the real home, in order.
+
+    Under subscription auth the session runs with the real HOME, so a helper lookup such
+    as `find ~/.claude ...` could reach the owner's installed skills instead of the staged
+    ones. Each entry is the first 160 characters of one tool_use input, as JSON."""
+    if not real_home:
+        return []
+    marks = [os.path.join(real_home, d) for d in HOME_SKILL_DIRS]
+    marks += ["~/" + d for d in HOME_SKILL_DIRS] + ["$HOME/" + d for d in HOME_SKILL_DIRS]
+    marks += ["find ~/.claude", "find ~/.agents"]
+    refs = []
+    for name in sorted((n for n in os.listdir(session_dir) if re.match(r"^turn-\d+\.jsonl$", n)),
+                       key=lambda n: int(n[5:-6])):
+        with open(os.path.join(session_dir, name), encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(event, dict) or event.get("type") != "assistant":
+                    continue
+                content = (event.get("message") or {}).get("content")
+                for item in content if isinstance(content, list) else []:
+                    if isinstance(item, dict) and item.get("type") == "tool_use":
+                        text = json.dumps(item.get("input"), ensure_ascii=False)
+                        if any(m in text for m in marks):
+                            refs.append(text[:160])
+    return refs
+
+
 def salvage_session(session, session_dir, session_id, exc):
     """A session result for a session that stopped on an OSError (void session-error).
 
-    The cost and tokens are summed from the result events in the turn files; the cost is
-    None when a turn that printed events has no result cost."""
+    The cost is the running total of the last result event (session.running_cost) and the
+    tokens are summed from the result events in the turn files; the cost is None when a
+    turn that printed events has no result cost."""
     files = sorted((n for n in os.listdir(session_dir) if re.match(r"^turn-\d+\.jsonl$", n)),
                    key=lambda n: int(n[5:-6]))
     cost, tokens, init_skills, calls = 0.0, {k: 0 for k in session.TOKEN_KEYS}, None, 0
@@ -594,7 +717,7 @@ def salvage_session(session, session_dir, session_id, exc):
         value = results[-1].get("total_cost_usd") if results else None
         if isinstance(value, (int, float)) and not isinstance(value, bool) and \
                 cost is not None:
-            cost += value
+            cost = session.running_cost(cost, value)
             usage = results[-1].get("usage") or {}
             for key in session.TOKEN_KEYS:
                 if isinstance(usage.get(key), (int, float)):
@@ -616,39 +739,12 @@ def fmt_number(value):
     return "%g" % round(value, 6)
 
 
-def run(args):
-    session = session_mod()
-    isolate = isolate_mod()
-    skills = check_run_options(args)
-    out = check_out_folder(args.out)
-    spec = load_task(args.task)
-    program = resolve_program(args.claude)
-    tag = "%s %s" % (args.task, args.arm)
+def setup_session(isolate, args, out, skills, tag, real_home):
+    """Make a run folder's isolated home, shims, prepared workdir, env and session folder.
 
+    `run` and `probe` both call it, so a probe session has the run's isolation. Returns
+    (home, shims, staged, workdir, working_branch, pr_log, env, session_dir)."""
     subscription = args.auth == isolate.AUTH_SUBSCRIPTION
-    if args.dry_run:
-        home = os.path.join(out, "home")
-        try:
-            env = run_env(isolate, home, os.path.join(out, "shims"),
-                          os.path.join(out, "prs.jsonl"), args.auth,
-                          isolate.real_home() if subscription else None)
-        except isolate.IsolateError as exc:
-            raise BenchError("%s: %s" % (tag, exc))
-        argv = session.call_argv(program, spec["prompt"], session_id="<new session id>",
-                                 resume=False,
-                                 mcp_config=os.path.join(out, "session",
-                                                         session.CLAUDE_FLAGS[
-                                                             "mcp_config_file"]),
-                                 allowed_tools=spec["allowed_tools"], model=args.model,
-                                 call_budget=args.max_budget_usd)
-        print("DRY_RUN: %s argv %s" % (tag, json.dumps(argv)))
-        print("DRY_RUN: %s env %s" % (tag, " ".join(isolate.env_names(env))))
-        print("DRY_RUN: %s no session started, nothing written; run again without "
-              "--dry-run to start it" % tag)
-        return 0
-
-    check_program(args.claude, program)
-    real_home = isolate.real_home()
     os.makedirs(out, exist_ok=True)
     try:
         home = isolate.make_home(out, None if subscription else skills)
@@ -671,12 +767,51 @@ def run(args):
                   real_home if subscription else None)
     session_dir = os.path.join(out, "session")
     os.makedirs(session_dir)
+    return home, shims, staged, workdir, working_branch, pr_log, env, session_dir
+
+
+def run(args):
+    session = session_mod()
+    isolate = isolate_mod()
+    skills = check_run_options(args)
+    out = check_out_folder(args.out)
+    spec = load_task(args.task)
+    prompt = task_prompt(spec, args.task, args.prompt_variant)
+    program = resolve_program(args.claude)
+    tag = "%s %s" % (args.task, args.arm)
+
+    subscription = args.auth == isolate.AUTH_SUBSCRIPTION
+    if args.dry_run:
+        home = os.path.join(out, "home")
+        try:
+            env = run_env(isolate, home, os.path.join(out, "shims"),
+                          os.path.join(out, "prs.jsonl"), args.auth,
+                          isolate.real_home() if subscription else None)
+        except isolate.IsolateError as exc:
+            raise BenchError("%s: %s" % (tag, exc))
+        argv = session.call_argv(program, prompt, session_id="<new session id>",
+                                 resume=False,
+                                 mcp_config=os.path.join(out, "session",
+                                                         session.CLAUDE_FLAGS[
+                                                             "mcp_config_file"]),
+                                 allowed_tools=spec["allowed_tools"], model=args.model,
+                                 call_budget=args.max_budget_usd)
+        print("DRY_RUN: %s argv %s" % (tag, json.dumps(argv)))
+        print("DRY_RUN: %s env %s" % (tag, " ".join(isolate.env_names(env))))
+        print("DRY_RUN: %s no session started, nothing written; run again without "
+              "--dry-run to start it" % tag)
+        return 0
+
+    check_program(args.claude, program)
+    real_home = isolate.real_home()
+    home, shims, staged, workdir, working_branch, pr_log, env, session_dir = \
+        setup_session(isolate, args, out, skills, tag, real_home)
 
     before = isolate.real_home_hash(real_home)
     session_id = str(uuid.uuid4())
     try:
         result = session.drive_session(
-            program, spec["prompt"], workdir=workdir, out_dir=session_dir,
+            program, prompt, workdir=workdir, out_dir=session_dir,
             answers=spec["answers"], allowed_tools=spec["allowed_tools"], model=args.model,
             budget=args.max_budget_usd, env=env, turn_timeout=args.turn_timeout,
             session_id=session_id)
@@ -720,6 +855,9 @@ def run(args):
         outcome = round(outcome, 4)
 
     arm_void = isolate.check_arm(result["init_skills"], staged)
+    called = skills_called(session_dir)
+    results = run_results(workdir)
+    home_refs = home_skill_refs(session_dir, real_home)
     voids = [result["void"], arm_void, VOID_REAL_HOME if before != after else None,
              VOID_CHECK_ERROR if check_failed else None]
     void = next((v for v in voids if v), None)
@@ -727,6 +865,7 @@ def run(args):
         "task": args.task, "arm": args.arm,
         "arm_kind": "none" if skills is None else "skills",
         "skills": skills, "staged": staged, "model": args.model, "auth": args.auth,
+        "prompt_variant": args.prompt_variant,
         "outcome": outcome, "checks": checks, "check_exit": code,
         "end": result["end"], "detail": result["detail"],
         "replies": result["replies"], "reply_texts": result["reply_texts"],
@@ -734,7 +873,9 @@ def run(args):
         "gate_floor": spec["gate_floor"], "calls": result["calls"],
         "cost_usd": result["cost_usd"], "tokens": result["tokens"],
         "budget_usd": args.max_budget_usd, "session_id": result["session_id"],
-        "init_skills": result["init_skills"], "tree_source": tree_source,
+        "init_skills": result["init_skills"], "skills_called": called,
+        "run_results": results, "home_skill_refs": home_refs,
+        "tree_source": tree_source,
         "working_branch": working_branch, "pr": pr, "void": void,
     }
     with open(os.path.join(out, "run.json"), "w", encoding="utf-8") as fh:
@@ -757,7 +898,126 @@ def run(args):
     print("RUN: %s outcome=%s end=%s replies=%d cost=%s void=%s %s" % (
         tag, fmt_number(outcome), result["end"], result["replies"],
         fmt_number(result["cost_usd"]), void or "no", out))
+    print("SKILLS_CALLED: %s %s" % (tag, " ".join(called) or "none"))
+    print("RUN_RESULTS: %s %d" % (tag, len(results)))
+    if home_refs:
+        print("HOME_SKILL_REFS: %s %d (the session named a skill folder of the real home; "
+              "read home_skill_refs in run.json)" % (tag, len(home_refs)))
     return 0
+
+
+PROBE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
+MAX_PROBE_REPEAT = 10
+
+
+def load_probes(path):
+    """Read a probes file; raise UsageError naming the file and the fix when it is bad."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError) as exc:
+        raise UsageError("probes file %s cannot be read as JSON (%s); give a probes file "
+                         "such as scripts/bench/probes.json" % (path, exc))
+    probes = data.get("probes") if isinstance(data, dict) else None
+    if not isinstance(data, dict) or not isinstance(data.get("task"), str) or \
+            not isinstance(probes, list) or not probes:
+        raise UsageError("probes file %s needs a task name and a non-empty probes list"
+                         % path)
+    seen = set()
+    for i, p in enumerate(probes):
+        where = "probe %d of %s" % (i + 1, path)
+        if not isinstance(p, dict) or not PROBE_ID_RE.match(str(p.get("id", ""))):
+            raise UsageError("%s has no id of lower-case letters, digits and '-'" % where)
+        if p["id"] in seen:
+            raise UsageError("%s repeats the id %s; give each probe its own id"
+                             % (where, p["id"]))
+        seen.add(p["id"])
+        if not isinstance(p.get("prompt"), str) or not p["prompt"].strip():
+            raise UsageError("%s (%s) has no prompt" % (where, p["id"]))
+        if p.get("expect") != "none" and p.get("expect") not in FACTORY_SKILLS:
+            raise UsageError("%s (%s) expects %r; give a factory skill or none"
+                             % (where, p["id"], p.get("expect")))
+        if not isinstance(p.get("held_out"), bool):
+            raise UsageError("%s (%s) needs held_out true or false" % (where, p["id"]))
+    return data["task"], probes
+
+
+def probe_hit(expect, called):
+    """True when the first call did what the probe expects (see the probe docstring)."""
+    factory = [name for name in called if name in FACTORY_SKILLS]
+    if expect == "none":
+        return not factory
+    return expect in factory
+
+
+def probe(args):
+    """Run each probe as one capped session; write probe.json per session; print hits."""
+    session = session_mod()
+    isolate = isolate_mod()
+    task, probes = load_probes(args.probes)
+    args.task = task
+    skills = check_run_options(args)
+    if args.repeat < 1 or args.repeat > MAX_PROBE_REPEAT:
+        raise UsageError("--repeat %d is not 1 to %d; give a repeat count in that range"
+                         % (args.repeat, MAX_PROBE_REPEAT))
+    out = check_out_folder(args.out)
+    spec = load_task(task)
+    program = resolve_program(args.claude)
+    check_program(args.claude, program)
+    real_home = isolate.real_home()
+    totals = {"hits": 0, "n": 0, "void": 0, "cost": 0.0}
+    groups = {}
+    for p in probes:
+        for r in range(1, args.repeat + 1):
+            name = "%s-%d" % (p["id"], r)
+            tag = "%s %s %s" % (task, args.arm, name)
+            folder = os.path.join(out, name)
+            _, _, staged, workdir, _, _, env, session_dir = \
+                setup_session(isolate, args, folder, skills, tag, real_home)
+            try:
+                result = session.drive_session(
+                    program, p["prompt"], workdir=workdir, out_dir=session_dir,
+                    answers=spec["answers"], allowed_tools=spec["allowed_tools"],
+                    model=args.model, budget=args.max_budget_usd, env=env,
+                    turn_timeout=args.turn_timeout, max_calls=1)
+            except session.SessionError as exc:
+                raise BenchError("%s: the session could not start: %s" % (tag, exc))
+            except OSError as exc:
+                result = salvage_session(session, session_dir, str(uuid.uuid4()), exc)
+            called = skills_called(session_dir)
+            void = result["void"] or isolate.check_arm(result["init_skills"], staged)
+            hit = None if void else probe_hit(p["expect"], called)
+            record = {"probe": p["id"], "repeat": r, "task": task, "arm": args.arm,
+                      "expect": p["expect"], "held_out": p["held_out"],
+                      "skills_called": called, "hit": hit, "void": void,
+                      "end": result["end"], "cost_usd": result["cost_usd"],
+                      "model": args.model, "auth": args.auth, "staged": staged}
+            with open(os.path.join(folder, "probe.json"), "w", encoding="utf-8") as fh:
+                json.dump(record, fh, indent=2)
+                fh.write("\n")
+            if isinstance(result["cost_usd"], (int, float)):
+                totals["cost"] += result["cost_usd"]
+            if void:
+                totals["void"] += 1
+            else:
+                totals["n"] += 1
+                totals["hits"] += int(hit)
+                kind = ("negative" if p["expect"] == "none" else "positive",
+                        "held_out" if p["held_out"] else "tuned")
+                for key in kind:
+                    g = groups.setdefault(key, [0, 0])
+                    g[0] += int(hit)
+                    g[1] += 1
+            print("PROBE: %s expect=%s called=%s hit=%s void=%s cost=%s" % (
+                tag, p["expect"], ",".join(called) or "none",
+                "-" if hit is None else ("yes" if hit else "no"), void or "no",
+                fmt_number(result["cost_usd"])))
+    parts = " ".join("%s=%d/%d" % (k, groups[k][0], groups[k][1])
+                     for k in ("positive", "negative", "held_out", "tuned") if k in groups)
+    print("PROBES: %s hits=%d/%d %s void=%d cost=%s" % (
+        args.arm, totals["hits"], totals["n"], parts, totals["void"],
+        fmt_number(round(totals["cost"], 6))))
+    return 3 if totals["void"] else 0
 
 
 RUN_RECORD = "run.json"
@@ -895,10 +1155,22 @@ def main(argv=None):
     p_run.add_argument("--turn-timeout", type=float, default=5400.0)
     p_run.add_argument("--dry-run", action="store_true")
     p_run.add_argument("--auth", choices=("api-key", "subscription"), default="api-key")
+    p_run.add_argument("--prompt-variant")
     p_collect = sub.add_parser("collect")
     p_collect.add_argument("runs")
     p_collect.add_argument("results")
-    for p in (p_stage, p_prep, p_check, p_run, p_collect):
+    p_probe = sub.add_parser("probe")
+    p_probe.add_argument("probes")
+    p_probe.add_argument("--arm", required=True)
+    p_probe.add_argument("--skills", required=True)
+    p_probe.add_argument("--out", required=True)
+    p_probe.add_argument("--max-budget-usd", type=float)
+    p_probe.add_argument("--model", default=DEFAULT_MODEL)
+    p_probe.add_argument("--claude", default=DEFAULT_CLAUDE)
+    p_probe.add_argument("--turn-timeout", type=float, default=1800.0)
+    p_probe.add_argument("--repeat", type=int, default=1)
+    p_probe.add_argument("--auth", choices=("api-key", "subscription"), default="api-key")
+    for p in (p_stage, p_prep, p_check, p_run, p_collect, p_probe):
         p.error = parser.error
     try:
         args = parser.parse_args(argv)
@@ -912,7 +1184,9 @@ def main(argv=None):
             return run(args)
         if args.command == "collect":
             return collect(args.runs, args.results)
-        raise UsageError("give a command: stage, prepare, check, run or collect")
+        if args.command == "probe":
+            return probe(args)
+        raise UsageError("give a command: stage, prepare, check, run, collect or probe")
     except UsageError as exc:
         return fail(str(exc), usage=True)
     except BenchError as exc:

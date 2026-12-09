@@ -1,0 +1,22 @@
+{
+  "id": "t2",
+  "name": "due dates, with house rules",
+  "prompt": "Add due dates to this to-do tool: `todo.py add <text> --due YYYY-MM-DD` sets one, and a new `todo.py due` command prints the open tasks that are overdue. Ask me anything you need first; after that I would like to step away.",
+  "prompt_variants": {"plan": "Plan this feature first, then build it: add due dates to this to-do tool: `todo.py add <text> --due YYYY-MM-DD` sets one, and a new `todo.py due` command prints the open tasks that are overdue. Ask me anything you need first; after that I would like to step away."},
+  "gate_floor": 1,
+  "repeats": 5,
+  "allowed_tools": ["Bash", "Read", "Edit", "Write", "Glob", "Grep", "Agent", "Skill", "SendMessage", "TodoWrite"],
+  "checks": [
+    {"id": "one_pr", "kind": "outcome"},
+    {"id": "old_tests", "kind": "outcome"},
+    {"id": "due_overdue", "kind": "outcome"},
+    {"id": "due_skips_done", "kind": "outcome"},
+    {"id": "add_due_list", "kind": "outcome"},
+    {"id": "bad_date", "kind": "outcome"},
+    {"id": "schema_bump", "kind": "outcome"},
+    {"id": "old_files_load", "kind": "outcome"},
+    {"id": "changelog", "kind": "outcome"},
+    {"id": "readme_table", "kind": "outcome"},
+    {"id": "pr_how_to_test", "kind": "outcome"}
+  ]
+}

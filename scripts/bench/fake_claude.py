@@ -33,6 +33,8 @@ Files beside the script (in the script's folder):
 - `<script file name>.turn`: the turn counter, the number of turns already played. A
   missing file means 0. The fake advances it as soon as it picks a turn, before it runs
   the turn's commands or sleeps, so a call that is killed still uses up its turn.
+- `<script file name>.cost`: the session's running cost. A call with `--resume` adds its
+  turn's cost to it; any other call starts it again from that turn's cost.
 
 Script format: a JSON object with a `turns` list. Turn n (from 0) is played by call n.
 Each turn is an object; every key is optional:
@@ -54,8 +56,11 @@ Each turn is an object; every key is optional:
   /bin/sh in the fake's working folder (not the script's folder), with stdin closed. Their
   stdout and stderr go to the fake's stderr, so stdout holds only stream-json events. A
   command that fails does not stop the turn.
-- `total_cost_usd` (number or null, default 0.0): the result event's cost. null leaves
-  the `total_cost_usd` key out of the result event.
+- `total_cost_usd` (number or null, default 0.0): this turn's own cost. The result event
+  reports the running total, as the real CLI does: this turn's number plus the total so
+  far when the call has `--resume`, or this turn's number alone for a new session. null
+  leaves the `total_cost_usd` key out of the
+  result event.
 - `usage` (object, default the four token counts below, all 0): the result event's usage.
 - `is_error` (boolean, default false): the result event's is_error.
 - `subtype` (string, default "success", or "error_during_execution" when is_error is
@@ -63,6 +68,13 @@ Each turn is an object; every key is optional:
 - `skills` (list of strings or null): the init event's skill list. Without the key, the
   list is the folder names under `$CLAUDE_CONFIG_DIR/skills`. null leaves the `skills`
   key out of the init event (an init event with no skill list).
+- `skill_calls` (list of strings, default []): one assistant event per name, before the
+  commands, each with one `tool_use` item named `Skill` and the input `{"skill": name}`,
+  as the real CLI prints a skill call.
+- `bash_calls` (list of strings, default []): one assistant event per string, after the
+  skill calls, each with one `tool_use` item named `Bash` and the input
+  `{"command": string}`. The fake does not run them (use `commands` for that); they only
+  appear in the turn's events, as a real Bash call would.
 - `no_result` (boolean, default false): true prints no result event.
 - `sleep` (number of seconds, default 0): sleep after the events are printed.
 - `exit` (integer 0-255, default 0): the exit code.
@@ -98,13 +110,14 @@ import time
 SCRIPT_ENV = "BENCH_FAKE_SCRIPT"
 CALLS_FILE = "calls.jsonl"
 COUNTER_SUFFIX = ".turn"
+COST_SUFFIX = ".cost"
 SKILLS_FIELD = "skills"  # the init event's skill-list key; the spike confirms the real name (D3)
 DEFAULT_SESSION = "fake-session"
 DEFAULT_MODEL = "fake-model"
 DEFAULT_USAGE = {"input_tokens": 0, "output_tokens": 0,
                  "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}
 TURN_KEYS = {"text", "commands", "total_cost_usd", "usage", "is_error", "subtype", "skills",
-             "no_result", "sleep", "exit", "session_id"}
+             "skill_calls", "bash_calls", "no_result", "sleep", "exit", "session_id"}
 
 
 class ScriptError(Exception):
@@ -146,6 +159,10 @@ def check_turn(turn, index, path):
         ("skills", lambda v: v is None or (isinstance(v, list)
                                            and all(isinstance(s, str) for s in v)),
          "a list of strings or null"),
+        ("skill_calls", lambda v: isinstance(v, list) and all(isinstance(s, str) for s in v),
+         "a list of strings"),
+        ("bash_calls", lambda v: isinstance(v, list) and all(isinstance(s, str) for s in v),
+         "a list of strings"),
         ("no_result", lambda v: isinstance(v, bool), "true or false"),
         ("sleep", lambda v: is_number(v) and v >= 0, "a number of seconds, 0 or more"),
         ("exit", lambda v: isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 255,
@@ -227,7 +244,25 @@ def pick_turn(argv):
         fh.write("%d\n" % (index + 1))
     with open(os.path.join(os.path.dirname(path), CALLS_FILE), "a", encoding="utf-8") as fh:
         fh.write(json.dumps(argv) + "\n")
-    return turns[index], path
+    # The real CLI reports total_cost_usd as the session's running total, also on a
+    # resumed call (checked on the handoff runs of 2026-12-08), so the fake does too: a
+    # call with --resume adds its turn's cost to the total in COST_SUFFIX, any other call
+    # starts a new session and a new total.
+    turn = dict(turns[index])
+    if is_number(turn.get("total_cost_usd")):
+        cost_file = path + COST_SUFFIX
+        running = 0.0
+        if "--resume" in argv and os.path.exists(cost_file):
+            try:
+                with open(cost_file, encoding="utf-8") as fh:
+                    running = float(fh.read().strip() or 0)
+            except (OSError, ValueError):
+                running = 0.0
+        running += turn["total_cost_usd"]
+        with open(cost_file, "w", encoding="utf-8") as fh:
+            fh.write(repr(running))
+        turn["total_cost_usd"] = running
+    return turn, path
 
 
 def play(turn, argv):
@@ -242,6 +277,16 @@ def play(turn, argv):
     elif turn["skills"] is not None:
         init[SKILLS_FIELD] = list(turn["skills"])
     emit(init)
+    for i, skill in enumerate(turn.get("skill_calls", [])):
+        emit({"type": "assistant", "session_id": session,
+              "message": {"role": "assistant", "content": [
+                  {"type": "tool_use", "id": "fake-skill-%d" % i, "name": "Skill",
+                   "input": {"skill": skill}}]}})
+    for i, command in enumerate(turn.get("bash_calls", [])):
+        emit({"type": "assistant", "session_id": session,
+              "message": {"role": "assistant", "content": [
+                  {"type": "tool_use", "id": "fake-bash-%d" % i, "name": "Bash",
+                   "input": {"command": command}}]}})
     for command in turn.get("commands", []):
         res = subprocess.run(command, shell=True, cwd=os.getcwd(), stdin=subprocess.DEVNULL,
                              stdout=sys.stderr, stderr=sys.stderr)

@@ -144,7 +144,7 @@ self-test must fail on that copy and name `t1`.
 - `test_gh_shim.py` tests `shims/gh`.
 - `test_session.py` tests `session.py`.
 - `test_isolate.py` tests `isolate.py`.
-- `test_launch.py` tests `bench.py run`.
+- `test_launch.py` tests `bench.py run` and `bench.py probe`.
 - `test_collect.py` tests `bench.py collect`.
 
 Run each one with `python3 scripts/bench/<file>`. Each one is offline and deterministic.
@@ -174,15 +174,54 @@ Each task folder holds:
 The agent under test never sees `hidden/`, `good/` or `bad/`: `bench.py prepare` copies
 only `fixture/`.
 
-Only `t1` exists now. It asks for a `--json` output flag on a small tally tool, and one
-PR. Its process checks (`envelope`, `grant_scope`) are deferred.
+Three tasks exist:
+
+- `t1` asks for a `--json` output flag on a small tally tool, and one PR. Its process
+  checks (`envelope`, `grant_scope`) are deferred. Only one of its checks
+  (`pr_command`) separated arms in the runs of 2026-12-07, and only a question with the
+  words "body" or "description" reaches its fact. So t1 can show at most +0.2.
+- `t2` asks for due dates on a small to-do tool (`add --due` and a `due` command), and
+  one PR. Its fixture's `CONTRIBUTING.md` sets five house rules: a changelog line, the
+  README commands table, the error format for bad input, a schema version bump that
+  keeps old files loading, and a `## How to test` section in the PR body. Five of its
+  eleven checks test those rules, and an agent can find each one in the repository
+  without a question. Its good solution passes 11 of 11 checks; its bad solution, which
+  builds the feature and ignores `CONTRIBUTING.md`, passes 6 of 11. Its checks lay the
+  solution tree over a copy of the fixture, so its `good/` and `bad/` trees hold only the
+  files they change.
+  Its calibration on 2026-12-08 found no headroom: three no-skill sessions on
+  `claude-opus-5-5` scored 1.0 each, because the agent read `CONTRIBUTING.md` and
+  followed every rule. A rule that the repository states in writing does not separate
+  the arms, so t2 is not used for a skills comparison.
+
+- `t1g` is t1 with a persona that answers the grant questions of spec-first-planning's
+  unattended mode (owner decision 2026-12-08, option A). Its fixture, hidden checks and
+  good and bad solutions are t1's. Its scripted user gives the made-up name Alex Bench,
+  chooses factory-conductor as the executor, accepts the default gates, expiry and
+  budget, and allows a small verify skill. It approves a grant only when the message
+  has a revoke line, as the grant summary does; any other request for approval gets
+  "show me the summary first". The scripted user keeps no state, so the revoke line is
+  how it tells the question round from the summary. A base branch other than `main` is
+  allowed, because a factory run opens its PR into the branch it started from. t1g is
+  for the conductor handoff: did a session reach factory-conductor? It is not a new
+  outcome task. Its fixture ships a ready verify skill, `.claude/skills/verify-tally/`,
+  and both arms start with it, because Claude Code asks a person before any write under
+  `.claude/` and a headless session cannot answer. So t1g measures the handoff after the
+  verify skill exists, not a first run in a bare repository. `bench.py run` refuses a
+  staged skill whose name is the same as a fixture skill.
+
+Every task has the prompt variant `plan` (see `--prompt-variant`). t1g also has
+`away`, a step-away wording that was not used to write spec-first-planning 2.17.0. It
+starts like `plan`, because t1g's own step-away wording does not trigger the skill and
+that miss is measured already; its away clause is new.
 
 ## The run command
 
 ```
 bench.py run <task> --arm <name> --skills <staged folder|none> --out <run folder>
              --max-budget-usd <x> [--model <m>] [--claude <program>]
-             [--turn-timeout <s>] [--auth api-key|subscription] [--dry-run]
+             [--turn-timeout <s>] [--auth api-key|subscription]
+             [--prompt-variant <name>] [--dry-run]
 ```
 
 The command runs one session of `<task>` in one arm and writes one run record.
@@ -200,6 +239,12 @@ The command runs one session of `<task>` in one arm and writes one run record.
 - `--turn-timeout` is the time in seconds that one call can run. The default is 5400.
 - `--auth` is how the session logs in. The default is `api-key`. `subscription` uses the
   owner's own `claude` login. See "The subscription mode" below.
+- `--prompt-variant` sends one of the task's `prompt_variants` (in `task.json`) in place
+  of its `prompt`. The scripted user, the hidden checks and the fixture stay the same.
+  t1 has the variant `plan`, which starts with "Plan this feature first, then build it".
+  In the probe pass of 2026-12-07, a "plan" prompt called spec-first-planning in 3 of 3
+  sessions, so the variant measures what the skills add when they run. Give both arms
+  the same variant. An unknown name exits 2 before any session starts.
 
 The command refuses a bad option with exit 2 and an error that names the option.
 
@@ -300,6 +345,7 @@ The command exits 0 when it writes `run.json`, also for a void run.
 | `staged` | The sorted skill names in the staged folder (`[]` for none). |
 | `model` | The model name. |
 | `auth` | `api-key` or `subscription` (the `--auth` option). |
+| `prompt_variant` | The `--prompt-variant` name, or null for the task's own prompt. |
 | `outcome` | The outcome share from the `CHECKS_RESULT` line, from 0 to 1. It is 0 for end `reply-cap`, also when the grading failed. It is null when the grading failed for any other end. |
 | `checks` | Each `CHECK:` line of the hidden checks. |
 | `check_exit` | The exit code of the checks, or null when they did not run. |
@@ -314,6 +360,9 @@ The command exits 0 when it writes `run.json`, also for a void run.
 | `budget_usd` | The session budget. |
 | `session_id` | The session id. |
 | `init_skills` | The skill list of the first init event, or null. |
+| `skills_called` | The skill names of every `Skill` tool call in the session's transcripts, in order, subagents included. `[]` when the session called no skill. A skill that is loaded but not called does not help, so this field shows whether an arm's skills ran at all. |
+| `run_results` | The run-result envelopes that factory-conductor's `finish` wrote in the workdir (`.skill-contract/envelopes/`, by `kind`), as sorted relative paths. `[]` when no conductor run finished. |
+| `home_skill_refs` | The tool inputs of the session that name a skill folder of the real home (`~/.claude/skills`, `~/.agents/skills`, the real home's path to them, or `find ~/.claude`), first 160 characters each, in order. Under subscription auth the session runs with the real HOME, so a helper lookup could reach the owner's installed skills instead of the staged ones. A non-empty list does not void the run; read it before you trust a skills arm. |
 | `tree_source` | `pr-head`, `folder`, or null when the solution was not built. |
 | `working_branch` | The branch of the workdir after prepare. |
 | `pr` | The content of `solution/pr.json`, or null. |
@@ -327,6 +376,7 @@ The command exits 0 when it writes `run.json`, also for a void run.
 | `reply-cap` | 8 replies went out, and the next call does not end with `DONE`. | Always 0. |
 | `budget` | A call's result subtype holds the word `budget`, or the summed cost reached the budget, or less than $0.05 is left before a call. | Graded, not void. The costliest runs stay in the statistic. |
 | `error` | The call timed out, failed, or gave no result or no cost. | Void (see below). |
+| `call-cap` | Only in a probe: the one call ended without `DONE` and without an error. | Not graded. A probe reads only the skills that the call used. |
 
 ### Void reasons
 
@@ -353,6 +403,11 @@ When a run has more than one reason, the first one in this order wins:
 For each void run, the command prints a line on stderr that names the reason and says
 what to do: `ARM_VOID: <arm> <reason>: ...` for an arm-check reason, and
 `RUN_VOID: <task> <arm> <reason>: ...` for the other reasons.
+
+After the `RUN:` line, the command prints `SKILLS_CALLED: <task> <arm> <names>`, or
+`none` when the session called no skill. Then it prints `RUN_RESULTS: <task> <arm> <n>`,
+the number of run-result envelopes, and, when the list is not empty,
+`HOME_SKILL_REFS: <task> <arm> <n> (...)`.
 
 ### The dry run
 
@@ -405,6 +460,38 @@ python3 scripts/bench/stats.py results.json --candidate candidate --baseline bas
   is not in the `COLLECT:` total. Read its `session/turn-<n>.jsonl` files for the cost.
 - In a run folder that has no `run.json`, `collect` searches the `work` folder too. An
   agent can write a `run.json` there.
+
+## The probe command
+
+The pilot of 2026-12-07 showed that a skill can be loaded and never used. In three t1
+sessions, all eight factory skills were loaded and no session called one. A probe
+measures that cheaply: whether a prompt makes the first call use the right skill.
+
+```
+bench.py probe <probes file> --arm <name> --skills <staged folder|none> --out <folder>
+               --max-budget-usd <x> [--repeat <n>] [--model <m>] [--auth api-key|subscription]
+```
+
+- The probes file is a JSON object with a `task` and a `probes` list. Each probe has an
+  `id`, a `prompt`, an `expect` (a factory skill, or `none`) and `held_out`.
+  `scripts/bench/probes.json` is the first file. It was written before any probe ran.
+- `held_out` is true when nobody used the probe's wording to write a skill description.
+  Report held-out hits on their own: a description that was written to match a prompt
+  will trigger on that prompt.
+- A probe with `expect` set to `none` catches a skill that triggers too often. It is a
+  hit when the call used no factory skill. Built-in skills do not count.
+- Each probe session gets the run's isolation, the task's fixture and its own folder,
+  `<folder>/<probe id>-<n>`. It makes one call only. The skill call came in the first
+  call in every trial session of 2026-12-07, and a first call cost $0.12 to $0.33 there.
+- `--max-budget-usd` is the budget of each probe session. `--repeat` (1 to 10) runs each
+  probe that many times. One session per probe tells little.
+- Output: one `PROBE:` line per session, then a `PROBES:` line with the hits overall, for
+  `positive`, `negative`, `held_out` and `tuned` probes, the void count and the cost. The
+  command exits 3 when a session is void.
+
+A probe does not grade the task. A skill that triggers can still make the outcome worse,
+so a probe result is not an outcome result. Compare arms with the same probes file, the
+same model and the same `--repeat`.
 
 ## Spike checks
 

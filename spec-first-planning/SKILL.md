@@ -1,23 +1,22 @@
 ---
 name: spec-first-planning
 description: >-
-  Turn a fuzzy feature request into a testable spec, then into a verifier-anchored task plan —
-  every requirement a falsifiable must-statement, every task naming the check that proves it
-  done. Plans with a manifold-style loop (constrain → tension → anchor → choose): a light pass
-  by default, the full loop to convergence on request. Use when the user says "plan this
-  feature", "write a spec for X", "break this down into tasks", "what would done look like", or
-  hands over a vague idea that needs requirements before code. Opt-in unattended mode asks
-  every human decision upfront and, after the user's explicit yes, writes an autonomy-grant
-  envelope that covers only reversible work. Ships a deterministic spec linter and a spec→tasks compiler
-  that reports the requirement↔task coverage map. Not the executor — hands a skill-contract
-  task-plan envelope to the implementing session or a loop built with
-  crafting-self-prompting-loops; not a project-management tracker; complements, not replaces,
-  heavier PRD workflows.
+  Turn a feature request into a testable spec, then into a verifier-anchored task plan — every
+  requirement a falsifiable must-statement, every task naming the check that proves it done.
+  Use when the user says "plan this feature", "write a spec for X", "break this down into
+  tasks", "what would done look like", hands over a vague idea that needs requirements before
+  code, or wants a change built while they are away ("ask me what you need first, then I'll step
+  away"): that is the unattended mode, which asks every decision upfront and, after the user's
+  explicit yes, writes an autonomy-grant envelope for reversible work only. Plans with a
+  manifold-style loop (constrain → tension → anchor → choose), a light pass by default. Ships a
+  deterministic spec linter and a spec→tasks compiler with a requirement↔task coverage map. Not
+  the executor — hands a skill-contract task-plan envelope to the implementing session or a
+  crafting-self-prompting-loops loop; not a project-management tracker.
 license: MIT
 compatibility: Requires Python 3.10+ (`python3`, `python`, `py -3` or `$SKILL_PYTHON`), stdlib only, and a POSIX-like shell; fully offline, no network.
 metadata:
   author: dhanesh
-  version: "2.15.0"
+  version: "2.17.0"
   skill-contract: "1"
   tags: "planning,spec,requirements,acceptance-criteria,task-decomposition,verification,coverage"
 ---
@@ -372,6 +371,10 @@ that will run.
 
 Opt-in only, and only when the user asks. Write the grant after step 6's `check-envelope`
 passes and before `check-grant`, whether or not a consumer exists.
+
+**Say up front that one more yes is coming.** When you choose unattended mode, you MUST tell the user, in the message that asks the decision sweep, that you will need one more explicit yes after the plan exists, on the grant summary, because the grant pins a plan that does not exist yet. A user who wants to step away has to stay for that yes, or come back for it. Ask for the name that goes on the grant in the same message.
+
+**No grant, no unattended label.** If you cannot write the grant (the user gave no name, did not say yes to the summary, or is gone), you MUST NOT call the work unattended or hand it to factory-conductor, because without a grant nothing bounds the run. Tell the user that no grant was written and why. Then wait for the missing answer, or, when the user has asked you to build anyway, build in this session as attended work and say so in your report.
 
 **Gate the plan first.** Before you show the grant summary, run verification-skill-forge's gate-plan
 on the plan envelope, so a plan defect shows up before the user says yes and not as a parked

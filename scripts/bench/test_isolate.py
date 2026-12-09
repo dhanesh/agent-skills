@@ -206,6 +206,26 @@ class Isolate(unittest.TestCase):
         with self.assertRaises(isolate.IsolateError):
             isolate.install_project_skills(work, self.staged)
 
+    def test_project_skills_keep_fixture_skills(self):
+        work = os.path.join(self.tmp, "work")
+        own = os.path.join(work, ".claude", "skills", "verify-tally")
+        os.makedirs(own)
+        with open(os.path.join(own, "SKILL.md"), "w") as fh:
+            fh.write("fixture skill\n")
+        names = isolate.install_project_skills(work, self.staged)
+        self.assertEqual(names, sorted(FACTORY_SKILLS))
+        skills = os.path.join(work, ".claude", "skills")
+        self.assertEqual(sorted(os.listdir(skills)), sorted(list(FACTORY_SKILLS) + ["verify-tally"]))
+        with open(os.path.join(own, "SKILL.md")) as fh:
+            self.assertEqual(fh.read(), "fixture skill\n")
+
+    def test_project_skills_refuse_a_clash(self):
+        work = os.path.join(self.tmp, "work")
+        os.makedirs(os.path.join(work, ".claude", "skills", sorted(FACTORY_SKILLS)[0]))
+        with self.assertRaises(isolate.IsolateError) as ctx:
+            isolate.install_project_skills(work, self.staged)
+        self.assertIn(sorted(FACTORY_SKILLS)[0], str(ctx.exception))
+
     def test_project_skills_none_arm_and_bad_folder(self):
         work = os.path.join(self.tmp, "work")
         os.makedirs(work)

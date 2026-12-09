@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Tests for `scripts/bench/bench.py run` (stdlib only, offline; spec R5, AC5).
+"""Tests for `scripts/bench/bench.py run` and `probe` (stdlib only, offline; spec R5, AC5;
+skill-trigger spec R3, R4).
 
 No test runs the real `claude`: every run passes `--claude` with fake_claude.py (B2), and
 the dry run starts nothing. Every scratch folder is made with tempfile outside the
@@ -98,7 +99,7 @@ class Launch(unittest.TestCase):
     def run_t1(self, name, skills=None, arm="cand", budget="2", **kw):
         out = os.path.join(self.tmp, "runs", name)
         auth = kw.pop("auth", None)
-        extra = ["--auth", auth] if auth else []
+        extra = (["--auth", auth] if auth else []) + list(kw.pop("extra_args", []))
         proc = self.run_bench("t1", "--arm", arm, "--skills", skills or STAGE["dir"],
                               "--out", out, "--max-budget-usd", budget, *extra, **kw)
         return out, proc
@@ -374,11 +375,111 @@ class Launch(unittest.TestCase):
         self.assertNotIn(self.real, proc.stdout)
         self.assertFalse(os.path.exists(out))
 
+    def test_prompt_variant(self):
+        self.write_script([{"text": "Nothing to do.\nDONE", "total_cost_usd": 0.1}])
+        out, proc = self.run_t1("variant", extra_args=["--prompt-variant", "plan"])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(self.record(out)["prompt_variant"], "plan")
+        argv = self.calls()[0]
+        with open(os.path.join(T1, "task.json"), encoding="utf-8") as fh:
+            want = json.load(fh)["prompt_variants"]["plan"]
+        self.assertEqual(argv[argv.index("-p") + 1], want)
+
+    def test_default_prompt_records_no_variant(self):
+        self.write_script([{"text": "Nothing to do.\nDONE", "total_cost_usd": 0.1}])
+        out, proc = self.run_t1("novariant")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIsNone(self.record(out)["prompt_variant"])
+        argv = self.calls()[0]
+        self.assertTrue(argv[argv.index("-p") + 1].startswith("Add a `--json` output flag"))
+
+    def test_unknown_prompt_variant(self):
+        out, proc = self.run_t1("badvariant", extra_args=["--prompt-variant", "nope"])
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("--prompt-variant 'nope' is not in task t1's prompt_variants (plan)",
+                      proc.stderr)
+        self.assertEqual(self.calls(), [])
+        self.assertFalse(os.path.exists(out))
+
+    def test_bad_prompt_variants_field(self):
+        task = os.path.join(self.tmp, "task")
+        shutil.copytree(T1, task)
+        orig = bench.task_dir
+        bench.task_dir = lambda name: task
+        try:
+            for bad in ([], {"Bad Name": "x"}, {"plan": ""}, {"plan": 3}):
+                with open(os.path.join(task, "task.json"), encoding="utf-8") as fh:
+                    spec = json.load(fh)
+                spec["prompt_variants"] = bad
+                with open(os.path.join(task, "task.json"), "w", encoding="utf-8") as fh:
+                    json.dump(spec, fh)
+                with self.assertRaises(bench.BenchError) as ctx:
+                    bench.load_task("t1")
+                self.assertIn("prompt_variants", str(ctx.exception))
+        finally:
+            bench.task_dir = orig
+
     def test_default_run_records_api_key_auth(self):
         self.write_script([{"text": "Nothing to do.\nDONE", "total_cost_usd": 0.1}])
         out, proc = self.run_t1("defauth")
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(self.record(out)["auth"], "api-key")
+
+    def test_skills_called_in_order_across_calls(self):
+        self.write_script([
+            {"text": "Which JSON shape do you want?", "total_cost_usd": 0.1,
+             "skill_calls": ["spec-first-planning"]},
+            {"text": "DONE", "total_cost_usd": 0.1,
+             "skill_calls": ["factory-conductor", "spec-first-planning"]}])
+        out, proc = self.run_t1("called")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(self.record(out)["skills_called"],
+                         ["spec-first-planning", "factory-conductor", "spec-first-planning"])
+        self.assertIn("SKILLS_CALLED: t1 cand spec-first-planning factory-conductor "
+                      "spec-first-planning", proc.stdout)
+
+    def test_no_skill_called(self):
+        self.write_script([{"text": "Nothing to do.\nDONE", "total_cost_usd": 0.1}])
+        out, proc = self.run_t1("nocall")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(self.record(out)["skills_called"], [])
+        self.assertIn("SKILLS_CALLED: t1 cand none", proc.stdout)
+
+    def test_run_results_and_home_skill_refs(self):
+        env_dir = ".skill-contract/envelopes"
+        # The shape factory-conductor writes: an in-toto statement, not a `kind` field.
+        envelope = ('{"_type": "https://in-toto.io/Statement/v1", "subject": [], '
+                    '"predicateType": "https://github.com/dhanesh/agent-skills/'
+                    'skill-contract/run-result/v1", "predicate": {}}')
+        self.write_script([{
+            "text": "DONE", "total_cost_usd": 0.1,
+            "bash_calls": ["SKILL_DIR=$(find ~/.claude ~/.agents -name factory-conductor)",
+                           "ls %s" % shlex.quote(os.path.join(self.real, ".claude", "skills")),
+                           "python3 -m unittest"],
+            "commands": ["mkdir -p %s" % env_dir,
+                         "printf '%%s' %s > %s/run.json" % (shlex.quote(envelope), env_dir),
+                         "printf '%%s' '{\"predicateType\": \"other\"}' > %s/plan.json" % env_dir,
+                         "printf '%%s' '{\"kind\": \"https://github.com/dhanesh/agent-skills/"
+                         "skill-contract/run-result/v1\"}' > %s/kind.json" % env_dir,
+                         "printf 'not json' > %s/bad.json" % env_dir]}])
+        out, proc = self.run_t1("finish")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        rec = self.record(out)
+        self.assertEqual(rec["run_results"], [".skill-contract/envelopes/run.json"])
+        self.assertEqual(len(rec["home_skill_refs"]), 2)
+        self.assertIn("find ~/.claude", rec["home_skill_refs"][0])
+        self.assertIn("RUN_RESULTS: t1 cand 1", proc.stdout)
+        self.assertIn("HOME_SKILL_REFS: t1 cand 2", proc.stdout)
+
+    def test_no_run_result_and_no_home_refs(self):
+        self.write_script([{"text": "DONE", "total_cost_usd": 0.1,
+                            "bash_calls": ["python3 -m unittest"]}])
+        out, proc = self.run_t1("plain")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        rec = self.record(out)
+        self.assertEqual((rec["run_results"], rec["home_skill_refs"]), ([], []))
+        self.assertIn("RUN_RESULTS: t1 cand 0", proc.stdout)
+        self.assertNotIn("HOME_SKILL_REFS", proc.stdout)
 
     def test_real_home_changed(self):
         target = os.path.join(self.real, ".claude", "skills", "planted-skill")
@@ -518,6 +619,104 @@ class Launch(unittest.TestCase):
         self.assertEqual(argv[argv.index("--model") + 1], "m-1")
         self.assertFalse(os.path.exists(out))
         self.assertEqual(self.calls(), [])
+
+
+class Probe(unittest.TestCase):
+    """`bench.py probe`: one capped call per probe, hits per probe and per group."""
+
+    # The run tests' scratch setup, without inheriting (and rerunning) the run tests.
+    setUp, tearDown = Launch.setUp, Launch.tearDown
+    write_script, calls = Launch.write_script, Launch.calls
+
+    def write_probes(self, probes, task="t1"):
+        path = os.path.join(self.tmp, "probes.json")
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump({"task": task, "probes": probes}, fh)
+        return path
+
+    def run_probe(self, probes_file, name="p", repeat=None, skills=None, extra=()):
+        out = os.path.join(self.tmp, "probes", name)
+        argv = [sys.executable, BENCH, "probe", probes_file, "--arm", "trial", "--skills",
+                skills or STAGE["dir"], "--out", out, "--max-budget-usd", "1",
+                "--claude", FAKE] + (["--repeat", str(repeat)] if repeat else []) + list(extra)
+        return out, subprocess.run(argv, capture_output=True, text=True, env=self.env,
+                                   timeout=300)
+
+    PROBES = [
+        {"id": "p-a", "held_out": False, "expect": "spec-first-planning", "prompt": "Add X."},
+        {"id": "n-a", "held_out": True, "expect": "none", "prompt": "What does it do?"}]
+
+    def test_hits_per_probe_and_group(self):
+        self.write_script([
+            {"text": "Which JSON shape do you want?", "total_cost_usd": 0.2,
+             "skill_calls": ["spec-first-planning"]},
+            {"text": "It counts lines.", "total_cost_usd": 0.1,
+             "skill_calls": ["spec-first-planning"]}])
+        out, proc = self.run_probe(self.write_probes(self.PROBES))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("PROBE: t1 trial p-a-1 expect=spec-first-planning "
+                      "called=spec-first-planning hit=yes void=no cost=0.2", proc.stdout)
+        self.assertIn("PROBE: t1 trial n-a-1 expect=none called=spec-first-planning hit=no "
+                      "void=no cost=0.1", proc.stdout)
+        self.assertIn("PROBES: trial hits=1/2 positive=1/1 negative=0/1 held_out=0/1 "
+                      "tuned=1/1 void=0 cost=0.3", proc.stdout)
+        with open(os.path.join(out, "p-a-1", "probe.json"), encoding="utf-8") as fh:
+            rec = json.load(fh)
+        self.assertEqual((rec["hit"], rec["end"], rec["held_out"], rec["skills_called"]),
+                         (True, "call-cap", False, ["spec-first-planning"]))
+        # One call per probe: no scripted reply, no resume.
+        self.assertEqual(len(self.calls()), 2)
+        self.assertEqual(sorted(os.listdir(os.path.join(out, "p-a-1", "session"))),
+                         ["mcp-config.json", "turn-1.jsonl", "turn-1.stderr"])
+
+    def test_negative_hit_ignores_built_in_skills(self):
+        self.write_script([{"text": "Done.", "total_cost_usd": 0.1, "skill_calls": ["debug"]}])
+        _, proc = self.run_probe(self.write_probes(self.PROBES[1:]))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("called=debug hit=yes", proc.stdout)
+
+    def test_repeat_and_void(self):
+        self.write_script([{"text": "ok", "total_cost_usd": 0.1},
+                           {"text": "boom", "total_cost_usd": 0.1, "is_error": True}])
+        out, proc = self.run_probe(self.write_probes(self.PROBES[:1]), repeat=2)
+        self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+        self.assertIn("p-a-1 expect=spec-first-planning called=none hit=no void=no",
+                      proc.stdout)
+        self.assertIn("p-a-2 expect=spec-first-planning called=none hit=- "
+                      "void=session-error", proc.stdout)
+        self.assertIn("PROBES: trial hits=0/1 positive=0/1 tuned=0/1 void=1 cost=0.2",
+                      proc.stdout)
+        self.assertTrue(os.path.isfile(os.path.join(out, "p-a-2", "probe.json")))
+
+    def test_bad_probes_files(self):
+        cases = [
+            ({"task": "t1", "probes": []}, "non-empty probes list"),
+            ({"task": "t1", "probes": [dict(self.PROBES[0], id="Bad Id")]}, "no id"),
+            ({"task": "t1", "probes": [self.PROBES[0], self.PROBES[0]]}, "repeats the id"),
+            ({"task": "t1", "probes": [dict(self.PROBES[0], expect="debug")]},
+             "give a factory skill or none"),
+            ({"task": "t1", "probes": [{k: v for k, v in self.PROBES[0].items()
+                                        if k != "held_out"}]}, "held_out true or false"),
+        ]
+        for i, (data, text) in enumerate(cases):
+            path = os.path.join(self.tmp, "bad-%d.json" % i)
+            with open(path, "w", encoding="utf-8") as fh:
+                json.dump(data, fh)
+            _, proc = self.run_probe(path, name="bad-%d" % i)
+            self.assertEqual(proc.returncode, 2, (text, proc.stderr))
+            self.assertIn(text, proc.stderr)
+        self.assertEqual(self.calls(), [])
+
+    def test_repeat_out_of_range(self):
+        _, proc = self.run_probe(self.write_probes(self.PROBES), repeat=11)
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("--repeat 11 is not 1 to 10", proc.stderr)
+
+    def test_shipped_probes_file_loads(self):
+        task, probes = bench.load_probes(os.path.join(HERE, "probes.json"))
+        self.assertEqual(task, "t1")
+        self.assertTrue(any(p["expect"] == "none" for p in probes))
+        self.assertTrue(any(p["held_out"] for p in probes if p["expect"] != "none"))
 
 
 if __name__ == "__main__":

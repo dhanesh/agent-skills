@@ -34,6 +34,8 @@ drive_session(program, prompt, *, workdir, out_dir, answers, allowed_tools, mode
     - `env`: the program's whole environment (from isolate.session_env), passed as given.
     - `turn_timeout`: the seconds one call may run before it is killed (D14).
     - `session_id`: the session id; a new uuid4 when None.
+    - `max_calls`: None (no cap, the run command), or a whole number of 1 or more. A
+      probe passes 1. See rule 11 below.
 
     The first call gets the prompt and the session-id flag; every later call gets the
     scripted user's reply and the resume flag with the same id. Every call gets the fixed
@@ -49,26 +51,30 @@ drive_session(program, prompt, *, workdir, out_dir, answers, allowed_tools, mode
        else void `no-result`
     3. the result event has no `total_cost_usd` -> end `error`, void `no-cost`, cost None
        (the cap can no longer be held, D5)
-    4. (the call's cost and token counts are added to the sums)
+    4. (the call's token counts are added to the sums, and the session cost becomes the
+       call's `total_cost_usd`, which the CLI reports as the session's running total; see
+       running_cost)
     5. the result subtype names the budget (BUDGET_SUBTYPE_WORD) -> end `budget`
     6. a non-zero exit code or `is_error` true -> end `error`, void `session-error`
     7. the summed cost reached the budget -> end `budget`
     8. the last non-empty line of the result text is `DONE` -> end `done`
     9. MAX_REPLIES replies were already sent -> end `reply-cap`
     10. less than MIN_LEFT_USD of the budget is left -> end `budget` (no next call)
-    11. otherwise the scripted user replies and the session resumes.
+    11. `max_calls` calls were made -> end `call-cap` (not void, no reply sent)
+    12. otherwise the scripted user replies and the session resumes.
 
     The `budget` end is graded, not void (D6). Before the first call, a budget below
     MIN_LEFT_USD ends the session with end `budget` and no call.
 
     Returns a JSON-ready dict:
 
-    - `end`: `done`, `reply-cap`, `budget` or `error` (ENDS).
+    - `end`: `done`, `reply-cap`, `budget`, `error` or `call-cap` (ENDS).
     - `void`: None, or for an `error` end `turn-timeout`, `session-error`, `no-result` or
       `no-cost` (VOIDS).
     - `replies`: the number of replies sent; `reply_texts`: their texts in order.
     - `calls`: the number of calls started.
-    - `cost_usd`: the summed `total_cost_usd`, or None after a `no-cost` end.
+    - `cost_usd`: the session's cost, the running total of the last call (running_cost),
+      or None after a `no-cost` end.
     - `tokens`: the summed usage counts, keyed by TOKEN_KEYS.
     - `session_id`: the session id.
     - `init_skills`: the skill list of the session's first init event, or None when that
@@ -147,9 +153,21 @@ DEFAULT_TURN_TIMEOUT = 5400
 BUDGET_DIGITS = 4
 
 END_DONE, END_REPLY_CAP, END_BUDGET, END_ERROR = "done", "reply-cap", "budget", "error"
-ENDS = (END_DONE, END_REPLY_CAP, END_BUDGET, END_ERROR)
+END_CALL_CAP = "call-cap"
+ENDS = (END_DONE, END_REPLY_CAP, END_BUDGET, END_ERROR, END_CALL_CAP)
 VOID_TIMEOUT, VOID_SESSION_ERROR = "turn-timeout", "session-error"
 VOID_NO_RESULT, VOID_NO_COST = "no-result", "no-cost"
+
+
+def running_cost(so_far, reported):
+    """The session cost after a call that reported `reported` as its total_cost_usd.
+
+    The CLI reports the session's running total on every call, a resumed one too, so the
+    session cost is the latest report. Up to 2026-12-08 the bench added the reports
+    together, which counted every earlier call again (a $1.65 session was recorded as
+    $11.34). A running total never goes down, so a report below the cost so far is taken
+    as one call's own cost and added, in case a CLI reports per call."""
+    return reported if reported >= so_far else so_far + reported
 VOIDS = (VOID_TIMEOUT, VOID_SESSION_ERROR, VOID_NO_RESULT, VOID_NO_COST)
 
 
@@ -264,9 +282,14 @@ def _number(value):
 
 
 def drive_session(program, prompt, *, workdir, out_dir, answers, allowed_tools, model,
-                  budget, env, turn_timeout=DEFAULT_TURN_TIMEOUT, session_id=None):
+                  budget, env, turn_timeout=DEFAULT_TURN_TIMEOUT, session_id=None,
+                  max_calls=None):
     """Drive one session; see the module docstring for the inputs, the rules and the result."""
     _check_inputs(workdir, out_dir, allowed_tools, budget, turn_timeout)
+    if max_calls is not None and (isinstance(max_calls, bool) or not isinstance(max_calls, int)
+                                  or max_calls < 1):
+        raise SessionError("max_calls %r is not a whole number of 1 or more; pass None for "
+                           "no cap" % (max_calls,))
     try:
         rules = scripted_user.load_rules(answers)
     except scripted_user.InputError as exc:
@@ -311,7 +334,7 @@ def drive_session(program, prompt, *, workdir, out_dir, answers, allowed_tools, 
                     state["init_has_skills"] = True
         result = _last_result(events)
         if result is not None and _number(result.get(f["cost_field"])):
-            state["cost_usd"] += result[f["cost_field"]]
+            state["cost_usd"] = running_cost(state["cost_usd"], result[f["cost_field"]])
             usage = result.get(f["usage_field"]) or {}
             for key in TOKEN_KEYS:
                 if _number(usage.get(key)):
@@ -349,6 +372,9 @@ def drive_session(program, prompt, *, workdir, out_dir, answers, allowed_tools, 
             return finish(END_BUDGET, None, "%s USD left of %s after call %d, below %s"
                           % (budget_arg(budget - state["cost_usd"]), budget, n,
                              MIN_LEFT_USD))
+        if max_calls is not None and n >= max_calls:
+            return finish(END_CALL_CAP, None, "call %d reached the call cap %d"
+                          % (n, max_calls))
         text = scripted_user.reply(message, rules)
         state["replies"] += 1
         state["reply_texts"].append(text)
