@@ -21,7 +21,7 @@ def check(st, work_branch, pr=None, grant_live=False):
     if not fin:
         reason = (st.stopped or {}).get("reason")
         if not reason:
-            return "NEXT: conductor factory-conductor (open: %s)" % (" ".join(open_) or "none")
+            return "NEXT: conductor factory-conductor next (open: %s)" % (" ".join(open_) or "none")
         if reason not in C.STOP_REASONS:
             return "STOP: unknown-stop %s" % reason
         if reason == "grant_ask" and grant_live:
