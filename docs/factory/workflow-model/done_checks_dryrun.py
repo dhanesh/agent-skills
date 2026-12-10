@@ -43,8 +43,8 @@ def check(st, work_branch, pr=None, grant_live=False):
         return remote_line(st, grant_live)
     if pr is None:
         return "NEXT: retarget gh pr edit --base <default>"
-    if pr.get("baseRefName") != "main":
-        return "NEXT: retarget gh pr edit --base main"
+    if pr.get("baseRefName") != "main" or MARK not in (pr.get("body") or ""):
+        return "NEXT: retarget gh pr edit --base main --body-file <conductor body + how-to-run section>"
     if pr.get("state") == "OPEN" and pr.get("headRefOid") != integ.get("head"):
         return "STOP: human head-moved (the PR head is not the integration head)"
     if pr.get("state") == "CLOSED":
@@ -54,6 +54,8 @@ def check(st, work_branch, pr=None, grant_live=False):
     if pr.get("headRefOid") != integ.get("head"):
         return "STOP: human merge-head-changed"
     return "DONE"
+
+MARK = "<!-- workflow: how to run -->"
 
 def remote_line(st, grant_live=False):
     """Read the run log for why the push or PR is pending (conductor SKILL: retry once)."""
@@ -65,9 +67,11 @@ def remote_line(st, grant_live=False):
         ev = e.get("event")
         if ev == "push_refused":
             return "STOP: human push-refused (the run branch moved since integration)"
+        if ev == "gate" and e.get("ok") is False and "reason=branch" in str(e.get("result", "")):
+            return "STOP: human wrong-checkout (check out the run branch, then finish --retry-remote)"
         if ev == "gate" and e.get("ok") is False and e.get("action") in ("push_branch", "open_pr") and not grant_live:
             return "STOP: human grant (%s not covered)" % e["action"]
-        if ev in ("push", "pr") and e.get("returncode") not in (0, None):
+        if ev in ("push", "pr") and e.get("returncode") != 0:  # None = timeout or OSError
             fails += 1
     if fails >= 2:
         return "STOP: human push (the remote step failed after one retry)"
@@ -111,14 +115,18 @@ cases = [
   ("finished before push", mk(["proven"], finished={"integration": {"passed": True, "head": H}, "pushed": False, "pr": False}), None, "NEXT: finish factory-conductor --retry-remote"),
   ("finished with park", mk(["proven", "parked"], finished={"integration": {"passed": True, "head": H}, "pushed": True, "pr": True}), None, "STOP: human integration-incomplete"),
   ("pr open, not retargeted", mk(["proven"], finished={"integration": {"passed": True, "head": H}, "pushed": True, "pr": True}), {"state": "OPEN", "baseRefName": "work", "headRefOid": H}, "NEXT: retarget"),
-  ("retargeted, open", mk(["proven"], finished={"integration": {"passed": True, "head": H}, "pushed": True, "pr": True}), {"state": "OPEN", "baseRefName": "main", "headRefOid": H}, "STOP: human merge"),
-  ("merged, head moved", mk(["proven"], finished={"integration": {"passed": True, "head": H}, "pushed": True, "pr": True}), {"state": "MERGED", "baseRefName": "main", "headRefOid": "b" * 40}, "STOP: human merge-head-changed"),
-  ("merged", mk(["proven"], finished={"integration": {"passed": True, "head": H}, "pushed": True, "pr": True}), {"state": "MERGED", "baseRefName": "main", "headRefOid": H}, "DONE"),
+  ("retargeted, open", mk(["proven"], finished={"integration": {"passed": True, "head": H}, "pushed": True, "pr": True}), {"state": "OPEN", "baseRefName": "main", "headRefOid": H, "body": MARK}, "STOP: human merge"),
+  ("merged, head moved", mk(["proven"], finished={"integration": {"passed": True, "head": H}, "pushed": True, "pr": True}), {"state": "MERGED", "baseRefName": "main", "headRefOid": "b" * 40, "body": MARK}, "STOP: human merge-head-changed"),
+  ("merged", mk(["proven"], finished={"integration": {"passed": True, "head": H}, "pushed": True, "pr": True}), {"state": "MERGED", "baseRefName": "main", "headRefOid": H, "body": MARK}, "DONE"),
 ]
 cases.append(("open, head moved", mk(["proven"], finished=F(pushed=True, pr=True)),
-              {"state": "OPEN", "baseRefName": "main", "headRefOid": "c" * 40}, "STOP: human head-moved"))
+              {"state": "OPEN", "baseRefName": "main", "headRefOid": "c" * 40, "body": MARK}, "STOP: human head-moved"))
 cases.append(("pr closed", mk(["proven"], finished=F(pushed=True, pr=True)),
-              {"state": "CLOSED", "baseRefName": "main", "headRefOid": H}, "STOP: human pr-closed"))
+              {"state": "CLOSED", "baseRefName": "main", "headRefOid": H, "body": MARK}, "STOP: human pr-closed"))
+cases.append(("retargeted, no body section", mk(["proven"], finished=F(pushed=True, pr=True)),
+              {"state": "OPEN", "baseRefName": "main", "headRefOid": H, "body": "conductor body"}, "NEXT: retarget"))
+cases.append(("push timed out twice", mk(["proven"], finished=F(), events=[{"event": "push", "returncode": None}, {"event": "push", "returncode": None}]), None, "STOP: human push"))
+cases.append(("gate asked: branch", mk(["proven"], finished=F(), events=[{"event": "gate", "action": "push_branch", "ok": False, "result": "GATE: ASK reason=branch"}]), None, "STOP: human wrong-checkout"))
 RENEW = [
   ("renewed: grant_ask unfinished", mk(["proven", "pending"], stopped={"reason": "grant_ask"}), "NEXT: conductor factory-conductor resume"),
   ("renewed: integration skipped", mk(["proven"], stopped={"reason": "grant_ask"}, finished=F(integration={"passed": False, "skipped": True})), "NEXT: finish factory-conductor --retry-remote"),

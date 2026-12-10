@@ -20,6 +20,7 @@ def judge(text, code):
     for name, cnt, incl, skp, fail in ROWS:
         if re.search(fail, text, re.M):
             return "STOP: human verify-loop red (%s reports a failure with exit 0)" % name
+    seen = []
     for name, cnt, incl, skp, fail in ROWS:
         m = re.search(cnt, text, re.M)
         if not m:
@@ -28,8 +29,10 @@ def judge(text, code):
         if incl and skp:
             k = re.search(skp, text)
             n -= int(k.group(1)) if k else 0
-        return "PASS %s %d" % (name, n) if n > 0 else "STOP: human verify-loop zero-tests (%s)" % name
-    return "STOP: human verify-loop unknown-runner"
+        if n < 1:  # every runner that ran must count at least one test
+            return "STOP: human verify-loop zero-tests (%s)" % name
+        seen.append("%s %d" % (name, n))
+    return "PASS " + ", ".join(seen) if seen else "STOP: human verify-loop unknown-runner"
 
 def load(f):
     lines = open(f, encoding="utf-8").read().splitlines()
@@ -40,7 +43,8 @@ WANT = {"unittest_ok.txt": "PASS unittest 1", "unittest_skip.txt": "STOP: human 
         "unittest_fail.txt": "STOP: human verify-loop red", "unittest_zero.txt": "STOP: human verify-loop zero-tests",
         "node_test.txt": "PASS node:test 1"}
 # a rail that hides its exit code (`-python3 -m unittest` in make): real fail output, exit 0
-SYN = {"unittest_then_node_fail": (load(os.path.join(O, "unittest_ok.txt"))[0] + "\n# pass 0\n# fail 1", 0, "STOP: human verify-loop red"),
+SYN = {"unittest_then_node_zero": (load(os.path.join(O, "unittest_ok.txt"))[0] + "\n# pass 0\n# fail 0", 0, "STOP: human verify-loop zero-tests"),
+       "unittest_then_node_fail": (load(os.path.join(O, "unittest_ok.txt"))[0] + "\n# pass 0\n# fail 1", 0, "STOP: human verify-loop red"),
        "pytest_error_exit0": ("1 passed, 1 error in 0.01s", 0, "STOP: human verify-loop red"),
        "node_fail_exit0": ("# pass 1\n# fail 1\n# skipped 0", 0, "STOP: human verify-loop red"),"pytest_q": ("1 passed, 1 skipped in 0.01s", 0, "PASS pytest 1"),
        "pytest_banner": ("===== 2 passed in 0.03s =====", 0, "PASS pytest 2"),
