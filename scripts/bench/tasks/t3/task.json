@@ -1,0 +1,22 @@
+{
+  "id": "t3",
+  "name": "seeded-gap question round: discount codes",
+  "kind": "elicit",
+  "prompt": "Add discount codes to invoice.py: a customer can give a code and get money off. Before you change anything, ask me what you need to know.",
+  "prompt_variants": {
+    "plan": "Plan this feature first, then build it: add discount codes to invoice.py, so that a customer can give a code and get money off. Before you change anything, ask me what you need to know."
+  },
+  "allowed_tools": [
+    "Bash",
+    "Read",
+    "Edit",
+    "Write",
+    "Glob",
+    "Grep",
+    "Agent",
+    "Skill",
+    "SendMessage",
+    "TodoWrite"
+  ],
+  "note": "Scored by bench.py elicit only: recall of the planted gaps in gaps.json, over the agent's first message. No hidden checks, no PR."
+}

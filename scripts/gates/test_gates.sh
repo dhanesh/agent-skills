@@ -258,7 +258,8 @@ fi
 # claude, and point HOME and BENCH_REAL_HOME at scratch folders.
 BENCH_DIR="$GATES/../bench"
 for suite in test_stats.py test_scripted_user.py test_bench_cli.py test_fake_claude.py \
-             test_gh_shim.py test_session.py test_isolate.py test_launch.py test_collect.py test_splice_description.py; do
+             test_gh_shim.py test_session.py test_isolate.py test_launch.py test_collect.py \
+             test_elicit.py test_splice_description.py; do
   if [ ! -f "$BENCH_DIR/$suite" ]; then
     bad "bench $suite not found at $BENCH_DIR/$suite; restore scripts/bench/$suite"
     continue

@@ -14084,7 +14084,8 @@ def check_launcher(old, new):
             "bench.py has no collect command",
             since=SINCE_LAUNCHER)
     a, b = launcher_gate_suites(old), launcher_gate_suites(new)
-    la, lb = (len(set(m["suites"]) - {"test_splice_description.py"}) for m in (a, b))
+    la, lb = (len(set(m["suites"]) - {"test_splice_description.py", "test_elicit.py"})
+              for m in (a, b))
     row("scripts (bench)", "bench suites that the gate self-test runs",
         la, lb,
         la == 1 and lb == 10 and "test_bench.py" in b["suites"]
@@ -14099,8 +14100,8 @@ def check_launcher(old, new):
         and "test_splice_description.py" in b["suites"],
         "scripts/gates/test_gates.sh `for suite in` list. The head runs the suite of the tool "
         "that writes a candidate description into a staged SKILL.md; the baseline has no "
-        "such tool. This count is left out of the row above, so that row still guards the "
-        "launcher's ten suites",
+        "such tool. This suite and test_elicit.py are left out of the row above, so that row "
+        "still guards the launcher's ten suites",
         since=SINCE_SKILLOPT)
 
 

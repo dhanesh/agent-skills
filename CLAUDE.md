@@ -175,11 +175,13 @@ repository, and `bench.py check` grades a solution. Each task is a folder
 home and a session budget of at most $10 (`--max-budget-usd`), then grades the solution
 and writes one `run.json`. `bench.py collect` turns the run records into the results file
 that `stats.py` reads. It reports every void run, and it exits 3 when a run is void.
+`bench.py elicit` scores only the first question round of a task with a `gaps.json`: the
+share of planted gaps that the agent's questions ask for (`elicit.py`).
 
 No test and no gate runs a model or opens a network connection. Every test that starts a
 session uses the fake claude (`fake_claude.py`) and the `gh` shim. No test runs the real
 `claude` or `gh`.
-`scripts/gates/test_gates.sh` runs the eleven bench suites, `scripts/bench/test_bench.py`
+`scripts/gates/test_gates.sh` runs the twelve bench suites, `scripts/bench/test_bench.py`
 included, so `make gate` fails when a hidden check stops telling the good solution from
 the bad one. The first real run uses the real `claude` and spends money, so it is the
 owner's spike: only the owner starts it. The owner works through the "Spike checks" list

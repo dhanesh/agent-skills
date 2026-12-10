@@ -719,5 +719,61 @@ class Probe(unittest.TestCase):
         self.assertTrue(any(p["held_out"] for p in probes if p["expect"] != "none"))
 
 
+class Elicit(unittest.TestCase):
+    """`bench.py elicit`: one capped call per session, recall of t3's planted gaps."""
+
+    setUp, tearDown = Launch.setUp, Launch.tearDown
+    write_script, calls = Launch.write_script, Launch.calls
+
+    def run_elicit(self, name="e", repeat=None, extra=()):
+        out = os.path.join(self.tmp, "elicit", name)
+        argv = [sys.executable, BENCH, "elicit", "t3", "--arm", "none", "--skills", "none",
+                "--out", out, "--max-budget-usd", "1", "--claude", FAKE] + \
+            (["--repeat", str(repeat)] if repeat else []) + list(extra)
+        return out, subprocess.run(argv, capture_output=True, text=True, env=self.env,
+                                   timeout=300)
+
+    def test_recall_per_session_and_results_file(self):
+        self.write_script([
+            {"text": "Questions:\n1. Do codes stack with the volume discount?\n"
+                     "2. Are codes case-sensitive?\n3. Which currency?", "total_cost_usd": 0.2},
+            {"text": "I'll just build it.", "total_cost_usd": 0.1}])
+        out, proc = self.run_elicit(repeat=2)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("ELICIT: t3 none-1 recall=2/9 fired=g_volume,g_case decoys=d_currency "
+                      "questions=3 skills=none void=no cost=0.2", proc.stdout)
+        self.assertIn("ELICIT: t3 none-2 recall=0/9 fired=none decoys=none questions=0",
+                      proc.stdout)
+        self.assertIn("ELICITS: t3 none sessions=2 void=0 mean_recall=0.111 cost=0.3",
+                      proc.stdout)
+        with open(os.path.join(out, "results.json"), encoding="utf-8") as fh:
+            results = json.load(fh)
+        self.assertEqual(results, [{"task": "t3", "arm": "none", "outcome": 0.2222},
+                                   {"task": "t3", "arm": "none", "outcome": 0.0}])
+        with open(os.path.join(out, "none-1", "elicit.json"), encoding="utf-8") as fh:
+            rec = json.load(fh)
+        self.assertEqual((rec["end"], rec["questions"], rec["decoys"]),
+                         ("call-cap", 3, ["d_currency"]))
+        self.assertEqual(len(self.calls()), 2, "one call per session, no scripted reply")
+
+    def test_prompt_variant_and_void(self):
+        self.write_script([{"text": "boom", "total_cost_usd": 0.1, "is_error": True}])
+        out, proc = self.run_elicit(extra=["--prompt-variant", "plan"])
+        self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+        self.assertIn("void=session-error", proc.stdout)
+        self.assertTrue(any("Plan this feature first" in a for a in self.calls()[0]))
+        with open(os.path.join(out, "results.json"), encoding="utf-8") as fh:
+            self.assertEqual(json.load(fh), [])
+
+    def test_task_without_gaps_is_refused(self):
+        out = os.path.join(self.tmp, "elicit", "t1")
+        proc = subprocess.run([sys.executable, BENCH, "elicit", "t1", "--arm", "none",
+                               "--skills", "none", "--out", out, "--max-budget-usd", "1",
+                               "--claude", FAKE], capture_output=True, text=True,
+                              env=self.env, timeout=300)
+        self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+        self.assertIn("no usable gaps.json", proc.stderr)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
