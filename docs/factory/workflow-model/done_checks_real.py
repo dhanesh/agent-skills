@@ -39,6 +39,35 @@ class Real(TF.FinishTests):
         # T2 is parked in this harness, so incomplete outranks the pending PR
         self.assertTrue(got.startswith("STOP: human integration-incomplete"), got)
 
+    def one_task_run(self, policy=None):
+        self.root = TF.repo()
+        pl = TF.plan_payload(); pl["tasks"] = pl["tasks"][:1]
+        st, self.plan = TF.new_run(self.root, pl, policy=policy)
+        self.st_path = st.state_path
+        self.assertEqual(C.main(["start", "T1", "--root", self.root]), 0)
+        TF.commit_in(C.State.load(self.st_path).tasks["T1"]["worktree"], "b.txt", "b\n")
+        for argv in (["verify", "T1"], ["review", "T1", "--verdict", "pass"], ["merge", "T1"]):
+            self.assertEqual(C.main(argv + ["--root", self.root]), 0)
+        self.out(["next", "--root", self.root])
+
+    def test_push_gate_ask_on_a_clean_run_is_a_grant_stop(self):
+        self.one_task_run(policy={"read_only": "auto", "local_reversible": "grant"})
+        self.finish()
+        got = judge(self)
+        self.assertTrue(got.startswith("STOP: human grant (push_branch"), got)
+
+    def test_pr_gate_ask_on_a_clean_run_is_a_grant_stop(self):
+        self.one_task_run(policy={"read_only": "auto", "local_reversible": "grant", "push_branch": "grant"})
+        self.finish()
+        got = judge(self)
+        self.assertTrue(got.startswith("STOP: human grant (open_pr"), got)
+
+    def test_clean_run_finishes_to_retarget(self):
+        self.one_task_run()
+        self.finish()
+        got = judge(self)
+        self.assertTrue(got.startswith("NEXT: retarget"), got)
+
 for name in [n for n in dir(TF.FinishTests) if n.startswith("test_")]:
     setattr(Real, name, None)  # run only this file's tests
 

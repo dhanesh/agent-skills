@@ -20,7 +20,8 @@ print("workflow line (R27 as prototyped):", D.check(st, "work", None))
 st.stopped = {"reason": "grant_ask"}
 st.finished = {"integration": {"passed": False, "skipped": "GATE: ASK reason=expired", "head": H, "runs": []}, "pushed": False, "pr": False}
 print("finish skipped by grant_ask ->", D.check(st, "work", None), "| conductor stop:", C._integration_stop(st.finished["integration"]))
-# push asked (ci-config) after a green integration
+# push pending with NO gate event in the log: a crash before the push, not a gate ask
+# (the real conductor logs every gate answer; done_checks_real.py covers the logged case)
 st.stopped = {"reason": "no_ready_tasks"}
 st.finished = {"integration": {"passed": True, "head": H}, "pushed": False, "pr": False}
-print("push GATE: ASK ci-config ->", D.check(st, "work", None), "(same line after every retry)")
+print("push pending, no log event ->", D.check(st, "work", None))
