@@ -1,0 +1,15 @@
+F.
+======================================================================
+FAIL: test_a (tests.test_a.T.test_a)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/private/var/folders/p6/h7x9p91n2flbgjbjvn7jz_z40000gn/T/tmp.MO51EdM9lB/fail/tests/test_a.py", line 3, in test_a
+    def test_a(self): self.assertTrue(False)
+                      ^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: False is not true
+
+----------------------------------------------------------------------
+Ran 2 tests in 0.000s
+
+FAILED (failures=1)
+exit=1
