@@ -169,8 +169,8 @@ def templateI6 : List Step :=
 
 /-- Iteration 5: verify skill demands proven features. -/
 def templateI5 : List Step :=
-  [sWorkBranch, sSpec, sLint, sVerifyLoop, sSafetyNet, sPlan, sVerifySkillOld, sGatePlan,
-   sSecBaseline, sGrant, sPush, sConductor, sConductorNet, sSecurity, sFinish, sMerge]
+  [sWorkBranch, sSpec, sLint, sVerifyLoop, sSafetyNet, sSecBaseline, sPlan, sVerifySkillOld,
+   sGatePlan, sGrant, sPush, sConductor, sConductorNet, sFinish, sMerge]
 
 def releaseTemplate : List Step :=
   [sPrep, sReleaseMerge, sStage, sDeploy, sVerifyProd, sProbe, sIntakeSync]
@@ -190,6 +190,11 @@ theorem feature_every_step_needed :
 theorem templateI6_invalid : reaches envBare deliveryGoal templateI6 = false := by decide
 
 theorem templateI5_invalid : reaches envBare deliveryGoal templateI5 = false := by decide
+
+/-- Not vacuous: the I5 template runs up to its verify-skill step, and fails there. -/
+theorem templateI5_fails_at_verify_skill :
+    (run envBare (templateI5.take 7)).isSome = true ∧
+    (run envBare (templateI5.take 8)).isSome = false := by decide
 
 /-- A net that the plan never runs catches nothing. -/
 theorem net_needs_suite_in_plan :
