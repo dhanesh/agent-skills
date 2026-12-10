@@ -25,7 +25,7 @@ inductive Fact where
   | suiteInPlan | verifySkillExists | verifySkillLive | featuresMapped | planGated
   | securityBaseline | grantWritten | pushGranted | onPatternBranch | basePushed
   | grantCovered | runInit | newFeaturesProven | tasksEvidenced | regressionsCaught
-  | netWaived | securityInPlan | securityChecked | integrationGreen | runResult | prOpen | merged
+  | netWaived | loopWaived | deliverPrOpen | mergedDefault | securityInPlan | securityChecked | integrationGreen | runResult | prOpen | merged
   -- release and after
   | recipeCommitted | cleanDefault | releasePrepped | releasePrMerged | staged
   | deployed | verifiedInProd | probed | itemResolved
@@ -34,7 +34,7 @@ deriving DecidableEq, Repr
 inductive StepId where
   | workBranch | spec | lint | verifyLoop | verifyLoopCI | safetyNet | plan | planNoSuite
   | verifySkill | verifySkillOld | gatePlan | secBaseline | grant | push | conductor
-  | security | finish | merge | waiveNet
+  | security | finish | merge | waiveNet | waiveLoop | planLoopWaived | deliver | mergeDefault
   | prep | releaseMerge | stage | deploy | verifyProd | probe | intakeSync
 deriving DecidableEq, Repr
 
@@ -115,9 +115,13 @@ def sSecurity : Step := st security false [runInit, tasksEvidenced, securityBase
 def sFinish : Step := st finish false [runInit, tasksEvidenced, securityInPlan, pushGranted, noCiChange] [integrationGreen, runResult, prOpen, securityChecked]
 -- merge is never grantable [T: check-grant classes].
 def sMerge : Step := st merge true [prOpen, humanEnd] [merged]
+/- The run PR targets the work branch (conductor init takes the current branch as base [T]),
+   so the pre-grant commits and the run reach the default branch only through a second PR. -/
+def sDeliver : Step := st deliver false [merged, humanEnd, basePushed] [deliverPrOpen]
+def sMergeDefault : Step := st mergeDefault true [deliverPrOpen, humanEnd] [mergedDefault]
 
 -- release-conductor (preconditions 1-4), incident-watch, ops-intake.
-def sPrep : Step := st prep true [merged, recipeCommitted, cleanDefault, verifySkillLive, humanEnd] [releasePrepped]
+def sPrep : Step := st prep true [mergedDefault, recipeCommitted, cleanDefault, verifySkillLive, humanEnd] [releasePrepped]
 def sReleaseMerge : Step := st releaseMerge true [releasePrepped, humanEnd] [releasePrMerged]
 def sStage : Step := st stage false [releasePrMerged, freshSubagents] [staged]
 def sDeploy : Step := st deploy true [staged, humanEnd] [deployed]
@@ -128,6 +132,10 @@ def sIntakeSync : Step := st intakeSync false [verifiedInProd] [itemResolved]
 /- A human waiver of the net (R19): a human step, so it can only come before the grant, which
    destroys humanStart. It records netWaived; it never fakes regressionNet [S]. -/
 def sWaiveNet : Step := st waiveNet true [humanStart, onWorkBranch] [netWaived]
+-- A loop waiver also waives the net and the plan's test-command check (R19).
+def sWaiveLoop : Step := st waiveLoop true [humanStart, onWorkBranch] [loopWaived, netWaived]
+def sPlanLoopWaived : Step := st planLoopWaived false [specLinted, loopWaived, securityBaseline]
+  [planEnv, securityInPlan]
 
 /-! ## Semantics -/
 
@@ -147,7 +155,7 @@ def reaches (env goal : List Fact) (tmpl : List Step) : Bool :=
 def noHumanAfterGrant : Bool → List Step → Bool
   | _, []       => true
   | seen, s :: ss =>
-    (!(seen && s.human) || s.id == merge) && noHumanAfterGrant (seen || s.id == grant) ss
+    (!(seen && s.human) || s.id == merge || s.id == mergeDefault) && noHumanAfterGrant (seen || s.id == grant) ss
 
 def envBare : List Fact :=
   [gitignored, skillsCurrent, freshSubagents, humanStart, humanEnd, runBranchFree, noCiChange,
@@ -156,12 +164,12 @@ def envBare : List Fact :=
 def envReady : List Fact := envBare ++ [testLoop, regressionNet]
 
 def deliveryGoal : List Fact :=
-  [merged, tasksEvidenced, newFeaturesProven, regressionsCaught, integrationGreen, specLinted,
+  [mergedDefault, tasksEvidenced, newFeaturesProven, regressionsCaught, integrationGreen, specLinted,
    planGated, securityChecked]
 
 /-- The goal of a run whose net a human waived: regressionsCaught is replaced by the waiver. -/
 def waivedGoal : List Fact :=
-  [merged, tasksEvidenced, newFeaturesProven, netWaived, integrationGreen, specLinted,
+  [mergedDefault, tasksEvidenced, newFeaturesProven, netWaived, integrationGreen, specLinted,
    planGated, securityChecked]
 
 /-! ## Templates -/
@@ -169,7 +177,7 @@ def waivedGoal : List Fact :=
 /-- Iteration 9: baseline before the plan; the audit runs inside finish's integration. -/
 def featureUnattended : List Step :=
   [sWorkBranch, sSpec, sLint, sVerifyLoop, sSafetyNet, sSecBaseline, sPlan, sVerifySkill,
-   sGatePlan, sGrant, sPush, sConductor, sConductorNet, sFinish, sMerge]
+   sGatePlan, sGrant, sPush, sConductor, sConductorNet, sFinish, sMerge, sDeliver, sMergeDefault]
 
 /-- Iteration 6 (committed 32522ee): loop and net after the plan, branch after the grant. -/
 def templateI6 : List Step :=
@@ -190,10 +198,10 @@ theorem feature_valid : reaches envBare deliveryGoal featureUnattended = true :=
 
 theorem feature_unattended_shape : noHumanAfterGrant false featureUnattended = true := by decide
 
-/-- In a bare repo every one of the 15 contracts is needed. (For verifyLoop, safetyNet and
+/-- In a bare repo every one of the 17 contracts is needed. (For verifyLoop, safetyNet and
     secBaseline the need rests on [S] goal facts; see the header.) -/
 theorem feature_every_step_needed :
-    ∀ i : Fin 15, reaches envBare deliveryGoal (featureUnattended.eraseIdx i) = false := by
+    ∀ i : Fin 17, reaches envBare deliveryGoal (featureUnattended.eraseIdx i) = false := by
   decide
 
 theorem templateI6_invalid : reaches envBare deliveryGoal templateI6 = false := by decide
@@ -209,26 +217,26 @@ theorem templateI5_fails_at_verify_skill :
 theorem net_needs_suite_in_plan :
     reaches envReady deliveryGoal
       [sWorkBranch, sSpec, sLint, sSecBaseline, sPlanNoSuite, sVerifySkill, sGatePlan, sGrant,
-       sPush, sConductor, sConductorNet, sFinish, sMerge] = false := by decide
+       sPush, sConductor, sConductorNet, sFinish, sMerge, sDeliver, sMergeDefault] = false := by decide
 
 /-- The CI rail on the run's own branch makes the unattended pushes ask. -/
 theorem ci_rail_blocks_unattended :
     reaches envBare deliveryGoal
       [sWorkBranch, sSpec, sLint, sVerifyLoopCI, sSafetyNet, sSecBaseline, sPlan, sVerifySkill,
-       sGatePlan, sGrant, sPush, sConductor, sConductorNet, sFinish, sMerge] = false := by decide
+       sGatePlan, sGrant, sPush, sConductor, sConductorNet, sFinish, sMerge, sDeliver, sMergeDefault] = false := by decide
 
 /-- A ready repo needs neither the loop step nor the net step. -/
 theorem ready_repo_skips_loop_and_net :
     reaches envReady deliveryGoal
       [sWorkBranch, sSpec, sLint, sSecBaseline, sPlan, sVerifySkill, sGatePlan, sGrant, sPush,
-       sConductor, sConductorNet, sFinish, sMerge] = true := by decide
+       sConductor, sConductorNet, sFinish, sMerge, sDeliver, sMergeDefault] = true := by decide
 
 /-- The grant ends the human's presence: a step that needs the human cannot follow it.
     Here the safety net (it writes tests and asks the human first) is moved after the grant. -/
 theorem human_gone_after_grant :
     reaches envBare deliveryGoal
       [sWorkBranch, sSpec, sLint, sVerifyLoop, sSecBaseline, sPlan, sVerifySkill, sGatePlan,
-       sGrant, sSafetyNet, sPush, sConductor, sConductorNet, sFinish, sMerge] = false := by
+       sGrant, sSafetyNet, sPush, sConductor, sConductorNet, sFinish, sMerge, sDeliver, sMergeDefault] = false := by
   decide
 
 theorem no_fresh_agents_stop :
@@ -263,16 +271,27 @@ theorem release_needs_human :
 theorem waived_run_valid :
     reaches envBare waivedGoal
       [sWorkBranch, sSpec, sLint, sVerifyLoop, sWaiveNet, sSecBaseline, sPlan, sVerifySkill,
-       sGatePlan, sGrant, sPush, sConductor, sFinish, sMerge] = true := by decide
+       sGatePlan, sGrant, sPush, sConductor, sFinish, sMerge, sDeliver, sMergeDefault] = true := by decide
 
 /-- A waiver after the grant is impossible: the grant ended the human's presence. -/
 theorem waiver_after_grant_invalid :
     reaches envBare waivedGoal
       [sWorkBranch, sSpec, sLint, sVerifyLoop, sSecBaseline, sPlan, sVerifySkill, sGatePlan,
-       sGrant, sWaiveNet, sPush, sConductor, sFinish, sMerge] = false := by decide
+       sGrant, sWaiveNet, sPush, sConductor, sFinish, sMerge, sDeliver, sMergeDefault] = false := by decide
 
 /-- A waived run never claims the full goal: regressions were not caught. -/
 theorem waived_run_not_full_goal :
     reaches envBare deliveryGoal
       [sWorkBranch, sSpec, sLint, sVerifyLoop, sWaiveNet, sSecBaseline, sPlan, sVerifySkill,
-       sGatePlan, sGrant, sPush, sConductor, sFinish, sMerge] = false := by decide
+       sGatePlan, sGrant, sPush, sConductor, sFinish, sMerge, sDeliver, sMergeDefault] = false := by decide
+
+/-- Without the deliver PR, the change never reaches the default branch. -/
+theorem run_pr_alone_not_delivered :
+    reaches envBare deliveryGoal (featureUnattended.take 15) = false := by decide
+
+/-- A human loop waiver before the grant reaches the loop-waived goal. -/
+theorem loop_waived_run_valid :
+    reaches envBare waivedGoal
+      [sWorkBranch, sSpec, sLint, sWaiveLoop, sSecBaseline, sPlanLoopWaived, sVerifySkill,
+       sGatePlan, sGrant, sPush, sConductor, sFinish, sMerge, sDeliver, sMergeDefault]
+      = true := by decide
