@@ -174,6 +174,8 @@ The tool's own behaviour is proven by driving it through that verify skill (R18)
 - D6: How to keep printed-only results? -> Proposed: the tool re-runs fixed registry checkers or captures them itself; it never runs a command from the file (source: the agent's proposal after advisor review)
 
 ## Iterations
+Iteration limit for this spec: 10, by the owner's decision of 2026-12-11 ~00:54 IST (docs/decisions.md). `spec_lint.py --converged` keeps its built-in cap of 5, so on this spec its rule-15 line is the one expected failure; every other rule must pass.
+
 - I1: Light pass with one unattended template and three open questions (2026-12-10).
 - I2: Owner answers, step contracts for every skill, portability research, and the Lean model of the gate rules (2026-12-11).
 - I3: First advisor review: a checker registry keyed by tool and prefix, NEXT lines printed by the tools, a three-arm bench with a kill rule, stages, and vendoring (2026-12-11).
