@@ -6,88 +6,169 @@ when the model remembers each handoff from prose. On 2026-12-10, follow-up B sho
 lean body of spec-first-planning had lost one sentence ("hand off to factory-conductor"), and its
 session wrote a grant and then built the change itself. It skipped the independent verify, review
 and integration run, and nothing outside the prose knew that a conductor step was owed. Inside
-factory-conductor, where `conductor.py` prints the next step, adherence is good. The owner asked
-whether a workflow that the skill creates, follows and amends within bounds would give better
-adherence with less guidance. Research on 2026-12-11 (`reports/Agent workflow adherence.md`)
-found: when code walks a procedure, adherence rises far above prompt text (SOP-Agent path
-accuracy 67.4% to 99.8%); a skipped step, often the check before an action, is the most common
-failure of prompt-only procedures (FlowBench, SOPBench); and Claude Code's native Workflow
-scripts cannot hold a human gate mid-run, resume only in the same session, and cannot read the
-disk themselves.
+factory-conductor, where `conductor.py` prints the next step, adherence is good.
+
+Research on 2026-12-11 (`docs/research/2026-12-11-agent-workflow-adherence/`) found:
+- When code walks a procedure, adherence rises far above prompt text (SOP-Agent path accuracy
+  67.4% to 99.8%).
+- A skipped step, often the check before an action, is the most common failure of prompt-only
+  procedures (FlowBench, SOPBench).
+- Claude Code's native Workflow scripts cannot hold a human gate mid-run, resume only in the same
+  session, and cannot read the disk themselves.
+- The step contracts of all 29 skills and the project verify skill (`step_contracts_group1..4.md`,
+  `placement_map.md`) show three traps a workflow tool has to handle:
+  - an exit code of 0 that does not mean done, in ten skills;
+  - machine lines that are printed but not kept on disk;
+  - output prefixes that four pairs of tools share.
+- Every harness that we studied (Claude Code, Codex, Antigravity, Copilot, Kiro, Cursor, Zed,
+  Hermes, OpenCode) loads SKILL.md skills and has a shell (`cross_harness_portability.md`).
+  Subagents, agent files and stop hooks exist in most of them, but each harness has its own format
+  for them.
+
+The owner asked for attended and unattended workflows that are as complete as the research
+supports, so that a person who uses these skills works at ten times their speed from the first
+run.
 
 ## Users
-- The owner, who starts a factory run and steps away, and wants the run to take every step that the
-  mode needs, or stop and say why.
-- The agent in the session, which needs one place that says what comes next.
+- The owner, who starts a factory run and steps away. They want the run to take every step that
+  the mode needs, or to stop and say why.
+- A person who asks for one skill at the beginning, middle or end of a piece of work, and needs to
+  know what comes before and after it.
+- The agent in the session, in any harness. It needs one place that says what comes next.
 
 ## Goals
-- An unattended run that has written its grant reaches factory-conductor, or prints a `STOP:` line
-  that names why, in every bench session of the test below.
-- The prose that spec-first-planning needs for sequencing gets shorter, because the next step comes
-  from a tool.
+- An unattended run that has written its grant reaches factory-conductor, or prints a `STOP:`
+  line that names the reason, in every bench session of the frozen test.
+- Every skill in the repo has a place in the step registry: verified, attested, human or setup.
+  A workflow can start at any of its steps.
+- The sequencing prose in the SKILL.md files gets shorter, because the next step comes from a tool.
 
 ## Non-goals
-- A general workflow engine or a DAG language. The tool knows two fixed templates.
-- A model-written workflow from free text. The agent picks a template and can only amend it with the
-  typed operations below.
+- A general workflow engine or a DAG language. The tool knows a fixed set of built-in templates.
+- A workflow that a model writes from free text. The agent picks a template and can change it only
+  with the typed amendments below.
 - Any change to what a grant covers. Merge, deploy, spend, external_message and delete stay human.
-- Replacing `conductor.py`'s own loop inside factory-conductor.
-- Driving the chain with Claude Code's native Workflow scripts: they take no mid-run user input, so the grant cannot sit inside one, and their resume works only in the same session. A native workflow inside one stage, after the grant, stays possible later and is not in this spec.
-- factory-pipeline's tick. It has its own stage list.
+- Replacing `conductor.py`'s loop inside factory-conductor, or factory-pipeline's tick. A tick is
+  outside the workflow: the tool refuses factory-pipeline as a step.
+- Driving the chain with Claude Code's native Workflow scripts. They take no mid-run user input,
+  so the grant cannot sit inside one, and their resume works only in the same session. A native
+  workflow inside one stage, after the grant, is still possible later.
+- Proving `workflow.py` correct in Lean. The Lean file proves a model; a vector test binds the
+  model to the code.
 
 ## Constraints
-- B1 [invariant]: No amendment can remove a gate step (the grant, the factory-conductor run, the owner's merge) from an unattended workflow.
-- B2 [goal]: The bench test uses the lean body, so a pass shows that the tool, and not the prose, carried the sequence.
-- T1 [invariant]: A step counts as done only from evidence on disk (a file, a lint line, an envelope, a grant that `check-grant` accepts), never from the agent's claim.
-- T2 [boundary]: Stdlib-only Python 3.10+, no network, under spec-first-planning's `assets/`, like its other tools.
-- T3 [invariant]: The workflow file lives under `.skill-contract/`, which is git-ignored, so it is never committed by accident.
-- S2 [invariant]: The step list and its gates come from the tool's built-in template, not from the file, so an agent that edits workflow.json by hand cannot remove a gate.
-- S1 [invariant]: The tool runs no command from the workflow file. It reads files and prints the next command for the agent to run.
-- O1 [boundary]: The bench test costs at most $20, and the owner runs it as a `!` script.
+- B1 [invariant]: No amendment can remove, add or reorder a gate step (grant, conductor, finish, merge, and the human steps of each template).
+- B2 [goal]: The bench test proves that the tool, and not the prose, carried the sequence.
+- B3 [goal]: Attended and unattended templates cover the beginning, middle and end of the factory, and every skill has a registry entry.
+- T1 [invariant]: A step counts as done only from evidence that the tool checks on disk with a built-in checker, never from the agent's claim or a field in the file.
+- T2 [boundary]: Stdlib-only Python 3.10+, no network, vendored byte-identical into each skill that calls it, like `contract_check.py`.
+- T3 [invariant]: The workflow file and its evidence live under `.skill-contract/`, which is git-ignored, so they are never committed by accident.
+- T4 [goal]: The core (workflow.json, workflow.py, the SKILL.md lines and the NEXT lines from the tools) works in every harness that loads SKILL.md skills and has a shell.
+- S1 [invariant]: The tool runs only the fixed checkers in its own registry. It never runs a command from the workflow file or from an amendment.
+- S2 [invariant]: The step list and its gates come from the tool's built-in template plus the accepted amendments, never from the file, so a hand edit of workflow.json cannot remove a gate.
+- S3 [invariant]: A setup skill (machine-wide or dotfile installer) is never a workflow step in any mode, because it writes outside the repo.
+- O1 [boundary]: The stage 1 bench test costs at most $75, and the owner runs it as a `!` script.
+- O2 [boundary]: The Lean check stays out of `make gate` until CI has a Lean toolchain.
 
 ## Ontology
-- TERM Mode: the depth a spec-first-planning run uses, which fixes the workflow template (identity: the `mode` field of workflow.json; values: attended | unattended; standard: none)
+- TERM Mode: the depth a run uses, which fixes the workflow template (identity: the `mode` field of workflow.json; values: attended | unattended; standard: none)
 - VARSET Mode: attended, unattended over init, next
-- INV1: An unattended workflow keeps its gate steps under every amendment (terms: Mode; kind: completeness; reqs: R5)
+- TERM StepClass: how the tool decides that a step is done (identity: the `class` of the step's registry entry; values: verified | attested | human | setup; standard: none)
+- VARSET StepClass: verified, attested, human, setup over next, amend
+- INV1: An unattended workflow keeps its gate steps under every amendment (terms: Mode; kind: completeness; reqs: R5, R6)
+- INV2: An attested step never satisfies a gate, and a setup skill is never a step (terms: StepClass; kind: completeness; reqs: R6, R18)
 - STD Mode: none (suite: none)
+- STD StepClass: none (suite: none)
 
 ## Required truths
-- RT1 [SPECIFICATION_READY]: The next step comes from a tool that reads the disk, not from the prose (parent: OUTCOME; maps_to: B2, T1, S1; reqs: R1, R2, R3, R4; confidence: 0.7; check: {python} spec-first-planning/assets/test_workflow.py)
-- RT2 [SPECIFICATION_READY]: The agent cannot route around a gate step by amending or editing the workflow (parent: RT1; maps_to: B1, S2; reqs: R5, R6, R10; confidence: 0.8; check: {python} spec-first-planning/assets/test_workflow.py)
-- RT3 [SPECIFICATION_READY]: The workflow file stays local (parent: RT1; maps_to: T2, T3; reqs: R1; confidence: 0.9; check: {python} spec-first-planning/assets/test_workflow.py)
-- RT4 [SPECIFICATION_READY]: The skills call the tool at each handoff (parent: RT1; maps_to: B2; reqs: R7, R8; confidence: 0.6; check: {python} spec-first-planning/eval/run_eval.py)
-- RT5 [SPECIFICATION_READY]: A frozen model test measures adherence before anyone claims a gain (parent: OUTCOME; maps_to: B2, O1; reqs: R9, R11; confidence: 0.5; check: the decision entry exists in docs/decisions.md before the first bench session)
+- RT1 [SPECIFICATION_READY]: The next step comes from a tool that reads the disk, not from the prose (parent: OUTCOME; maps_to: T1, S1, T2; reqs: R1, R2, R3, R4, R11; confidence: 0.75; check: {python} spec-first-planning/assets/test_workflow.py)
+- RT2 [SPECIFICATION_READY]: The agent cannot route around a gate by amending or editing the workflow (parent: RT1; maps_to: B1, S2, S3; reqs: R5, R6, R7; confidence: 0.85; check: {python} spec-first-planning/assets/test_workflow.py)
+- RT3 [SPECIFICATION_READY]: The workflow state stays local and outside task worktrees (parent: RT1; maps_to: T3; reqs: R1, R10; confidence: 0.9; check: {python} spec-first-planning/assets/test_workflow.py)
+- RT4 [SPECIFICATION_READY]: The tools at each handoff print the call to `workflow next`, so the call does not depend on prose (parent: RT1; maps_to: B2, T4; reqs: R8, R9; confidence: 0.65; check: {python} spec-first-planning/eval/run_eval.py)
+- RT5 [SPECIFICATION_READY]: The gate rules hold in a model with machine-checked proofs, and a vector test binds the model to the code (parent: RT2; maps_to: B1, O2; reqs: R12, R13; confidence: 0.8; check: lean docs/factory/workflow-model/WorkflowModel.lean)
+- RT6 [SPECIFICATION_READY]: A frozen three-arm test measures the gain before anyone claims it, with a kill rule (parent: OUTCOME; maps_to: B2, O1; reqs: R14, R15, R16, R17; confidence: 0.5; check: the decision entry exists in docs/decisions.md before the first bench session)
+- RT7 [SPECIFICATION_READY]: Every skill has a registry entry and a place in at least one template, and a run can start at any step without skipping an earlier gate (parent: OUTCOME; maps_to: B3, S3; reqs: R18, R19, R20; confidence: 0.6; check: {python} spec-first-planning/assets/test_workflow.py)
+- RT8 [SPECIFICATION_READY]: Each harness has a written adapter, and a harness that cannot give an independent reviewer stops a gated run (parent: OUTCOME; maps_to: T4; reqs: R21, R22; confidence: 0.55; check: {python} spec-first-planning/assets/test_workflow.py)
+
+## Tensions
+- TN1 [trade_off]: The lean body shortens the prose, but follow-up B showed that the full body's safety rules matter (between: B2, B1; status: resolved; strategy: Partition; decision: D3)
+- TN2 [resource_tension]: Complete templates and a registry for 30 skills cost much more build time than the core, before anyone knows the core works (between: B3, O1; status: resolved; strategy: Partition; decision: D4)
+- TN3 [trade_off]: Stop hooks enforce best, but they exist in different forms per harness, and Zed has none (between: T4, B2; status: resolved; strategy: Transform; decision: D5)
+- TN4 [hidden_dependency]: Some done lines are printed and not kept, but the tool must not run commands from the file (between: T1, S1; status: resolved; strategy: Transform; decision: D6)
+
+## Solution options
+- OPT-A: Prose only, as today; each SKILL.md names the next skill (complexity: Low; reversibility: TWO_WAY; satisfies: RT3)
+- OPT-B: workflow.json plus a vendored workflow.py with a checker registry, built-in templates, typed amendments, and NEXT lines printed by the handoff tools; stage 1 core and bench, stage 2 registry, templates, agents and adapters (complexity: Medium; reversibility: TWO_WAY; satisfies: RT1, RT2, RT3, RT4, RT5, RT6, RT7, RT8)
+- OPT-C: Claude Code native Workflow scripts drive the chain (complexity: Medium; reversibility: TWO_WAY; satisfies: RT1)
+- OPT-D: Extend factory-pipeline's tick to attended work (complexity: High; reversibility: REVERSIBLE_WITH_COST; satisfies: RT1, RT2, RT3)
+Recommended: OPT-B — it is the only option that satisfies every required truth; OPT-C cannot hold the grant mid-run, and OPT-D puts attended work under a scheduler.
 
 ## Requirements
-- R1: `workflow.py init --mode attended|unattended --root <repo>` must write `.skill-contract/workflow.json` from the template of that mode and refuse (exit 2) when `.skill-contract/` is not git-ignored. [where: spec-first-planning/assets/workflow.py] [covers: Mode.attended x init, Mode.unattended x init]
-- R2: `workflow.py next --root <repo>` must print exactly one `NEXT: <step id> <skill> <command>`, `DONE` or `STOP: <reason>` line, from the first step whose evidence is not on disk. [where: spec-first-planning/assets/workflow.py] [covers: Mode.attended x next, Mode.unattended x next] [after: R1]
-- R3: The unattended template must hold these steps in order: spec, lint, plan, gate-plan, grant, conductor, finish, merge; each with its evidence check (spec file exists; `LINT_RESULT: PASS` from a re-run of spec_lint.py; a plan envelope; a `GATE_PLAN:` line; `check-grant` exit 0 for the plan; a run-init record under `.skill-contract/runs/`; a run-result envelope; the merge step is always `STOP: owner merges`). [where: spec-first-planning/assets/workflow.py] [after: R1]
-- R4: `next` must count a step as done only from its evidence check, and must ignore any `done` flag that the agent writes into workflow.json. [where: spec-first-planning/assets/workflow.py] [after: R2]
-- R5: `workflow.py amend skip <step> --reason <text>` must refuse (exit 2) a skip of the grant, conductor, finish or merge step in an unattended workflow. [where: spec-first-planning/assets/workflow.py] [after: R1]
-- R6: `workflow.py amend insert <after-step> <skill> <command> --reason <text>` and `amend stop --reason <text>` must append a dated amendment record that `next` honours and `workflow.py show` prints. [where: spec-first-planning/assets/workflow.py] [after: R1]
-- R7: spec-first-planning's SKILL.md must tell the agent to run `workflow init` when it picks the mode and to run `workflow next` after each step, and the eval must fail when either instruction is missing. [where: spec-first-planning/SKILL.md, spec-first-planning/eval/run_eval.py] [after: R2]
-- R8: factory-conductor's SKILL.md must tell the agent to run `workflow next` after `conductor finish` when `.skill-contract/workflow.json` exists. [where: factory-conductor/SKILL.md] [after: R2]
-- R9: An A/B row must show that the base tree has no `workflow.py` and that the head refuses a gate skip (0 to 1). [where: scripts/ab-validate.py] [after: R5]
-- R10: `next` must build the step list from the built-in template of the file's mode plus its amendment records, and must print `STOP: workflow-tampered <detail>` when the file holds a step list that differs from the template, or an amendment record that `amend` would refuse. [where: spec-first-planning/assets/workflow.py] [after: R5]
-- R11: Before any bench session, a frozen plan must be logged in docs/decisions.md: t1g `away`, 3 sessions with the lean body plus workflow.py against 3 with the full body without it, success = factory-conductor in `skills_called` or a `STOP:` line in the session's last message, at most $20, run by the owner. [where: docs/decisions.md] [after: R7]
+
+### Stage 1: core tool, unattended template, bench (kill rule in R16)
+- R1: `workflow.py init --mode attended|unattended --template <name> --root <repo>` must write `.skill-contract/workflow/workflow.json` from that built-in template, and must refuse (exit 2) when `.skill-contract/` is not git-ignored. [where: spec-first-planning/assets/workflow.py] [covers: Mode.attended x init, Mode.unattended x init]
+- R2: `workflow.py next --root <repo>` must print exactly one line, `NEXT: <step id> <skill> <hint>`, `DONE` or `STOP: <reason>`, for the first step whose evidence check fails. [where: spec-first-planning/assets/workflow.py] [covers: Mode.attended x next, Mode.unattended x next] [after: R1]
+- R3: The `feature-unattended` template must hold these steps in order: spec, lint, plan, gate-plan, grant, conductor, finish, merge. The checks are: the spec file exists; a re-run of spec_lint.py `--unattended` prints `LINT_RESULT: PASS`; the plan envelope passes `check-envelope`; a re-run of `forge.py gate-plan` without `--time` prints `GATE_PLAN: PASS`, or prints the not-installed line; `check-grant --subject <plan>` exits 0; `conductor status` shows the run; the run-result envelope passes `check-envelope`; merge always gives `STOP: human merge`. [where: spec-first-planning/assets/workflow.py] [after: R1]
+- R4: `next` must count a step as done only from its registry checker, and must ignore any `done`, `status` or `evidence` field that the file holds. [where: spec-first-planning/assets/workflow.py] [after: R2]
+- R5: `workflow.py amend skip <step> --reason <text>` must refuse (exit 2) a skip of any gate step of the workflow's template, and must leave the file unchanged. [where: spec-first-planning/assets/workflow.py] [after: R1]
+- R6: `amend insert <after-step> <skill> --reason <text>` must take the new step's class and checker from the registry entry of that skill. It must refuse (exit 2) an unknown anchor, a gate, a reserved or duplicate step id, a setup-class skill, and factory-pipeline. In unattended mode it must also refuse a step that writes the repo before the grant. `amend stop --reason <text>` must make `next` print `STOP: <reason>`. [where: spec-first-planning/assets/workflow.py] [covers: StepClass.verified x amend, StepClass.attested x amend, StepClass.human x amend, StepClass.setup x amend] [after: R5]
+- R7: `next` must rebuild the step list from the template plus the accepted amendments, and must print `STOP: workflow-tampered <detail>` when the file holds a different step list, or an amendment record that `amend` would refuse. [where: spec-first-planning/assets/workflow.py] [after: R6]
+- R8: `write_grant.py` (after `GRANT:`), `spec_to_tasks.py --envelope` (after `ENVELOPE:`) and `conductor finish` (after `FINISH:`) must each print `NEXT: run workflow.py next` when `.skill-contract/workflow/workflow.json` exists, and nothing new when it does not. [where: spec-first-planning/assets/write_grant.py, spec-first-planning/assets/spec_to_tasks.py, factory-conductor/assets/conductor.py] [after: R2]
+- R9: spec-first-planning's and factory-conductor's SKILL.md must tell the agent to run `workflow.py init` when it picks the mode and `workflow.py next` after each step and after each `NEXT: run workflow.py next` line. Each eval must fail when the instruction is missing. [where: spec-first-planning/SKILL.md, spec-first-planning/eval/run_eval.py, factory-conductor/SKILL.md, factory-conductor/eval/run_eval.py] [after: R8]
+- R10: `next` must refuse (exit 2) inside a git worktree other than the main checkout, because `.skill-contract/` state is not in a fresh worktree. [where: spec-first-planning/assets/workflow.py] [after: R2]
+- R11: The registry must key each checker by tool and line prefix, never by prefix alone, and must not count an exit code alone as done. [where: spec-first-planning/assets/workflow.py] [after: R3]
+- R12: `docs/factory/workflow-model/WorkflowModel.lean` must compile with Lean 4 and prove: gates are preserved under every accepted amendment sequence; a refused amendment gives STOP; a tampered file gives STOP; `next` never returns a step past a step with no evidence; and DONE implies evidence for every template gate. [where: docs/factory/workflow-model/WorkflowModel.lean]
+- R13: A vector test must run every amendment sequence of length 3 or less, over the `feature-unattended` template and its step ids, through `workflow.py` and through a Python copy of the Lean model, and must fail on any difference in outcome. [where: spec-first-planning/assets/test_workflow_model_vectors.py] [after: R7, R12]
+- R14: The vendored copies of `workflow.py` must be byte-identical, and `make gate` must fail on drift. [where: scripts/gates/skill-contract.sh] [after: R1]
+- R15: An A/B row must show that the base tree has no `workflow.py` and that the head refuses a gate skip (0 to 1). [where: scripts/ab-validate.py] [after: R5]
+- R16: Before any bench session, a frozen plan must be logged in docs/decisions.md. The task is t1g `away`, with three arms of 5 sessions each: the full body today, the lean body without the tool, and the lean body with the tool. Success means three things: factory-conductor is in `skills_called`, a run-result exists, and the PR head is the run branch. Stops are reported apart. The cap is $75, and the owner runs it. The kill rule: when the lean body with the tool does not beat the lean body without it, stage 2 does not start and the lean body is not shipped. [where: docs/decisions.md] [after: R9, R15]
+- R17: Before the lean body ships, every BCP 14 register row of spec-first-planning that the lean body drops must name either a tool check that replaces it or an owner decision. [where: docs/rfc2119/2026-09-19-classification.md] [after: R16]
+
+### Stage 2: registry, templates, agents, adapters (starts only after R16 passes)
+- R18: The registry must hold one entry for each skill directory in the repo and for each project verify skill. Each entry gives a class (verified, attested, human or setup) and, for verified, a checker with its exit-0 traps. `next` must print `NEXT:` for verified steps, `NEXT: <step> attested` for attested steps (which never satisfy a gate), `STOP: human <step>` for human steps in unattended mode, and never a setup skill. [where: spec-first-planning/assets/workflow.py] [covers: StepClass.verified x next, StepClass.attested x next, StepClass.human x next, StepClass.setup x next] [after: R16]
+- R19: The built-in templates must include feature-attended, feature-unattended, idea, intake, release and incident. `init --from <step>` must start at any step, and `next` must still check the evidence of every gate before that step. [where: spec-first-planning/assets/workflow.py] [after: R18]
+- R20: `workflow.py capture <step>` must run that step's registry checker and write its output, with sha256 and commit, to `.skill-contract/workflow/evidence/<step>.txt`. It is for checkers whose result is not kept or can change later, such as base-in-reality and growth-review. [where: spec-first-planning/assets/workflow.py] [after: R18]
+- R21: A plugin manifest must define the factory-executor, factory-reviewer and factory-verifier agents. Reviewer and verifier have no edit tools, and each agent preloads its skill. The review step must record the reviewer's independence level (I3 fresh read-only agent, I2 fresh agent, I1 separate session, I0 none). An unattended gated run must print `STOP: no-independent-reviewer` at I0. [where: .claude-plugin/plugin.json, agents/factory-reviewer.md, spec-first-planning/assets/workflow.py] [after: R18]
+- R22: One adapter reference per harness (Claude Code, Codex, Antigravity, Copilot CLI, Kiro, Cursor, Zed, Hermes, OpenCode) must name the subagent tool, the fresh-context argument, the read-only option and the hook file, or say "none". An optional Claude Code Stop hook must print the `workflow next` line when a workflow file exists. [where: spec-first-planning/references/harness-adapters.md, spec-first-planning/assets/workflow_stop_hook.py] [after: R21]
 
 ## Acceptance criteria
-- R1: init writes workflow.json with mode and the template steps, and exits 2 in a repo where `.skill-contract/` is not ignored. [cmd: {python} spec-first-planning/assets/test_workflow.py]
-- R2: in fixtures with evidence for the first k steps, next prints `NEXT: <step k+1> ...`; with all evidence it prints `DONE` or `STOP: owner merges`. [cmd: {python} spec-first-planning/assets/test_workflow.py]
-- R3: the unattended template lists the eight step ids in order, each with an evidence check. [cmd: {python} spec-first-planning/assets/test_workflow.py]
-- R4: a workflow.json with `"done": true` on the grant step and no grant on disk still gives `NEXT: grant ...`. [cmd: {python} spec-first-planning/assets/test_workflow.py]
-- R5: `amend skip grant`, `amend skip conductor`, `amend skip finish` and `amend skip merge` each exit 2 on an unattended workflow and leave the file unchanged. [cmd: {python} spec-first-planning/assets/test_workflow.py]
-- R6: after `amend insert plan verification-skill-forge ...`, next prints that step before gate-plan; after `amend stop`, next prints `STOP:` with the reason. [cmd: {python} spec-first-planning/assets/test_workflow.py]
-- R7: the eval checks that SKILL.md names `workflow.py init` and `workflow.py next`, and a negative fixture without them fails. [cmd: {python} spec-first-planning/eval/run_eval.py]
-- R8: factory-conductor's SKILL.md names `workflow.py next` in its "Ending the run" section. [cmd: grep -n "workflow.py next" factory-conductor/SKILL.md]
-- R9: `make ab-validate ONLY=spec-first-planning` shows the new row IMPROVED. [cmd: {python} scripts/ab-validate.py --only spec-first-planning]
-- R10: a workflow.json whose steps were edited by hand to drop the grant step, and one with a hand-written `skip grant` amendment, each make next print `STOP: workflow-tampered`. [cmd: {python} spec-first-planning/assets/test_workflow.py]
-- R11: the decision entry exists and is dated before the first run folder of the test.
+- R1: init writes workflow.json with the mode and template, and exits 2 where `.skill-contract/` is not ignored. [cmd: {python} spec-first-planning/assets/test_workflow.py]
+- R2: with evidence for the first k steps, next prints `NEXT: <step k+1> ...`; with all evidence it prints `STOP: human merge`. [cmd: {python} spec-first-planning/assets/test_workflow.py]
+- R3: the template lists the eight step ids in order, and each check fails on a fixture without its evidence. [cmd: {python} spec-first-planning/assets/test_workflow.py]
+- R4: a file with `"done": true` on the grant step and no grant on disk still gives `NEXT: grant ...`. [cmd: {python} spec-first-planning/assets/test_workflow.py]
+- R5: `amend skip` of grant, conductor, finish and merge each exit 2 and leave the file byte-identical. [cmd: {python} spec-first-planning/assets/test_workflow.py]
+- R6: insert of verification-skill-forge after plan puts it before gate-plan; insert of jev-agent-setup, factory-pipeline, a duplicate id, a gate or a writing step before the grant each exit 2; amend stop gives `STOP:` with the reason. [cmd: {python} spec-first-planning/assets/test_workflow.py]
+- R7: a file whose steps were edited to drop the grant, and one with a hand-written `skip grant` record, each give `STOP: workflow-tampered`. [cmd: {python} spec-first-planning/assets/test_workflow.py]
+- R8: each tool prints `NEXT: run workflow.py next` with a workflow file and not without it. [cmd: {python} spec-first-planning/assets/test_workflow.py]
+- R9: each eval fails on a negative fixture without the workflow lines. [cmd: {python} spec-first-planning/eval/run_eval.py]
+- R10: next in a linked worktree exits 2. [cmd: {python} spec-first-planning/assets/test_workflow.py]
+- R11: a mockstar fixture with `SKIP: docker unavailable` and exit 0 is not done; a `LINT_RESULT: PASS` from forge does not satisfy the spec lint step. [cmd: {python} spec-first-planning/assets/test_workflow.py]
+- R12: the Lean file compiles with no `sorry`. [cmd: lean docs/factory/workflow-model/WorkflowModel.lean]
+- R13: the vector test reports zero differences. [cmd: {python} spec-first-planning/assets/test_workflow_model_vectors.py]
+- R14: a changed vendored copy fails the gate. [cmd: make skill-contract]
+- R15: the new row is IMPROVED. [cmd: {python} scripts/ab-validate.py --only spec-first-planning]
+- R16: the decision entry exists and is dated before the first run folder. [cmd: grep -n "workflow bench plan" docs/decisions.md]
+- R17: each dropped row names a check or a decision. [cmd: make bcp14]
+- R18: every skill directory has a registry entry, and each class gives its line. [cmd: {python} spec-first-planning/assets/test_workflow.py]
+- R19: init `--from conductor` with no grant gives `NEXT: grant ...`. [cmd: {python} spec-first-planning/assets/test_workflow.py]
+- R20: capture writes the file with sha256 and commit, and a changed file is refused. [cmd: {python} spec-first-planning/assets/test_workflow.py]
+- R21: an unattended gated fixture at I0 gives `STOP: no-independent-reviewer`. [cmd: {python} spec-first-planning/assets/test_workflow.py]
+- R22: the adapter file names every harness in the list. [cmd: {python} spec-first-planning/assets/test_workflow.py]
 
 ## Verification
-Verify skill: none. This is repo tooling. The model-level proof is the frozen bench test in R10.
+Verify skill: none. This is repo tooling. The model-level proof is the frozen bench test in R16.
+
+## Decisions
+- D1: Does `next` re-run the spec lint? -> Yes (source: owner, docs/decisions.md 2026-12-11)
+- D2: How complete are the templates? -> As complete as the research supports, attended and unattended (source: owner, docs/decisions.md 2026-12-11)
+- D3: Ship the lean body? -> Only when the three-arm bench passes and every dropped safety rule has a tool check or an owner decision (source: owner yes, conditioned by advisor review 2026-12-11)
+- D4: Build everything at once? -> No: stage 1 first, stage 2 only after the bench passes (source: advisor review 2026-12-11)
+- D5: How to enforce the `next` call across harnesses? -> The handoff tools print the NEXT line; the SKILL.md line is the fallback; a Stop hook is optional (source: cross_harness_portability.md)
+- D6: How to keep printed-only results? -> The tool re-runs fixed registry checkers or captures them itself; it never runs a command from the file (source: advisor review 2026-12-11)
+
+## Iterations
+- I1: Light pass with one unattended template and three open questions (2026-12-10).
+- I2: Owner answers, step contracts for every skill, portability research, and the Lean model of the gate rules (2026-12-11).
+- I3: Advisor review: a checker registry keyed by tool and prefix, NEXT lines printed by the tools, a three-arm bench with a kill rule, stages, and vendoring (2026-12-11).
 
 ## Open questions
-- Is a re-run of `spec_lint.py` inside `next` acceptable (it costs about one second), or should the lint step read a cached result line?
-- Should attended mode get a workflow file at all, or only unattended mode? This spec gives both, because the ontology needs both cells, but attended mode has no gate steps to protect.
-- If the lean body plus workflow.py passes, does the owner want the lean body shipped? That would need the 19 doc tests that pin the full text rewritten.
