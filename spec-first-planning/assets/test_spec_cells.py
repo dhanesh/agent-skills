@@ -28,7 +28,7 @@ SCHEMA = os.path.join(HERE, "schemas", "task-plan.v1.json")
 sys.path.insert(0, HERE)
 import spec_to_tasks  # noqa: E402
 
-VERSION = "2.17.0"
+VERSION = "2.18.0"
 
 # R1 covers two cells. The first is written with a double space and a tab, the order
 # (reopen before query) is not sorted order, and the last entry repeats the first.

@@ -388,6 +388,9 @@ SINCE_PROMPT_VARIANT = "2d5a7b5"  # value given use (owner decision 2026-12-08, 
 SINCE_SKILL_PROBE = "d81848f"  # skill triggering: the commit that adds `bench.py probe`.
 SINCE_CONDUCTOR_HANDOFF = "e2862a5"  # conductor handoff (owner decision 2026-12-08,
 # option A): spec-first-planning 2.17.0, task t1g and the run.json process fields.
+SINCE_SKILLOPT = "1086e5d"  # SkillOpt trigger run (owner decision 2026-12-09, step 2): the
+# commit that adds splice_description.py and the trigger probes; spec-first-planning 2.18.0
+# takes the description that the run found.
 SINCE_BENCH_LOGIN = "a78555f"  # bench subscription login: the commit that passes USER and
 # LOGNAME to a subscription session (spike check 18 canary, 2026-12-07).
 
@@ -14081,14 +14084,25 @@ def check_launcher(old, new):
             "bench.py has no collect command",
             since=SINCE_LAUNCHER)
     a, b = launcher_gate_suites(old), launcher_gate_suites(new)
+    la, lb = (len(set(m["suites"]) - {"test_splice_description.py", "test_elicit.py"})
+              for m in (a, b))
     row("scripts (bench)", "bench suites that the gate self-test runs",
-        len(a["suites"]), len(b["suites"]),
-        len(a["suites"]) == 1 and len(b["suites"]) == 10 and "test_bench.py" in b["suites"]
+        la, lb,
+        la == 1 and lb == 10 and "test_bench.py" in b["suites"]
         and {"test_launch.py", "test_collect.py"} <= set(b["suites"]),
         "scripts/gates/test_gates.sh: the BENCH_TEST suite and the names in its "
         "`for suite in` list. The head runs test_bench.py and nine unit suites of the "
         "harness; the baseline runs only test_bench.py",
         since=SINCE_LAUNCHER)
+    row("scripts (bench)", "the gate self-test runs the splice_description.py suite",
+        "test_splice_description.py" in a["suites"], "test_splice_description.py" in b["suites"],
+        "test_splice_description.py" not in a["suites"]
+        and "test_splice_description.py" in b["suites"],
+        "scripts/gates/test_gates.sh `for suite in` list. The head runs the suite of the tool "
+        "that writes a candidate description into a staged SKILL.md; the baseline has no "
+        "such tool. This suite and test_elicit.py are left out of the row above, so that row "
+        "still guards the launcher's ten suites",
+        since=SINCE_SKILLOPT)
 
 
 def bench_auth_dry_run(tree):
@@ -14288,6 +14302,12 @@ def skill_trigger_run(tree):
 STEP_AWAY = "wants a change built while they are away"
 
 
+def _steps_away(desc):
+    """True when the description names the step-away request, in either wording: 2.16.0's
+    STEP_AWAY phrase, or 2.18.0's 'before they step away' with the unattended build."""
+    return STEP_AWAY in desc or ("before they step away" in desc and "build unattended" in desc)
+
+
 def _description(tree, skill):
     path = os.path.join(tree, skill, "SKILL.md")
     if not os.path.isfile(path):
@@ -14483,14 +14503,26 @@ def check_skill_trigger(old, new):
     da, db = _description(old, "spec-first-planning"), _description(new, "spec-first-planning")
     row("spec-first-planning",
         "the description routes 'build it while I am away' to the unattended mode",
-        "%d chars, step-away=%s" % (len(da), STEP_AWAY in da),
-        "%d chars, step-away=%s" % (len(db), STEP_AWAY in db),
-        STEP_AWAY not in da and STEP_AWAY in db and len(db) <= 1024
-        and "unattended mode" in db,
-        "an artifact check only: the description names the request and stays within the "
-        "1024-character limit. Whether a model now calls the skill needs model runs (the "
-        "owner's trial arm); in the pilot, three baseline sessions called no skill",
+        "step-away=%s, fits=%s" % (_steps_away(da), len(da) <= 1024),
+        "step-away=%s, fits=%s" % (_steps_away(db), len(db) <= 1024),
+        not _steps_away(da) and _steps_away(db) and len(db) <= 1024,
+        "NOT a win: an artifact check only. The description names the request and stays "
+        "within the 1024-character limit. In model runs (2026-12-07) it moved only t1's "
+        "own wording (2 of 6 sessions against 0 of 6); held-out wordings stayed at 0 of 6 "
+        "in both arms, and no negative probe called a skill (9 of 9)",
         since=SINCE_SKILL_TRIGGER)
+    held = ("carry on without me", "I won't be around after this")
+    row("spec-first-planning",
+        "the description quotes the step-away wordings that SkillOpt found",
+        "%d of %d, %d chars" % (sum(h in da for h in held), len(held), len(da)),
+        "%d of %d, %d chars" % (sum(h in db for h in held), len(held), len(db)),
+        not any(h in da for h in held) and all(h in db for h in held) and len(db) <= 1024,
+        "an artifact check only: the description carries the wordings and stays within the "
+        "1024-character limit. The model evidence is in docs/decisions.md (2026-12-10): with "
+        "3 one-call sessions a probe, held-out step-away probes went from 0 of 6 to 6 of 6, "
+        "all step-away probes from 0 of 12 to 12 of 12, and negatives stayed 12 of 12. It "
+        "shows that the skill is called, not that the work is better",
+        since=SINCE_SKILLOPT)
     pa, pb = skill_trigger_probe(old), skill_trigger_probe(new)
     want = "hits=1/2 positive=1/1 negative=0/1 held_out=1/2 void=0 cost=0.3"
     row("scripts (bench)",

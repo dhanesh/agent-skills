@@ -1,22 +1,22 @@
 ---
 name: spec-first-planning
 description: >-
-  Turn a feature request into a testable spec, then into a verifier-anchored task plan — every
-  requirement a falsifiable must-statement, every task naming the check that proves it done.
-  Use when the user says "plan this feature", "write a spec for X", "break this down into
-  tasks", "what would done look like", hands over a vague idea that needs requirements before
-  code, or wants a change built while they are away ("ask me what you need first, then I'll step
-  away"): that is the unattended mode, which asks every decision upfront and, after the user's
-  explicit yes, writes an autonomy-grant envelope for reversible work only. Plans with a
-  manifold-style loop (constrain → tension → anchor → choose), a light pass by default. Ships a
-  deterministic spec linter and a spec→tasks compiler with a requirement↔task coverage map. Not
-  the executor — hands a skill-contract task-plan envelope to the implementing session or a
-  crafting-self-prompting-loops loop; not a project-management tracker.
+  Plan, then build unattended: use when the user wants a feature, flag or option added (even a
+  small one) and wants questions asked up front before they step away, travel or go offline
+  ("ask me what you need first", "questions first, then carry on without me", "check with me
+  first, then build it while I'm out", "I won't be around after this"). That mode asks every
+  decision upfront and, after explicit yes, writes an autonomy-grant envelope for reversible
+  work only. Also use for "plan this feature", "write a spec for X", "break this into tasks",
+  "what would done look like", or a vague idea needing requirements before code. Turns it into a
+  testable spec of falsifiable must-statements and a verifier-anchored task plan via a constrain
+  → tension → anchor → choose loop, with a spec linter and spec→tasks coverage map. Not for
+  one-line edits, renames, typo fixes, explanations or test runs, even when the user is away.
+  Not the executor — hands a task-plan envelope to the implementing session; not a tracker.
 license: MIT
 compatibility: Requires Python 3.10+ (`python3`, `python`, `py -3` or `$SKILL_PYTHON`), stdlib only, and a POSIX-like shell; fully offline, no network.
 metadata:
   author: dhanesh
-  version: "2.17.0"
+  version: "2.18.0"
   skill-contract: "1"
   tags: "planning,spec,requirements,acceptance-criteria,task-decomposition,verification,coverage"
 ---
