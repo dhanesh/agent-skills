@@ -24,7 +24,8 @@ SMELLS = {
     "vague": r"user[- ]friendly|easy|easily|intuitive|simple|simply|fast|quick|quickly|"
              r"efficient|efficiently|flexible|robust|seamless|seamlessly|modern|"
              r"appropriate|adequate|reasonable|sufficient|scalable|high[- ]performance|"
-             r"state[- ]of[- ]the[- ]art|optimal|best|nice|clean|smooth|responsive",
+             r"state[- ]of[- ]the[- ]art|optimal|best|nice|clean|smooth|responsive|secure|"
+             r"after a while|soon|later|timely|regularly|periodically|in a timely manner",
     "comparative": r"better|faster|slower|more|less|improved?|enhanced?|"
                    r"optimi[sz]e[ds]?|minimi[sz]e[ds]?|maximi[sz]e[ds]?|increased?|reduced?",
     "loophole": r"if possible|as far as possible|where possible|where applicable|"
@@ -34,13 +35,15 @@ SMELLS = {
     "weak-obligation": r"should|might|could|may|would like|ideally|nice to have",
 }
 SMELL_RES = {k: re.compile(r"(?<![\w-])(?:%s)(?![\w-])" % v, re.I) for k, v in SMELLS.items()}
-TBD_RE = re.compile(r"(?<!\w)(TBD|TBC|TODO|XXX|\?\?\?|to be (?:decided|defined|confirmed|determined))(?!\w)", re.I)
+TBD_RE = re.compile(r"(?<!\w)(TBD|TBC|TODO|XXX|\?\?\?|to be (?:decided|defined|confirmed|determined)|"
+                    r"to (?:confirm|decide)|pending (?:decision|confirmation|approval))(?!\w)", re.I)
 
 # The NFR categories after ISO/IEC 25010, plus privacy and operations, which
 # product documents often leave out. "mentioned" means a keyword occurs; it does
 # not mean the category is covered well.
 NFR = {
-    "performance": r"latency|response time|throughput|per second|load|performance|fast|slow|speed|"
+    "performance": r"latency|response time|throughput|per second|page load|loads?(?:ing)? (?:time|in|fast|quickly)|"
+                   r"performance|fast|slow|speed|"
                    r"\d+\s?(?:ms|milliseconds|seconds|s)\b|concurrent|peak",
     "security": r"security|secure|authenticat|authori[sz]|log ?in|sign ?in|permission|role|"
                 r"access control|encrypt|password|token|fraud|abuse|spam",

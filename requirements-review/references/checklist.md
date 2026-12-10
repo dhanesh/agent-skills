@@ -30,14 +30,14 @@ reference that was not checked in that session. Treat [R] items as practice, not
 | S2 | Who else is affected, uses the output or can veto it? Is each one named? | `missing-stakeholder` | NaPiRE causes [S]; Gause & Weinberg [R] |
 | S3 | For each goal: what could stop it? What happens on failure, misuse, abuse, timeout, an empty or a duplicate input? | `missing-failure-case` | van Lamsweerde & Letier 2000 [S]; Ambig-SWE [C] |
 | S4 | For each rule: one concrete example, and the edge case where the answer is "it depends". | `ambiguity` | Adzic 2011; Wynne 2015 [R] |
-| S5 | The quality categories: performance, security, privacy, accessibility, reliability, compatibility, operations. Which matter here and are not mentioned? | `missing-nfr` | ISO 25010 [R]; LLMs weak on NFRs [S] |
+| S5 | The quality categories, as the scanner names them: performance, security, privacy, usability-accessibility, reliability, compatibility, operations. Which matter here and are not mentioned? | `missing-nfr` | ISO 25010 [R]; LLMs weak on NFRs [S] |
 | S6 | For each requirement: could a tester write a test from it? | `missing-fit-criterion`, `vague-term` | Robertson [R]; ISO 29148 [R] |
 | S7 | Two readers: write down two different readings of each unclear sentence. Do not pick one yourself. | `ambiguity` | Ferrari et al. 2016 [S]; Berry et al. 2003 [R] |
 | S8 | Terms, roles and states: is each one defined? For each thing the feature stores, what creates, changes and deletes it? | `undefined-term` | Heimdahl & Leveson 1996 [R] |
 | S9 | Do two requirements conflict (numbers, rules, priorities)? | `conflict` | ISO 29148 set characteristics [R] |
 | S10 | What is out of scope? What problems could this solution create? | `scope` | Gause & Weinberg 1989 [R] |
 | S11 | Which requirements are most likely to change, and who decides? | `volatility` | NaPiRE [S] |
-| S12 | Open markers: TBD, TBC, TODO, "to be decided". | `tbd` | (mechanical) |
+| S12 | Open decisions: TBD, TBC, TODO, "to be decided", "X to confirm", "pending approval", and any decision the text hands to someone else without an answer. | `tbd` | (mechanical, partly) |
 
 `req_review.py scan` does S12 and the word-level part of S5 and S6 (vague, comparative,
 loophole, open-ended and weak-obligation words). The other sweeps need you.

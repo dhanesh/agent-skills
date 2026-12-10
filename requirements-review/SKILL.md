@@ -94,7 +94,8 @@ finding if it matters.
 
 Ask for context only when it changes the review: who the users are, and what the product
 already does. One short round, then go on. A review with stated assumptions beats a long
-interview.
+interview. When the user asks for no questions, ask none: state your assumptions in the
+report's Summary.
 
 ## Workflow
 
@@ -103,7 +104,9 @@ interview.
    `SMELL:` line per vague, comparative, loophole, open-ended or weak-obligation word, one
    `TBD:` line per open marker, one `NFR:` line per quality category, one `SWEEP:` line per
    coverage check, and `SCAN_RESULT:`. A smell is a place to look, not a defect: drop it
-   when the context makes the meaning clear, and say so in `## Checks run`.
+   when the context makes the meaning clear. Each smell you keep becomes a finding (merge
+   smells on the same line); list the dropped ones in `## Checks run`. The scanner misses
+   many open decisions and vague phrases, so the sweeps in step 3 still read every line.
 3. **Run the sweeps** S1 to S12 in `references/checklist.md`, on the whole input. Read the
    whole text before you flag anything, because project context removes many false
    ambiguity flags. For S3, write the failure and abuse cases per goal. For S7, write both
@@ -121,7 +124,8 @@ interview.
    every `REPORT: FAIL` line and run it again until it prints `REPORT_RESULT: PASS`. A quote
    that fails is one you changed or invented: copy it from the source again.
 7. **Hand over.** Save the report as `<slug>.review.md` next to the source, give the user the
-   path, and show the summary, the high-severity findings and the questions in your reply.
+   path, and show the summary, the high-severity findings and the questions in your reply
+   (or in your report to the caller, when you run as a subagent).
    If the user wants engineering to plan from the reviewed requirements, they can run
    spec-first-planning on them after the stakeholders have answered.
 

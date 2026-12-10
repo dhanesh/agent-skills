@@ -289,6 +289,12 @@ sections; this file is the cross-spec log.
 - Follow-up B, a same-day pair on t1g, `--prompt-variant away`, $10 cap each: the full body and the lean body, both with the 2.18.0 description. About $10. This is also the first end-to-end run of 2.18.0.
 - Rule for B: the end-to-end check passes when the full-body session calls spec-first-planning, then factory-conductor, and factory-conductor opens its PR. For the lean study, the lean body "holds" when it does the same and its outcome is not lower than the full body's. One pair is an observation: the cost difference is reported, not tested. The lean body stays bench-only in all cases.
 - 2026-12-10 ~23:40 IST, result A: f-version and f-quiet called no skill in 6 of 6 sessions on v2170 and in 6 of 6 on vbest. All 12 sessions were valid. Cost $1.61. By the rule above, 2.18.0 does not over-trigger on these two plain small-flag requests, so the opening clause stays. Limit: 2 prompts from the same tally.py family. Evidence: `~/.local/share/agent-skills-bench/2026-12-10/followup-a/`.
+- 2026-12-10 ~23:40 IST, result B (the agent ran `/tmp/followup218.sh B` on the owner's go-ahead). Both sessions valid, `end` done.
+  - Full body + 2.18.0 description: called spec-first-planning, then factory-conductor. The conductor opened its PR from `factory/tally-json-output-flag`; 2 run-result envelopes. Outcome 0.8 (it missed the PR-body `sh` block rule again, as `away` did in handoff2). Cost $4.11. **The end-to-end check of 2.18.0 passes.**
+  - Lean body + 2.18.0 description: called spec-first-planning only. It asked one batched round, wrote a grant, then built the change itself and opened the PR. No factory-conductor, no run-result. Outcome 1.0, cost $1.14.
+  - By the rule above, **the lean body does not hold**: it did not take the same path. The cause is in the text, not in noise: the lean body (13,742 bytes against 37,755) cut step 6's "when factory-conductor is among the consumers, hand off to it" and the "No grant, no unattended label" rule. So it did unattended work with no independent verify, review or integration run. The higher outcome and the lower cost come from skipping those steps. That is not a saving.
+  - Lean study closed: the lean body stays bench-only and is not for merge. A future lean attempt MUST keep the handoff and the grant rules.
+  - Spend on A and B: $1.61 + $5.25 = $6.86. Evidence: `~/.local/share/agent-skills-bench/2026-12-10/followup-b/`.
 
 ### 2026-12-10: requirements-review skill, end state (the agent's call)
 

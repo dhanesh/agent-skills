@@ -6,7 +6,7 @@ reader is a product manager or a business owner, not an engineer.
 
 ## Rules the checker enforces
 
-- The report has the six `## ` sections of the template, in any order, and none is empty.
+- The report has the six `## ` sections of the template, and none is empty. Keep the template order; the checker accepts any order.
 - `## Findings` holds one `### ` block per finding. Each block has the four field lines
   `- Where:`, `- Kind:`, `- Severity:` and `- Ask:`. A `- Why:` line is recommended.
 - `Where` is a verbatim quote from the input in double quotes (8 characters or more), or
@@ -26,12 +26,12 @@ reader is a product manager or a business owner, not an engineer.
 | `vague-term` | A word like "fast", "easy" or "secure" has no measure. |
 | `missing-fit-criterion` | Nobody could test whether the requirement or goal is met. |
 | `missing-failure-case` | The text says what happens when things go right, not when they go wrong or are misused. |
-| `missing-nfr` | A quality category (performance, security, privacy, accessibility, reliability, compatibility, operations) that matters here is not mentioned. |
+| `missing-nfr` | A quality category (performance, security, privacy, usability-accessibility, reliability, compatibility, operations, as the scanner names them) that matters here is not mentioned. |
 | `conflict` | Two requirements cannot both hold. Quote one and name the other in Why. |
 | `undefined-term` | A term, role or state is used but never defined. |
 | `missing-stakeholder` | Someone who is affected, uses the output or can veto it is not named. |
 | `scope` | What is in or out is unclear, or the solution could create a new problem. |
-| `tbd` | The text marks a decision as open (TBD, TBC, TODO, "to be decided"). |
+| `tbd` | The text leaves a decision open: a marker (TBD, TBC, TODO, "to be decided") or a hand-off ("Billing team to confirm ..."). |
 | `missing-goal` | A requirement traces to no stated goal, or a goal has no requirement. |
 | `volatility` | A requirement is likely to change, and the text does not say why or who decides. |
 

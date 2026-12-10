@@ -58,6 +58,18 @@ class ScanTest(unittest.TestCase):
         self.assertNotIn('SMELL: 1 ', out)
         self.assertIn('SMELL: 2 comparative "faster"', out)
 
+    def test_smoke_test_misses(self):
+        # found by the 2026-12-10 smoke test on a team-invites PRD
+        t = Tmp()
+        _, out, _ = run("scan", t.file("a.md", "Invites expire after a while.\n"
+                                       "The invite flow must be secure.\n"
+                                       "Billing team to confirm proration.\n"
+                                       "Reduce support load.\n"))
+        self.assertIn('SMELL: 1 vague "after a while"', out)
+        self.assertIn('SMELL: 2 vague "secure"', out)
+        self.assertIn('TBD: 3 "to confirm"', out)
+        self.assertIn("NFR: performance not-mentioned", out)
+
     def test_empty_and_missing_input_exit_2(self):
         t = Tmp()
         self.assertEqual(run("scan", t.file("e.md", "  \n"))[0], 2)
