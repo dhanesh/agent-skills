@@ -48,7 +48,7 @@ Sources: step_contracts_group1..4.md, cross_harness_portability.md, Jev batch of
 | jev-agent-setup | setup | `--check` exit 0 AND no `TODO key|uv` | exit 0 with TODO | setup | never auto |
 | tmux-agent-herdr-lite | setup | config grep + `agent-wait` | `done.` after a settings warning | setup | never auto |
 
-Counts: 18 verified (some with a human sub-gate), 3 attested, 3 human-led, 4 setup, 1 opaque (factory-pipeline). 29 skills + 1 project skill.
+Counts: 20 verified (19 skills plus the project verify skill; some have a human sub-gate), 2 human-led (idea-validation, feynman-walkthrough), 3 attested, 4 setup, 1 opaque (factory-pipeline). 30 rows: the 29 skills of `make list-skills` plus the project verify skill.
 
 ## Rules the map implies (inputs to the spec)
 

@@ -215,3 +215,30 @@ theorem next_after_gates (tmpl file : List Step) (as : List Amend) (ev : Nat →
           cases h
           obtain ⟨pre, post, hl, hpre⟩ := next_prefix_has_evidence ev l s hs
           exact ⟨l, st, pre, post, hd, by simpa using hfile, hl, hpre⟩
+
+/-! ## Theorem 7: a stricter tool keeps every gate guarantee
+
+`workflow.py` refuses more than `accepts` does (unregistered skills, setup skills,
+factory-pipeline, writes before the grant). Any acceptance rule `acc` that refuses at
+least what `accepts` refuses keeps the gate sub-list, so theorems 1, 5 and 6 carry over. -/
+
+def deriveWith (acc : List Step → Amend → Bool) : List Step → Bool → List Amend → Derived
+  | l, st, []      => .ok l st
+  | l, st, a :: as => if acc l a then deriveWith acc (applyOne l a) (st || a.isStop) as else .refused
+
+theorem gates_preserved_stricter (acc : List Step → Amend → Bool)
+    (hacc : ∀ l a, acc l a = true → accepts l a = true) (as : List Amend) :
+    ∀ (l : List Step) (st : Bool) (l' : List Step) (st' : Bool),
+      deriveWith acc l st as = .ok l' st' → l'.filter (·.gate) = l.filter (·.gate) := by
+  induction as with
+  | nil =>
+    intro l st l' st' h
+    simp [deriveWith] at h
+    rw [h.1]
+  | cons a as ih =>
+    intro l st l' st' h
+    simp only [deriveWith] at h
+    split at h
+    · rename_i ha
+      rw [ih _ _ _ _ h, applyOne_keeps_gates l a (hacc l a ha)]
+    · cases h
