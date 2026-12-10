@@ -304,3 +304,9 @@ sections; this file is the cross-spec log.
 - Jev, the same state for both options (Score, 0 to 2): report 1.94 (confidence 0.91), interviewer 0.03 (confidence 0.96).
 - Reversible: an interview mode can come later, as a step on top of the report.
 - Plan depth: attended, built in this session to an open PR. The agent writes no grant. Any model run for the new skill (trigger probes or a bench) goes to the owner as a `!` script.
+
+### 2026-12-10: a checked workflow file for the factory skill chain (owner questions, ~23:44 to 23:50 IST)
+
+- The owner asked whether a workflow that the skill creates, follows and amends would make the factory skills adhere better with less guidance. The agent proposed a tool-checked file and a `next` command, with typed, bounded amendments that cannot drop a gate step. Evidence it cited: the 0/12 trigger baseline, the lean B run that skipped factory-conductor, and the good adherence inside `conductor.py`.
+- The owner said "yes" to a spec, and named the file `workflow.json` (the agent had written `route.json`). The draft spec is `docs/factory/2026-12-10-workflow-file-spec.md`, light pass, lint PASS, 10 of 10 requirements covered. Nothing is built and nothing is spent.
+- The owner then said that Claude Code already has a workflow spec, and asked for deep research on it and on arXiv papers. The spec waits for that research, because the native feature may replace part of it.
