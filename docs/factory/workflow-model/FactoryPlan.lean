@@ -1,5 +1,5 @@
 /-
-  Constraint and backward-reasoning check of the factory workflow templates (iteration 7).
+  Constraint and backward-reasoning check of the factory workflow templates (iteration 15).
 
   Each step is a contract: the facts it needs (pre), makes (post) and destroys (del), taken
   from the step contracts in docs/research/2026-12-11-agent-workflow-adherence/ and from the
@@ -25,7 +25,7 @@ inductive Fact where
   | suiteInPlan | verifySkillExists | verifySkillLive | featuresMapped | planGated
   | securityBaseline | grantWritten | pushGranted | onPatternBranch | basePushed
   | grantCovered | runInit | newFeaturesProven | tasksEvidenced | regressionsCaught
-  | securityInPlan | securityChecked | integrationGreen | runResult | prOpen | merged
+  | netWaived | securityInPlan | securityChecked | integrationGreen | runResult | prOpen | merged
   -- release and after
   | recipeCommitted | cleanDefault | releasePrepped | releasePrMerged | staged
   | deployed | verifiedInProd | probed | itemResolved
@@ -34,7 +34,7 @@ deriving DecidableEq, Repr
 inductive StepId where
   | workBranch | spec | lint | verifyLoop | verifyLoopCI | safetyNet | plan | planNoSuite
   | verifySkill | verifySkillOld | gatePlan | secBaseline | grant | push | conductor
-  | security | finish | merge
+  | security | finish | merge | waiveNet
   | prep | releaseMerge | stage | deploy | verifyProd | probe | intakeSync
 deriving DecidableEq, Repr
 
@@ -92,7 +92,7 @@ def sVerifySkillOld : Step := st verifySkillOld false [planEnv, onWorkBranch, ne
 def sGatePlan : Step := st gatePlan false [planEnv, verifySkillExists, featuresMapped] [planGated]
 /- security-posture-audit --format json, captured as the baseline BEFORE the grant, so a
    finding that predates the run is seen while the human is present [S]. -/
-def sSecBaseline : Step := st secBaseline false [humanStart] [securityBaseline]
+def sSecBaseline : Step := st secBaseline false [humanStart, onWorkBranch] [securityBaseline]
 /- write_grant.py: the human's yes and name [T: REFUSED --accepted-by]; the spec closed
    [T: REFUSED not decision-closed]; the plan fresh [T: REFUSED stale]; .skill-contract
    ignored [T: check-grant ASK tracked]. Its answers must grant push_branch and open_pr,
@@ -125,6 +125,10 @@ def sVerifyProd : Step := st verifyProd false [deployed] [verifiedInProd]
 def sProbe : Step := st probe false [deployed] [probed]
 def sIntakeSync : Step := st intakeSync false [verifiedInProd] [itemResolved]
 
+/- A human waiver of the net (R19): a human step, so it can only come before the grant, which
+   destroys humanStart. It records netWaived; it never fakes regressionNet [S]. -/
+def sWaiveNet : Step := st waiveNet true [humanStart, onWorkBranch] [netWaived]
+
 /-! ## Semantics -/
 
 def run (avail : List Fact) : List Step → Option (List Fact)
@@ -153,6 +157,11 @@ def envReady : List Fact := envBare ++ [testLoop, regressionNet]
 
 def deliveryGoal : List Fact :=
   [merged, tasksEvidenced, newFeaturesProven, regressionsCaught, integrationGreen, specLinted,
+   planGated, securityChecked]
+
+/-- The goal of a run whose net a human waived: regressionsCaught is replaced by the waiver. -/
+def waivedGoal : List Fact :=
+  [merged, tasksEvidenced, newFeaturesProven, netWaived, integrationGreen, specLinted,
    planGated, securityChecked]
 
 /-! ## Templates -/
@@ -249,3 +258,21 @@ theorem release_every_step_needed :
 
 theorem release_needs_human :
     noHumanAfterGrant false (featureUnattended ++ releaseTemplate) = false := by decide
+
+/-- With a human waiver before the grant, the run reaches the waived goal without a net. -/
+theorem waived_run_valid :
+    reaches envBare waivedGoal
+      [sWorkBranch, sSpec, sLint, sVerifyLoop, sWaiveNet, sSecBaseline, sPlan, sVerifySkill,
+       sGatePlan, sGrant, sPush, sConductor, sFinish, sMerge] = true := by decide
+
+/-- A waiver after the grant is impossible: the grant ended the human's presence. -/
+theorem waiver_after_grant_invalid :
+    reaches envBare waivedGoal
+      [sWorkBranch, sSpec, sLint, sVerifyLoop, sSecBaseline, sPlan, sVerifySkill, sGatePlan,
+       sGrant, sWaiveNet, sPush, sConductor, sFinish, sMerge] = false := by decide
+
+/-- A waived run never claims the full goal: regressions were not caught. -/
+theorem waived_run_not_full_goal :
+    reaches envBare deliveryGoal
+      [sWorkBranch, sSpec, sLint, sVerifyLoop, sWaiveNet, sSecBaseline, sPlan, sVerifySkill,
+       sGatePlan, sGrant, sPush, sConductor, sFinish, sMerge] = false := by decide
