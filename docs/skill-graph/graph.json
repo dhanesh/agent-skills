@@ -2,7 +2,7 @@
   "about": "Who calls whom in this repo. One source of truth for the skill-graph diagrams in README.md and in each <skill>/README.md. Edit this file, then run `make skill-graph`. An edge A -> B means A sends work or data to B. The rules and fields are in the docstring of scripts/gates/skill_graph.py.",
   "root_insert_before": "## Software factory",
   "where_to_start": [
-    "Start with the skill that matches your question. For a new product idea, start with `idea-validation`. For a feature request, start with `spec-first-planning`. To find what broke, start with `ops-intake`. To check product metrics, start with `growth-review`.",
+    "Start with the skill that matches your question. For a new product idea, start with `idea-validation`. For a feature request, start with `spec-first-planning`. To check a PRD or user stories before engineering, start with `requirements-review`. To find what broke, start with `ops-intake`. To check product metrics, start with `growth-review`.",
     "Outside the factory path, start with `agent-ready-rails` to make a repo safe for agents, or with `feynman-walkthrough` to learn a codebase.",
     "You start each next skill yourself. The one exception is an approved grant: with it, `factory-conductor` takes a plan to an open PR without stopping."
   ],
@@ -26,6 +26,7 @@
     "factory-conductor": {"stage": "build", "role": "called", "use_when": {"file": "factory-conductor/SKILL.md", "quote": "Use when the user says \"run"}, "start": "you have an approved plan and a grant, and want it built to a PR"},
     "factory-pipeline": {"stage": "find", "role": "entry", "use_when": {"file": "factory-pipeline/SKILL.md", "quote": "Use when the user asks for factory-pipeline"}, "start": "you want one tick to drive every factory stage and list what waits for you"},
     "feynman-walkthrough": {"stage": "knowledge", "role": "entry", "use_when": {"file": "feynman-walkthrough/SKILL.md", "quote": "Use whenever the user wants to"}, "start": "you want to understand a codebase, a paper or a system"},
+    "requirements-review": {"stage": "plan", "role": "entry", "use_when": {"file": "requirements-review/SKILL.md", "quote": "Use when a product manager or business owner says"}, "start": "you have a PRD or user stories and want the gaps found before engineering starts"},
     "growth-review": {"stage": "find", "role": "entry", "use_when": {"file": "growth-review/SKILL.md", "quote": "Use when the user says \"how"}, "start": "you want your product metrics checked against thresholds"},
     "idea-validation": {"stage": "find", "role": "entry", "use_when": {"file": "idea-validation/SKILL.md", "quote": "Use when the user says \"I"}, "start": "you have a product idea and want to test it before you build it"},
     "incident-watch": {"stage": "find", "role": "entry", "use_when": {"file": "incident-watch/SKILL.md", "quote": "Use when the user asks for incident-watch"}, "start": "you want production probed for incidents with the read-only checks of the release recipe, and each closed incident record handed to bug-autopsy"},
@@ -99,6 +100,9 @@
     {"from": "factory-conductor", "to": "release-conductor", "kind": "handoff",
      "short": "PR merged", "when": "the human merges the run's PR", "why": "it ships the merged change to production",
      "evidence": [{"file": "release-conductor/SKILL.md", "quote": "factory-conductor PR has just been merged", "mentions": "factory-conductor"}]},
+    {"from": "requirements-review", "to": "spec-first-planning", "kind": "handoff",
+     "short": "reviewed requirements", "when": "the stakeholders have answered the review's questions", "why": "it turns the requirements into a spec and a task plan",
+     "evidence": [{"file": "requirements-review/SKILL.md", "quote": "spec-first-planning on them after the stakeholders have answered.", "mentions": "spec-first-planning"}]},
     {"from": "ai-migration-operating-model", "to": "crafting-self-prompting-loops", "kind": "handoff",
      "short": "pack ready", "when": "the pack is built and the pilot slice passes", "why": "loops run the bulk of the migration",
      "evidence": [{"file": "ai-migration-operating-model/SKILL.md", "quote": "with crafting-self-prompting-loops, which consume the pack.", "mentions": "crafting-self-prompting-loops"}]},

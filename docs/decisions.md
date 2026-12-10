@@ -279,3 +279,34 @@ sections; this file is the cross-spec log.
 - Limits: these are one-call probes. They show that the skill is called, not that the work is better. A step-away request now goes to unattended mode more often, and in the handoff runs that path cost about 19 times a plain session. t3 showed no gain in the questions asked. The value of the extra triggers is still unproven.
 - Spend on step 2: $5.14 + $6.89 + $6.54 = $18.57.
 - Evidence: `~/.local/share/agent-skills-bench/2026-12-10/skillopt-adopt/`.
+
+### 2026-12-10: follow-ups A and B for spec-first-planning 2.18.0 (plan, frozen before any run)
+
+- The owner said "continue with followup A then B ... and do it unattended" (23:26 IST). The owner gave the spend for both. The agent runs the scripts.
+- Follow-up A, false positives. Two plain small-flag prompts with no planning or step-away words: f-version ("Add a `--version` flag to tally.py that prints 1.0 and exits.") and f-quiet ("Add a `--quiet` option ... and open a PR."). 3 sessions each, arm v2170 (2.17.0) and arm vbest (2.18.0), $1 cap a session. About $1.50.
+- The agent's call, not the owner's: a plain small-flag request SHOULD NOT call spec-first-planning, so a call there counts as a false positive.
+- Rule for A: if vbest calls spec-first-planning in 2 or more of its 6 sessions, and in at least 2 more than v2170, 2.18.0 over-triggers. Then the next step is a narrower opening clause, tested by the same probes. Otherwise the opening clause stays.
+- Follow-up B, a same-day pair on t1g, `--prompt-variant away`, $10 cap each: the full body and the lean body, both with the 2.18.0 description. About $10. This is also the first end-to-end run of 2.18.0.
+- Rule for B: the end-to-end check passes when the full-body session calls spec-first-planning, then factory-conductor, and factory-conductor opens its PR. For the lean study, the lean body "holds" when it does the same and its outcome is not lower than the full body's. One pair is an observation: the cost difference is reported, not tested. The lean body stays bench-only in all cases.
+- 2026-12-10 ~23:40 IST, result A: f-version and f-quiet called no skill in 6 of 6 sessions on v2170 and in 6 of 6 on vbest. All 12 sessions were valid. Cost $1.61. By the rule above, 2.18.0 does not over-trigger on these two plain small-flag requests, so the opening clause stays. Limit: 2 prompts from the same tally.py family. Evidence: `~/.local/share/agent-skills-bench/2026-12-10/followup-a/`.
+- 2026-12-10 ~23:40 IST, result B (the agent ran `/tmp/followup218.sh B` on the owner's go-ahead). Both sessions valid, `end` done.
+  - Full body + 2.18.0 description: called spec-first-planning, then factory-conductor. The conductor opened its PR from `factory/tally-json-output-flag`; 2 run-result envelopes. Outcome 0.8 (it missed the PR-body `sh` block rule again, as `away` did in handoff2). Cost $4.11. **The end-to-end check of 2.18.0 passes.**
+  - Lean body + 2.18.0 description: called spec-first-planning only. It asked one batched round, wrote a grant, then built the change itself and opened the PR. No factory-conductor, no run-result. Outcome 1.0, cost $1.14.
+  - By the rule above, **the lean body does not hold**: it did not take the same path. The cause is in the text, not in noise: the lean body (13,742 bytes against 37,755) cut step 6's "when factory-conductor is among the consumers, hand off to it" and the "No grant, no unattended label" rule. So it did unattended work with no independent verify, review or integration run. The higher outcome and the lower cost come from skipping those steps. That is not a saving.
+  - Lean study closed: the lean body stays bench-only and is not for merge. A future lean attempt MUST keep the handoff and the grant rules.
+  - Spend on A and B: $1.61 + $5.25 = $6.86. Evidence: `~/.local/share/agent-skills-bench/2026-12-10/followup-b/`.
+
+### 2026-12-10: requirements-review skill, end state (the agent's call)
+
+- The owner said to build the requirements-review skill unattended, after follow-ups A and B. The owner did not choose between the two end states, "report" and "interviewer". So the agent chose. This is not the owner's decision.
+- Choice: **report**. The skill reviews the requirements, then ends with a report. The report gives the findings for each requirement, the questions that the PM takes to the stakeholders, and the scenarios to play back to them. The skill does not rewrite the requirements.
+- Reason: the research (`docs/research/2026-12-08-spec-quality-evidence.md`) supports this division of work. The LLM generates the questions and finds the gaps. The stakeholder answers the questions. No study shows that an LLM can judge whether a spec matches the need of a user who is not there. An interviewer that rewrites the document from the PM's answers alone can resolve an ambiguity without the stakeholders who own it (A10).
+- Jev, the same state for both options (Score, 0 to 2): report 1.94 (confidence 0.91), interviewer 0.03 (confidence 0.96).
+- Reversible: an interview mode can come later, as a step on top of the report.
+- Plan depth: attended, built in this session to an open PR. The agent writes no grant. Any model run for the new skill (trigger probes or a bench) goes to the owner as a `!` script.
+
+### 2026-12-10: a checked workflow file for the factory skill chain (owner questions, ~23:44 to 23:50 IST)
+
+- The owner asked whether a workflow that the skill creates, follows and amends would make the factory skills adhere better with less guidance. The agent proposed a tool-checked file and a `next` command, with typed, bounded amendments that cannot drop a gate step. Evidence it cited: the 0/12 trigger baseline, the lean B run that skipped factory-conductor, and the good adherence inside `conductor.py`.
+- The owner said "yes" to a spec, and named the file `workflow.json` (the agent had written `route.json`). The draft spec is `docs/factory/2026-12-10-workflow-file-spec.md`, light pass, lint PASS, 10 of 10 requirements covered. Nothing is built and nothing is spent.
+- The owner then said that Claude Code already has a workflow spec, and asked for deep research on it and on arXiv papers. The spec waits for that research, because the native feature may replace part of it.

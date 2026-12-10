@@ -391,6 +391,8 @@ SINCE_CONDUCTOR_HANDOFF = "e2862a5"  # conductor handoff (owner decision 2026-12
 SINCE_SKILLOPT = "1086e5d"  # SkillOpt trigger run (owner decision 2026-12-09, step 2): the
 # commit that adds splice_description.py and the trigger probes; spec-first-planning 2.18.0
 # takes the description that the run found.
+SINCE_REQ_REVIEW = "9353a02"  # requirements-review 0.1.0 (2026-12-10): the commit that
+# adds the skill, its scanner and its report checker.
 SINCE_BENCH_LOGIN = "a78555f"  # bench subscription login: the commit that passes USER and
 # LOGNAME to a subscription session (spike check 18 canary, 2026-12-07).
 
@@ -551,6 +553,7 @@ CHECK_LABELS = {
     "check_bench_auth": ("scripts (bench auth)",),
     "check_skill_trigger": ("scripts (bench)", "spec-first-planning"),
     "check_conductor_handoff": ("scripts (bench)", "spec-first-planning"),
+    "check_requirements_review": ("requirements-review",),
 }
 
 _CURRENT_CHECK = [None]   # the check function whose rows row() is recording
@@ -14416,6 +14419,55 @@ print(json.dumps({"present": 1, "own": attempt("verify-tally"),
 """
 
 
+
+# ── requirements-review 0.1.0: the report checker and the scanner ───────────
+def _rr_case(tree, case):
+    """1 when the tree's requirements-review does what `case` needs, 0 when it does
+    not or has no requirements-review at all. Every case runs on the head tree's
+    fixtures, so both arms see the same input."""
+    tool = os.path.join(tree, "requirements-review", "assets", "req_review.py")
+    fix = os.path.join(REPO, "requirements-review", "assets", "fixtures")
+    if not os.path.isfile(tool):
+        return 0
+    src = os.path.join(fix, "prd-referrals.md")
+    def run(*args):
+        r = subprocess.run([sys.executable, tool, *args], capture_output=True, text=True,
+                           timeout=60)
+        return r.returncode, r.stdout
+    if case == "scan":
+        code, out = run("scan", src)
+        want = ('vague "fast"', 'loophole "if needed"', 'TBD: 15 "TBD"',
+                "NFR: privacy not-mentioned", "SWEEP: failure-cases not-mentioned")
+        return int(code == 0 and all(w in out for w in want))
+    report = {"quote": "report-bad-quote.md", "verdict": "report-bad-verdict.md",
+              "good": "report-good.md"}[case]
+    code, out = run("check-report", os.path.join(fix, report), "--source", src)
+    return int(code == 0) if case == "good" else int(code == 1)
+
+
+_RR_ROWS = [
+    ("a report that quotes text the input does not hold is rejected", "quote",
+     "every finding's Where quote has to occur in the source, so the PM can find it"),
+    ("a report that calls the requirements complete is rejected", "verdict",
+     "a review of the text cannot show completeness; only the stakeholders can"),
+    ("a sound report on the same input passes", "good",
+     "the negative rows above are not a checker that rejects everything"),
+    ("the scanner flags the planted vague and loophole words, the TBD and the missing coverage", "scan",
+     "fixture prd-referrals.md: fast, if needed, TBD, no privacy, no failure case"),
+]
+
+
+def check_requirements_review(old, new):
+    s = "requirements-review"
+    if not os.path.isfile(os.path.join(new, s, "assets", "req_review.py")):
+        PROBE_ERRORS.append((new, "requirements-review/assets/req_review.py",
+                             "the tree under review has no requirements-review to measure"))
+    for dimension, case, note in _RR_ROWS:
+        a, b = _rr_case(old, case), _rr_case(new, case)
+        row(s, dimension + " (higher=better)", a, b, a == 0 and b == 1,
+            note + "; the baseline has no requirements-review, an honest 0 -> 1",
+            kind="delta", since=SINCE_REQ_REVIEW)
+
 def check_conductor_handoff(old, new):
     def body(tree):
         path = os.path.join(tree, "spec-first-planning", "SKILL.md")
@@ -14740,6 +14792,7 @@ def _run(base, explicit, report_dir, only):
         check_bench_auth(old, REPO)
         check_skill_trigger(old, REPO)
         check_conductor_handoff(old, REPO)
+        check_requirements_review(old, REPO)
         if report_dir:
             # The evals need the baseline tree, so they run before it is removed.
             import ab_report
