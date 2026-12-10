@@ -165,12 +165,12 @@ def envReady : List Fact := envBare ++ [testLoop, regressionNet]
 
 def deliveryGoal : List Fact :=
   [mergedDefault, tasksEvidenced, newFeaturesProven, regressionsCaught, integrationGreen, specLinted,
-   planGated, securityChecked]
+   planGated, securityChecked, runResult, verifySkillLive]
 
 /-- The goal of a run whose net a human waived: regressionsCaught is replaced by the waiver. -/
 def waivedGoal : List Fact :=
   [mergedDefault, tasksEvidenced, newFeaturesProven, netWaived, integrationGreen, specLinted,
-   planGated, securityChecked]
+   planGated, securityChecked, runResult, verifySkillLive]
 
 /-! ## Templates -/
 
