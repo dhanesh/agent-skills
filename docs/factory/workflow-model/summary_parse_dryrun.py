@@ -15,12 +15,15 @@ def judge(text, code):
         if re.search(r"NO TESTS RAN|^Ran 0 tests", text, re.M):
             return "STOP: human verify-loop zero-tests (test folders with no __init__.py?)"
         return "STOP: human verify-loop red (exit %s)" % code
+    # every row's failure pattern, not only the first matching row's: a rail can run two
+    # runners (unittest, then `-node --test`), and the second one's failures count too
+    for name, cnt, incl, skp, fail in ROWS:
+        if re.search(fail, text, re.M):
+            return "STOP: human verify-loop red (%s reports a failure with exit 0)" % name
     for name, cnt, incl, skp, fail in ROWS:
         m = re.search(cnt, text, re.M)
         if not m:
             continue
-        if re.search(fail, text, re.M):
-            return "STOP: human verify-loop red (%s reports a failure with exit 0)" % name
         n = int(m.group(1))
         if incl and skp:
             k = re.search(skp, text)
@@ -37,7 +40,8 @@ WANT = {"unittest_ok.txt": "PASS unittest 1", "unittest_skip.txt": "STOP: human 
         "unittest_fail.txt": "STOP: human verify-loop red", "unittest_zero.txt": "STOP: human verify-loop zero-tests",
         "node_test.txt": "PASS node:test 1"}
 # a rail that hides its exit code (`-python3 -m unittest` in make): real fail output, exit 0
-SYN = {"pytest_error_exit0": ("1 passed, 1 error in 0.01s", 0, "STOP: human verify-loop red"),
+SYN = {"unittest_then_node_fail": (load(os.path.join(O, "unittest_ok.txt"))[0] + "\n# pass 0\n# fail 1", 0, "STOP: human verify-loop red"),
+       "pytest_error_exit0": ("1 passed, 1 error in 0.01s", 0, "STOP: human verify-loop red"),
        "node_fail_exit0": ("# pass 1\n# fail 1\n# skipped 0", 0, "STOP: human verify-loop red"),"pytest_q": ("1 passed, 1 skipped in 0.01s", 0, "PASS pytest 1"),
        "pytest_banner": ("===== 2 passed in 0.03s =====", 0, "PASS pytest 2"),
        "pytest_fail_exit0": ("1 failed, 2 passed in 0.05s", 0, "STOP: human verify-loop red"),"unittest_fail_exit0": (load(os.path.join(O, "unittest_fail.txt"))[0], 0, "STOP: human verify-loop red"),
