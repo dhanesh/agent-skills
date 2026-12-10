@@ -289,3 +289,12 @@ sections; this file is the cross-spec log.
 - Follow-up B, a same-day pair on t1g, `--prompt-variant away`, $10 cap each: the full body and the lean body, both with the 2.18.0 description. About $10. This is also the first end-to-end run of 2.18.0.
 - Rule for B: the end-to-end check passes when the full-body session calls spec-first-planning, then factory-conductor, and factory-conductor opens its PR. For the lean study, the lean body "holds" when it does the same and its outcome is not lower than the full body's. One pair is an observation: the cost difference is reported, not tested. The lean body stays bench-only in all cases.
 - 2026-12-10 ~23:40 IST, result A: f-version and f-quiet called no skill in 6 of 6 sessions on v2170 and in 6 of 6 on vbest. All 12 sessions were valid. Cost $1.61. By the rule above, 2.18.0 does not over-trigger on these two plain small-flag requests, so the opening clause stays. Limit: 2 prompts from the same tally.py family. Evidence: `~/.local/share/agent-skills-bench/2026-12-10/followup-a/`.
+
+### 2026-12-10: requirements-review skill, end state (the agent's call)
+
+- The owner said to build the requirements-review skill unattended, after follow-ups A and B. The owner did not choose between the two end states, "report" and "interviewer". So the agent chose. This is not the owner's decision.
+- Choice: **report**. The skill reviews the requirements, then ends with a report. The report gives the findings for each requirement, the questions that the PM takes to the stakeholders, and the scenarios to play back to them. The skill does not rewrite the requirements.
+- Reason: the research (`docs/research/2026-12-08-spec-quality-evidence.md`) supports this division of work. The LLM generates the questions and finds the gaps. The stakeholder answers the questions. No study shows that an LLM can judge whether a spec matches the need of a user who is not there. An interviewer that rewrites the document from the PM's answers alone can resolve an ambiguity without the stakeholders who own it (A10).
+- Jev, the same state for both options (Score, 0 to 2): report 1.94 (confidence 0.91), interviewer 0.03 (confidence 0.96).
+- Reversible: an interview mode can come later, as a step on top of the report.
+- Plan depth: attended, built in this session to an open PR. The agent writes no grant. Any model run for the new skill (trigger probes or a bench) goes to the owner as a `!` script.
