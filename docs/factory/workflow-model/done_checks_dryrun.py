@@ -41,6 +41,10 @@ def check(st, work_branch, pr=None):
         return "NEXT: retarget gh pr edit --base <default>"
     if pr.get("baseRefName") != "main":
         return "NEXT: retarget gh pr edit --base main"
+    if pr.get("state") == "OPEN" and pr.get("headRefOid") != integ.get("head"):
+        return "STOP: human head-moved (the PR head is not the integration head)"
+    if pr.get("state") == "CLOSED":
+        return "STOP: human pr-closed"
     if pr.get("state") != "MERGED":
         return "STOP: human merge"
     if pr.get("headRefOid") != integ.get("head"):
@@ -107,10 +111,41 @@ cases = [
   ("merged, head moved", mk(["proven"], finished={"integration": {"passed": True, "head": H}, "pushed": True, "pr": True}), {"state": "MERGED", "baseRefName": "main", "headRefOid": "b" * 40}, "STOP: human merge-head-changed"),
   ("merged", mk(["proven"], finished={"integration": {"passed": True, "head": H}, "pushed": True, "pr": True}), {"state": "MERGED", "baseRefName": "main", "headRefOid": H}, "DONE"),
 ]
+cases.append(("open, head moved", mk(["proven"], finished=F(pushed=True, pr=True)),
+              {"state": "OPEN", "baseRefName": "main", "headRefOid": "c" * 40}, "STOP: human head-moved"))
+cases.append(("pr closed", mk(["proven"], finished=F(pushed=True, pr=True)),
+              {"state": "CLOSED", "baseRefName": "main", "headRefOid": H}, "STOP: human pr-closed"))
 bad = 0
 for name, st, pr, want in cases:
     got = check(st, "work", pr)
     ok = got.startswith(want); bad += not ok
     print("%s %-28s %s" % ("ok  " if ok else "FAIL", name, got))
 # every STOP_REASONS entry has a row
+# Totality property: every random state gives exactly one line with a known prefix.
+import random
+rng = random.Random(7)
+SR = list(C.STOP_REASONS) + ["cosmic_ray", None]
+base_st = mk(["proven", "proven", "proven"])
+prop_bad = 0
+for _ in range(3000):
+    st = base_st
+    for t in st.order:
+        st.tasks[t]["status"] = rng.choice(C.STATUSES)
+    r = rng.choice(SR); st.stopped = {"reason": r} if r else None
+    st.finished = rng.choice([None, F(), F(pushed=True, pr=True),
+                              F(integration={"passed": False, "head": H}),
+                              F(integration={"passed": False, "skipped": True}), {}])
+    st.verification = rng.choice([None, {"skill": "v"}])
+    st.base_branch = rng.choice(["work", "other"])
+    pr = rng.choice([None, {}, {"state": rng.choice(["OPEN", "MERGED", "CLOSED", "DRAFT"]),
+                                "baseRefName": rng.choice(["main", "work"]),
+                                "headRefOid": rng.choice([H, "d" * 40, None])}])
+    try:
+        out = check(st, "work", pr)
+    except Exception as e:
+        out = "EXC %r" % e
+    if "\n" in out or not out.split(" ")[0] in ("NEXT:", "STOP:", "DONE"):
+        prop_bad += 1; print("PROPERTY FAIL:", out)
+print("property: 3000 random states, %d without exactly one line" % prop_bad)
+bad += bool(prop_bad)
 print("DRY_RESULT:", "PASS" if not bad else "FAIL %d" % bad)
