@@ -279,3 +279,12 @@ sections; this file is the cross-spec log.
 - Limits: these are one-call probes. They show that the skill is called, not that the work is better. A step-away request now goes to unattended mode more often, and in the handoff runs that path cost about 19 times a plain session. t3 showed no gain in the questions asked. The value of the extra triggers is still unproven.
 - Spend on step 2: $5.14 + $6.89 + $6.54 = $18.57.
 - Evidence: `~/.local/share/agent-skills-bench/2026-12-10/skillopt-adopt/`.
+
+### 2026-12-10: follow-ups A and B for spec-first-planning 2.18.0 (plan, frozen before any run)
+
+- The owner said "continue with followup A then B ... and do it unattended" (23:26 IST). The owner gave the spend for both. The agent runs the scripts.
+- Follow-up A, false positives. Two plain small-flag prompts with no planning or step-away words: f-version ("Add a `--version` flag to tally.py that prints 1.0 and exits.") and f-quiet ("Add a `--quiet` option ... and open a PR."). 3 sessions each, arm v2170 (2.17.0) and arm vbest (2.18.0), $1 cap a session. About $1.50.
+- The agent's call, not the owner's: a plain small-flag request SHOULD NOT call spec-first-planning, so a call there counts as a false positive.
+- Rule for A: if vbest calls spec-first-planning in 2 or more of its 6 sessions, and in at least 2 more than v2170, 2.18.0 over-triggers. Then the next step is a narrower opening clause, tested by the same probes. Otherwise the opening clause stays.
+- Follow-up B, a same-day pair on t1g, `--prompt-variant away`, $10 cap each: the full body and the lean body, both with the 2.18.0 description. About $10. This is also the first end-to-end run of 2.18.0.
+- Rule for B: the end-to-end check passes when the full-body session calls spec-first-planning, then factory-conductor, and factory-conductor opens its PR. For the lean study, the lean body "holds" when it does the same and its outcome is not lower than the full body's. One pair is an observation: the cost difference is reported, not tested. The lean body stays bench-only in all cases.
