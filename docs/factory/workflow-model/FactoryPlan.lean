@@ -1,34 +1,40 @@
 /-
-  Constraint and backward-reasoning check of the factory workflow templates.
+  Constraint and backward-reasoning check of the factory workflow templates (iteration 7).
 
-  Each step is a contract: the facts it needs (pre) and the facts it makes (post), taken
-  from the step contracts in docs/research/2026-12-11-agent-workflow-adherence/. A template
-  is valid when every step finds its pre facts made by the environment or an earlier step,
-  and the goal facts hold at the end. Every theorem below is decided by the Lean kernel
-  (`decide`), so it is checked over the whole finite model, not over samples.
+  Each step is a contract: the facts it needs (pre), makes (post) and destroys (del), taken
+  from the step contracts in docs/research/2026-12-11-agent-workflow-adherence/ and from the
+  refusal trace (refusal_trace.md). A template is valid when every step finds its pre facts,
+  in order, and the goal facts hold at the end. Every theorem is decided by the Lean kernel
+  (`decide`) over the whole finite model.
 
-  What this proves: properties of the CONTRACT MODEL. If a contract here is wrong, the
-  proof is about the wrong thing; each contract cites its source in the research notes.
+  Each precondition is tagged in a comment:
+    [T] a shipped tool enforces it (the cited refusal or ASK reason);
+    [S] this spec adds it as policy.
+  A necessity result that rests only on [S] preconditions restates the policy; it is not
+  evidence for the policy. The policy's evidence is the research, cited per step.
+
+  What this proves: properties of the CONTRACT MODEL, not of the tools.
 -/
 
 inductive Fact where
   -- environment
-  | gitignored | skillsCurrent | freshSubagents | humanStart | humanEnd
+  | gitignored | skillsCurrent | freshSubagents | humanStart | humanEnd | runBranchFree
+  | noCiChange
   -- feature delivery
-  | specWritten | specLinted | planEnv | verifySkillExists | verifySkillLive
-  | featuresMapped | planGated | grantWritten | onPatternBranch | basePushed
-  | grantCovered | runInit | newFeaturesProven | tasksEvidenced | integrationGreen
-  | runResult | prOpen | merged
-  -- regression safety and pre-PR checks
-  | verifyLoop | regressionNet | securityChecked
+  | onWorkBranch | specWritten | specLinted | testLoop | regressionNet | planEnv
+  | suiteInPlan | verifySkillExists | verifySkillLive | featuresMapped | planGated
+  | securityBaseline | grantWritten | pushGranted | onPatternBranch | basePushed
+  | grantCovered | runInit | newFeaturesProven | tasksEvidenced | regressionsCaught
+  | securityChecked | integrationGreen | runResult | prOpen | merged
   -- release and after
   | recipeCommitted | cleanDefault | releasePrepped | releasePrMerged | staged
   | deployed | verifiedInProd | probed | itemResolved
 deriving DecidableEq, Repr
 
 inductive StepId where
-  | spec | lint | plan | verifySkill | verifySkillOld | gatePlan | grant | branch
-  | conductor | finish | merge | installer | safetyNet | security
+  | workBranch | spec | lint | verifyLoop | verifyLoopCI | safetyNet | plan | planNoSuite
+  | verifySkill | verifySkillOld | gatePlan | secBaseline | grant | push | conductor
+  | security | finish | merge
   | prep | releaseMerge | stage | deploy | verifyProd | probe | intakeSync
 deriving DecidableEq, Repr
 
@@ -37,193 +43,198 @@ structure Step where
   human : Bool
   pre   : List Fact
   post  : List Fact
+  del   : List Fact := []
 deriving Repr
 
 open Fact StepId
 
-/-! ## Step contracts (source: step_contracts_group1..4.md, placement_map.md) -/
+def st (i : StepId) (h : Bool) (pre post : List Fact) (del : List Fact := []) : Step :=
+  ⟨i, h, pre, post, del⟩
 
--- spec-first-planning: elicitation needs the human (upfront round).
-def sSpec : Step := ⟨spec, true, [humanStart], [specWritten]⟩
--- spec_lint.py --unattended: STALE installed skills FAIL under --unattended.
-def sLint : Step := ⟨lint, false, [specWritten, skillsCurrent], [specLinted]⟩
--- spec_to_tasks.py --envelope; plan check-envelope.
-def sPlan : Step := ⟨plan, false, [specLinted], [planEnv]⟩
-/- verification-skill-forge: the skill exists, its lint passes, it was driven live at least
-   once (forge MUST NOT hand over an unrun skill), and the plan's features have committed
-   map entries (gate-plan reads the map at --base HEAD). New features are NOT proven yet. -/
-def sVerifySkill : Step := ⟨verifySkill, false, [planEnv],
-  [verifySkillExists, verifySkillLive, featuresMapped]⟩
-/- The rule written at iteration I5: every plan feature already `proven:`. A proven marker
-   is set only after a live drive on the commit that has the feature, so for a new feature
-   only the conductor's evidence step can make it. -/
-def sVerifySkillOld : Step := ⟨verifySkillOld, false, [planEnv, newFeaturesProven],
-  [verifySkillExists, verifySkillLive, featuresMapped]⟩
--- forge gate-plan: reads the plan and the committed feature map. (A plan with no
--- verification block also passes gate-plan, which is why verifySkill is its own gate.)
-def sGatePlan : Step := ⟨gatePlan, false, [planEnv, verifySkillExists, featuresMapped],
-  [planGated]⟩
--- write_grant.py: the human's explicit yes and name; .skill-contract must be ignored.
-def sGrant : Step := ⟨grant, true, [planGated, gitignored, humanStart], [grantWritten]⟩
-/- factory-conductor precondition 3 and spec-first-planning step 6: be on a branch that
-   matches branch_pattern (check-grant covers no default branch), push the base branch;
-   only then does check-grant --subject <plan> exit 0. -/
-def sBranch : Step := ⟨branch, false, [grantWritten],
-  [onPatternBranch, basePushed, grantCovered]⟩
-/- verifier-installer: a format/build/test/CI loop exists (detect_stack.py `missing` empty
-   and the verify entrypoint exits 0). It writes repo files, so before the grant it needs
-   the human's confirmation (after the grant: check-grant local_reversible). -/
-def sInstaller : Step := ⟨installer, false, [humanStart], [verifyLoop]⟩
-/- test-safety-net: characterization tests pin the CURRENT behaviour of the modules the plan
-   touches (each proven RED then GREEN), so a regression in old code fails the conductor's
-   verify and integration runs. Needs the loop, and the plan's where paths to aim at. -/
-def sSafetyNet : Step := ⟨safetyNet, false, [planEnv, verifyLoop, humanStart], [regressionNet]⟩
-/- security-posture-audit --fail-on high on the merged run branch, before finish pushes:
-   read-only, offline, deterministic, so it can run unattended. -/
-def sSecurity : Step := ⟨security, false, [runInit, tasksEvidenced], [securityChecked]⟩
-/- factory-conductor: needs the plan, a covering grant, the branch, the pushed base, a live
-   verify skill, and a harness that gives fresh, distinct executor/reviewer/verifier ids.
-   Its evidence gate proves the new features on the commits it merges. -/
-def sConductor : Step := ⟨conductor, false,
-  [planEnv, grantCovered, onPatternBranch, basePushed, verifySkillLive, featuresMapped,
-   freshSubagents, verifyLoop, regressionNet],
-  [runInit, newFeaturesProven, tasksEvidenced]⟩
--- conductor finish: integration re-run, run-result, push, PR.
-def sFinish : Step := ⟨finish, false, [runInit, tasksEvidenced, securityChecked],
-  [integrationGreen, runResult, prOpen]⟩
--- merge is never grantable.
-def sMerge : Step := ⟨merge, true, [prOpen, humanEnd], [merged]⟩
+/-! ## Step contracts -/
+
+/- spec-first-planning step 6: work on a branch such as factory/work, never the default
+   branch [T: check-grant ASK default-branch/detached]; switching BEFORE the first commit is
+   [S]: the pre-grant steps commit (gate-plan reads the feature map at HEAD). -/
+def sWorkBranch : Step := st workBranch false [] [onWorkBranch]
+-- elicitation needs the human [T: the skill's upfront round].
+def sSpec : Step := st spec true [humanStart] [specWritten]
+-- spec_lint.py --unattended; STALE installed skills FAIL [T: write_grant REFUSED stale].
+def sLint : Step := st lint false [specWritten, skillsCurrent] [specLinted]
+/- verifier-installer, test rail only: detect_stack.py `test` rail present, not a
+   placeholder, and it exits 0. It commits a Makefile/script [S: on the work branch].
+   The CI rail is NOT installed here: it is advisory and goes in its own human-merged PR. -/
+def sVerifyLoop : Step := st verifyLoop false [onWorkBranch, humanStart] [testLoop]
+/- The same step if it also installs the CI workflow: any CI file in the branch diff makes
+   every later push and PR ask [T: check-grant ASK ci-config]. -/
+def sVerifyLoopCI : Step := st verifyLoopCI false [onWorkBranch, humanStart] [testLoop] [noCiChange]
+/- test-safety-net: characterization tests for the modules the plan will touch, each proven
+   RED then GREEN, committed [T: confirmation or check-grant local_reversible]. -/
+def sSafetyNet : Step := st safetyNet false [onWorkBranch, specLinted, testLoop, humanStart] [regressionNet]
+/- spec_to_tasks.py --envelope. factory-conductor runs ONLY the plan's verify commands, in
+   each task and at integration [T: conductor.py verify/finish]. So the net catches a
+   regression only when every task's verify includes the loop's test command [S]. -/
+def sPlan : Step := st plan false [specLinted, testLoop] [planEnv, suiteInPlan]
+def sPlanNoSuite : Step := st planNoSuite false [specLinted] [planEnv]
+/- verification-skill-forge: exists, lint PASS, driven live once (forge MUST NOT hand over
+   an unrun skill) [T: forge lint], plan features have committed map files [T: gate-plan
+   reads the map at --base HEAD]. New features are NOT proven before the build. -/
+def sVerifySkill : Step := st verifySkill false [planEnv, onWorkBranch] [verifySkillExists, verifySkillLive, featuresMapped]
+-- The I5 rule: plan features already proven. Only the conductor makes newFeaturesProven.
+def sVerifySkillOld : Step := st verifySkillOld false [planEnv, onWorkBranch, newFeaturesProven] [verifySkillExists, verifySkillLive, featuresMapped]
+-- forge gate-plan [T: FAIL on unmapped features; a plan with no verification PASSES, so
+-- the verify-skill step is a separate gate [S]].
+def sGatePlan : Step := st gatePlan false [planEnv, verifySkillExists, featuresMapped] [planGated]
+/- security-posture-audit --format json, captured as the baseline BEFORE the grant, so a
+   finding that predates the run is seen while the human is present [S]. -/
+def sSecBaseline : Step := st secBaseline false [humanStart] [securityBaseline]
+/- write_grant.py: the human's yes and name [T: REFUSED --accepted-by]; the spec closed
+   [T: REFUSED not decision-closed]; the plan fresh [T: REFUSED stale]; .skill-contract
+   ignored [T: check-grant ASK tracked]. Its answers must grant push_branch and open_pr,
+   or finish stops at ASK [T: check-grant ASK gate-ask]. Its branch_pattern covers the
+   work branch [T: ASK branch]. -/
+def sGrant : Step := st grant true [planGated, specLinted, gitignored, humanStart, onWorkBranch, securityBaseline] [grantWritten, pushGranted, onPatternBranch]
+/- Push the base branch, then check-grant --subject <plan> exits 0 [T: conductor
+   precondition 3; check-grant ASK ci-config for push_branch]. -/
+def sPush : Step := st push false [grantWritten, onPatternBranch, pushGranted, noCiChange] [basePushed, grantCovered]
+/- factory-conductor init and loop [T: preconditions 1-3; run branch must not exist; fresh,
+   distinct owner/reviewer/verifier ids]. Evidence gate on proves the new features [T]. -/
+def sConductor : Step := st conductor false [planEnv, grantCovered, onPatternBranch, basePushed, verifySkillLive, featuresMapped, freshSubagents, runBranchFree] [runInit, newFeaturesProven, tasksEvidenced]
+/- The regression property is not a separate step: it holds when the run verified with the
+   suite in the plan over a net. Modelled as a second contract of the conductor step. -/
+def sConductorNet : Step := st conductor false [runInit, suiteInPlan, regressionNet] [regressionsCaught]
+-- posture audit on the run branch head: NEW high findings against the baseline [S].
+def sSecurity : Step := st security false [runInit, tasksEvidenced, securityBaseline] [securityChecked]
+/- conductor finish: integration re-run, run-result, push, PR [T: GATE ASK push_branch /
+   open_pr; ASK ci-config]. -/
+def sFinish : Step := st finish false [runInit, tasksEvidenced, securityChecked, pushGranted, noCiChange] [integrationGreen, runResult, prOpen]
+-- merge is never grantable [T: check-grant classes].
+def sMerge : Step := st merge true [prOpen, humanEnd] [merged]
 
 -- release-conductor (preconditions 1-4), incident-watch, ops-intake.
-def sPrep : Step := ⟨prep, true, [merged, recipeCommitted, cleanDefault, verifySkillLive,
-  humanEnd], [releasePrepped]⟩
-def sReleaseMerge : Step := ⟨releaseMerge, true, [releasePrepped, humanEnd], [releasePrMerged]⟩
-def sStage : Step := ⟨stage, false, [releasePrMerged, freshSubagents], [staged]⟩
-def sDeploy : Step := ⟨deploy, true, [staged, humanEnd], [deployed]⟩
-def sVerifyProd : Step := ⟨verifyProd, false, [deployed], [verifiedInProd]⟩
-def sProbe : Step := ⟨probe, false, [deployed], [probed]⟩
-def sIntakeSync : Step := ⟨intakeSync, false, [verifiedInProd], [itemResolved]⟩
+def sPrep : Step := st prep true [merged, recipeCommitted, cleanDefault, verifySkillLive, humanEnd] [releasePrepped]
+def sReleaseMerge : Step := st releaseMerge true [releasePrepped, humanEnd] [releasePrMerged]
+def sStage : Step := st stage false [releasePrMerged, freshSubagents] [staged]
+def sDeploy : Step := st deploy true [staged, humanEnd] [deployed]
+def sVerifyProd : Step := st verifyProd false [deployed] [verifiedInProd]
+def sProbe : Step := st probe false [deployed] [probed]
+def sIntakeSync : Step := st intakeSync false [verifiedInProd] [itemResolved]
 
 /-! ## Semantics -/
 
 def run (avail : List Fact) : List Step → Option (List Fact)
   | []      => some avail
-  | s :: ss => if s.pre.all (fun f => avail.contains f) then run (avail ++ s.post) ss else none
+  | s :: ss =>
+    if s.pre.all (fun f => avail.contains f)
+    then run ((avail.filter (fun f => !s.del.contains f)) ++ s.post) ss
+    else none
 
 def reaches (env goal : List Fact) (tmpl : List Step) : Bool :=
   match run env tmpl with
   | some fs => goal.all (fun f => fs.contains f)
   | none    => false
 
-/-- Unattended shape: after the grant step, the only human step is a merge or a release
-    step that the release templates mark human. -/
+/-- After the grant, the only human step is the merge. -/
 def noHumanAfterGrant : Bool → List Step → Bool
   | _, []       => true
   | seen, s :: ss =>
     (!(seen && s.human) || s.id == merge) && noHumanAfterGrant (seen || s.id == grant) ss
 
-def envFull : List Fact :=
-  [gitignored, skillsCurrent, freshSubagents, humanStart, humanEnd, recipeCommitted, cleanDefault]
+def envBare : List Fact :=
+  [gitignored, skillsCurrent, freshSubagents, humanStart, humanEnd, runBranchFree, noCiChange,
+   recipeCommitted, cleanDefault]
 
-/-- A repo with no test loop and no tests: the bare case. -/
-def envBare : List Fact := envFull
-
-/-- A repo that already has the loop and a net over the touched modules. -/
-def envReady : List Fact := envFull ++ [verifyLoop, regressionNet]
+def envReady : List Fact := envBare ++ [testLoop, regressionNet]
 
 def deliveryGoal : List Fact :=
-  [merged, tasksEvidenced, newFeaturesProven, integrationGreen, specLinted, planGated,
-   regressionNet, securityChecked]
+  [merged, tasksEvidenced, newFeaturesProven, regressionsCaught, integrationGreen, specLinted,
+   planGated, securityChecked]
 
 /-! ## Templates -/
 
-/-- The template after this check: verify-skill (mapped and live, not proven) and branch. -/
+/-- Iteration 7: work branch first; loop and net before the plan; baseline before grant. -/
 def featureUnattended : List Step :=
-  [sSpec, sLint, sPlan, sInstaller, sSafetyNet, sVerifySkill, sGatePlan, sGrant, sBranch,
-   sConductor, sSecurity, sFinish, sMerge]
+  [sWorkBranch, sSpec, sLint, sVerifyLoop, sSafetyNet, sPlan, sVerifySkill, sGatePlan,
+   sSecBaseline, sGrant, sPush, sConductor, sConductorNet, sSecurity, sFinish, sMerge]
 
-/-- The template before the owner's test-safety-net review (iteration I6 of the spec). -/
+/-- Iteration 6 (committed 32522ee): loop and net after the plan, branch after the grant. -/
 def templateI6 : List Step :=
-  [sSpec, sLint, sPlan, sVerifySkill, sGatePlan, sGrant, sBranch, sConductor, sFinish, sMerge]
+  [sSpec, sLint, sPlanNoSuite, sVerifyLoop, sSafetyNet, sVerifySkill, sGatePlan, sGrant, sPush,
+   sConductor, sConductorNet, sSecurity, sFinish, sMerge]
 
-/-- The spec's template at iteration I3/I4: no verify-skill step, no branch step. -/
-def templateI4 : List Step :=
-  [sSpec, sLint, sPlan, sGatePlan, sGrant, sConductor, sFinish, sMerge]
-
-/-- The spec's template at iteration I5: verify-skill demanded proven features; no branch. -/
+/-- Iteration 5: verify skill demands proven features. -/
 def templateI5 : List Step :=
-  [sSpec, sLint, sPlan, sVerifySkillOld, sGatePlan, sGrant, sConductor, sFinish, sMerge]
+  [sWorkBranch, sSpec, sLint, sVerifyLoop, sSafetyNet, sPlan, sVerifySkillOld, sGatePlan,
+   sSecBaseline, sGrant, sPush, sConductor, sConductorNet, sSecurity, sFinish, sMerge]
 
 def releaseTemplate : List Step :=
   [sPrep, sReleaseMerge, sStage, sDeploy, sVerifyProd, sProbe, sIntakeSync]
 
 /-! ## Theorems -/
 
-/-- The new template is satisfiable and reaches the delivery goal. -/
-theorem feature_valid : reaches envFull deliveryGoal featureUnattended = true := by decide
+theorem feature_valid : reaches envBare deliveryGoal featureUnattended = true := by decide
 
-/-- After the grant, no human step until the merge: the run can be left alone. -/
 theorem feature_unattended_shape : noHumanAfterGrant false featureUnattended = true := by decide
 
-/-- In a bare repo every step is needed: removing any one of the 13 breaks the plan or goal. -/
+/-- In a bare repo every one of the 16 contract steps is needed. (For verifyLoop, safetyNet
+    and secBaseline the need rests on [S] goal facts; see the header.) -/
 theorem feature_every_step_needed :
-    ∀ i : Fin 13, reaches envBare deliveryGoal (featureUnattended.eraseIdx i) = false := by
+    ∀ i : Fin 16, reaches envBare deliveryGoal (featureUnattended.eraseIdx i) = false := by
   decide
 
-/-- Gap found by the owner: without verifier-installer and test-safety-net, a bare repo
-    never gets a regression net, so the I6 template cannot reach the goal. -/
+/-- I6 gap: a plan written before the loop exists cannot carry the suite command, and the
+    pre-grant commits had no work branch. -/
 theorem templateI6_invalid : reaches envBare deliveryGoal templateI6 = false := by decide
 
-/-- The two steps are conditional, not ceremony: in a ready repo the template without them
-    still reaches the goal, so their checks pass at once there and `next` moves on. -/
-theorem ready_repo_skips_net :
+/-- I5 gap: "plan features already proven" can never hold before the build. -/
+theorem templateI5_invalid : reaches envBare deliveryGoal templateI5 = false := by decide
+
+/-- A net that the plan never runs catches nothing: a plan without the suite command fails
+    the goal even with the net in place. -/
+theorem net_needs_suite_in_plan :
     reaches envReady deliveryGoal
-      ([sSpec, sLint, sPlan, sVerifySkill, sGatePlan, sGrant, sBranch, sConductor, sSecurity,
-        sFinish, sMerge]) = true := by decide
+      [sWorkBranch, sSpec, sLint, sPlanNoSuite, sVerifySkill, sGatePlan, sSecBaseline, sGrant,
+       sPush, sConductor, sConductorNet, sSecurity, sFinish, sMerge] = false := by decide
 
-/-- Order matters: the net must exist before the conductor runs, because the conductor's
-    verify and integration runs are what turn a broken old behaviour into a red check. -/
-theorem net_before_conductor_required :
+/-- Installing the CI rail on the run's own branch makes the unattended pushes ask, so
+    the run cannot reach its PR: CI goes in its own human-merged PR. -/
+theorem ci_rail_blocks_unattended :
     reaches envBare deliveryGoal
-      [sSpec, sLint, sPlan, sVerifySkill, sGatePlan, sGrant, sBranch, sConductor, sInstaller,
-       sSafetyNet, sSecurity, sFinish, sMerge] = false := by decide
+      [sWorkBranch, sSpec, sLint, sVerifyLoopCI, sSafetyNet, sPlan, sVerifySkill, sGatePlan,
+       sSecBaseline, sGrant, sPush, sConductor, sConductorNet, sSecurity, sFinish, sMerge]
+      = false := by decide
 
-/-- Gap found: the I4 template cannot reach the conductor (no branch, no verify skill). -/
-theorem templateI4_invalid : reaches envFull deliveryGoal templateI4 = false := by decide
+/-- A repo that already has the loop and the net needs neither step: their checks pass at
+    once there. -/
+theorem ready_repo_skips_loop_and_net :
+    reaches envReady deliveryGoal
+      [sWorkBranch, sSpec, sLint, sPlan, sVerifySkill, sGatePlan, sSecBaseline, sGrant, sPush,
+       sConductor, sConductorNet, sSecurity, sFinish, sMerge] = true := by decide
 
-/-- Gap found: the I5 rule (plan features already proven) can never hold before the build. -/
-theorem templateI5_invalid : reaches envFull deliveryGoal templateI5 = false := by decide
-
-/-- Even with a branch step added, the I5 verify rule stays unsatisfiable. -/
-theorem i5_rule_unsatisfiable :
-    reaches envFull deliveryGoal
-      [sSpec, sLint, sPlan, sInstaller, sSafetyNet, sVerifySkillOld, sGatePlan, sGrant, sBranch,
-       sConductor, sSecurity, sFinish, sMerge] = false := by decide
-
-/-- Without fresh subagents (no independent reviewer/verifier), no template reaches the goal:
-    the only correct answer is STOP. -/
 theorem no_fresh_agents_stop :
-    reaches (envFull.erase freshSubagents) deliveryGoal featureUnattended = false := by decide
+    reaches (envBare.erase freshSubagents) deliveryGoal featureUnattended = false := by decide
 
-/-- A stale installed skill blocks the unattended lint, so the run must reinstall first. -/
 theorem stale_skills_stop :
-    reaches (envFull.erase skillsCurrent) deliveryGoal featureUnattended = false := by decide
+    reaches (envBare.erase skillsCurrent) deliveryGoal featureUnattended = false := by decide
 
-/-- If .skill-contract is not ignored, the grant (and so the run) cannot happen. -/
 theorem not_ignored_stop :
-    reaches (envFull.erase gitignored) deliveryGoal featureUnattended = false := by decide
+    reaches (envBare.erase gitignored) deliveryGoal featureUnattended = false := by decide
 
-/-- Backward from the user's outcome: delivery to production composes after the merge. -/
+/-- A run branch left from an earlier run blocks conductor init. -/
+theorem run_branch_taken_stop :
+    reaches (envBare.erase runBranchFree) deliveryGoal featureUnattended = false := by decide
+
+/-- A CI change already on the branch blocks the unattended pushes. -/
+theorem ci_change_present_stop :
+    reaches (envBare.erase noCiChange) deliveryGoal featureUnattended = false := by decide
+
 theorem end_to_end_valid :
-    reaches envFull [verifiedInProd, itemResolved, probed, tasksEvidenced]
+    reaches envBare [verifiedInProd, itemResolved, probed, regressionsCaught]
       (featureUnattended ++ releaseTemplate) = true := by decide
 
-/-- Every release step is needed for the production outcome. -/
 theorem release_every_step_needed :
-    ∀ i : Fin 7, reaches envFull [verifiedInProd, itemResolved, probed]
+    ∀ i : Fin 7, reaches envBare [verifiedInProd, itemResolved, probed]
       (featureUnattended ++ releaseTemplate.eraseIdx i) = false := by decide
 
-/-- The release stage cannot be left alone end to end: prep, the release PR merge and the
-    deploy need the human, so a fully unattended delivery to production is impossible. -/
 theorem release_needs_human :
     noHumanAfterGrant false (featureUnattended ++ releaseTemplate) = false := by decide
