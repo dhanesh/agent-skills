@@ -8,7 +8,7 @@ import conductor as C, conductor_testkit as K
 BEFORE_FINISH = {"grant_ask": "STOP: human grant",
                  "budget_unmetered": "NEXT: conductor factory-conductor usage"}
 
-def check(st, work_branch, pr=None):
+def check(st, work_branch, pr=None, grant_live=False):
     """Return the one line `next` prints from the conductor step onward."""
     if not st.verification:
         return "STOP: evidence-gate-off"
@@ -24,8 +24,12 @@ def check(st, work_branch, pr=None):
             return "NEXT: conductor factory-conductor (open: %s)" % (" ".join(open_) or "none")
         if reason not in C.STOP_REASONS:
             return "STOP: unknown-stop %s" % reason
+        if reason == "grant_ask" and grant_live:
+            return "NEXT: conductor factory-conductor resume (a renewed grant covers the run)"
         return BEFORE_FINISH.get(reason, "NEXT: finish factory-conductor")
     integ = fin.get("integration") or {}
+    if integ.get("skipped") and grant_live:
+        return "NEXT: finish factory-conductor --retry-remote (a renewed grant covers it)"
     if integ.get("skipped"):
         # the gate asked and nothing ran: not red (conductor _integration_stop -> grant_ask)
         return "STOP: human grant-lapsed (renew the grant, then finish --retry-remote)"
@@ -36,7 +40,7 @@ def check(st, work_branch, pr=None):
     if parked or open_:
         return "STOP: human integration-incomplete %s" % " ".join(parked + open_)
     if not (fin.get("pushed") and fin.get("pr")):
-        return remote_line(st)
+        return remote_line(st, grant_live)
     if pr is None:
         return "NEXT: retarget gh pr edit --base <default>"
     if pr.get("baseRefName") != "main":
@@ -51,7 +55,7 @@ def check(st, work_branch, pr=None):
         return "STOP: human merge-head-changed"
     return "DONE"
 
-def remote_line(st):
+def remote_line(st, grant_live=False):
     """Read the run log for why the push or PR is pending (conductor SKILL: retry once)."""
     events = []
     if os.path.exists(st.log_path):
@@ -61,7 +65,7 @@ def remote_line(st):
         ev = e.get("event")
         if ev == "push_refused":
             return "STOP: human push-refused (the run branch moved since integration)"
-        if ev == "gate" and e.get("ok") is False and e.get("action") in ("push_branch", "open_pr"):
+        if ev == "gate" and e.get("ok") is False and e.get("action") in ("push_branch", "open_pr") and not grant_live:
             return "STOP: human grant (%s not covered)" % e["action"]
         if ev in ("push", "pr") and e.get("returncode") not in (0, None):
             fails += 1
@@ -115,7 +119,15 @@ cases.append(("open, head moved", mk(["proven"], finished=F(pushed=True, pr=True
               {"state": "OPEN", "baseRefName": "main", "headRefOid": "c" * 40}, "STOP: human head-moved"))
 cases.append(("pr closed", mk(["proven"], finished=F(pushed=True, pr=True)),
               {"state": "CLOSED", "baseRefName": "main", "headRefOid": H}, "STOP: human pr-closed"))
+RENEW = [
+  ("renewed: grant_ask unfinished", mk(["proven", "pending"], stopped={"reason": "grant_ask"}), "NEXT: conductor factory-conductor resume"),
+  ("renewed: integration skipped", mk(["proven"], stopped={"reason": "grant_ask"}, finished=F(integration={"passed": False, "skipped": True})), "NEXT: finish factory-conductor --retry-remote"),
+  ("renewed: push gate asked", mk(["proven"], finished=F(), events=[{"event": "gate", "action": "push_branch", "ok": False}]), "NEXT: finish factory-conductor --retry-remote"),
+]
 bad = 0
+for name, st, want in RENEW:
+    got = check(st, "work", None, grant_live=True); ok = got.startswith(want); bad += not ok
+    print("%s %-28s %s" % ("ok  " if ok else "FAIL", name, got))
 for name, st, pr, want in cases:
     got = check(st, "work", pr)
     ok = got.startswith(want); bad += not ok

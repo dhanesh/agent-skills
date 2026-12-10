@@ -6,7 +6,7 @@ import os, re, sys
 # (runner, count pattern, count includes skipped?, skipped pattern, failure pattern)
 ROWS = [
     ("unittest", r"^Ran (\d+) tests? in", True, r"skipped=(\d+)", r"^FAILED \("),
-    ("pytest", r"^=*\s*(?:\d+ \w+, )*(\d+) passed[^\n]* in [\d.]+s\b", False, None, r"^=*\s*(?:\d+ \w+, )*[1-9]\d* failed"),
+    ("pytest", r"^=*\s*(?:\d+ \w+, )*(\d+) passed[^\n]* in [\d.]+s\b", False, None, r"^=*\s*(?:\d+ \w+, )*[1-9]\d* (?:failed|errors?)\b"),
     ("node:test", r"^(?:#|ℹ) pass (\d+)$", False, None, r"^(?:#|ℹ) fail ([1-9]\d*)$"),
 ]
 
@@ -37,7 +37,8 @@ WANT = {"unittest_ok.txt": "PASS unittest 1", "unittest_skip.txt": "STOP: human 
         "unittest_fail.txt": "STOP: human verify-loop red", "unittest_zero.txt": "STOP: human verify-loop zero-tests",
         "node_test.txt": "PASS node:test 1"}
 # a rail that hides its exit code (`-python3 -m unittest` in make): real fail output, exit 0
-SYN = {"pytest_q": ("1 passed, 1 skipped in 0.01s", 0, "PASS pytest 1"),
+SYN = {"pytest_error_exit0": ("1 passed, 1 error in 0.01s", 0, "STOP: human verify-loop red"),
+       "node_fail_exit0": ("# pass 1\n# fail 1\n# skipped 0", 0, "STOP: human verify-loop red"),"pytest_q": ("1 passed, 1 skipped in 0.01s", 0, "PASS pytest 1"),
        "pytest_banner": ("===== 2 passed in 0.03s =====", 0, "PASS pytest 2"),
        "pytest_fail_exit0": ("1 failed, 2 passed in 0.05s", 0, "STOP: human verify-loop red"),"unittest_fail_exit0": (load(os.path.join(O, "unittest_fail.txt"))[0], 0, "STOP: human verify-loop red"),
        "vitest_like": ("Tests  3 passed (3)", 0, "STOP: human verify-loop unknown-runner")}

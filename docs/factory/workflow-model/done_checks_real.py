@@ -12,10 +12,10 @@ from conductor_testkit import revoke
 import test_conductor_finish as TF
 from done_checks_dryrun import check
 
-def judge(tc, pr=None):
+def judge(tc, pr=None, grant_live=False):
     st = C.State.load(tc.st_path)
     st.verification = {"skill": "verify-x"}
-    return check(st, st.base_branch, pr)
+    return check(st, st.base_branch, pr, grant_live)
 
 class Real(TF.FinishTests):
     def test_park_then_finish_is_incomplete(self):
@@ -67,6 +67,18 @@ class Real(TF.FinishTests):
         self.finish()
         got = judge(self)
         self.assertTrue(got.startswith("NEXT: retarget"), got)
+
+    def test_renewed_grant_resumes_then_finishes(self):
+        self.run_plan(stop=False)
+        revoke(self.root)
+        self.out(["resume", "--root", self.root])
+        TF.write_grant(self.root, self.plan)
+        got = judge(self, grant_live=True)
+        self.assertTrue(got.startswith("NEXT: conductor factory-conductor resume"), got)
+        self.out(["resume", "--root", self.root])
+        self.out(["next", "--root", self.root])
+        got = judge(self, grant_live=True)
+        self.assertTrue(got.startswith("NEXT: finish factory-conductor"), got)
 
 for name in [n for n in dir(TF.FinishTests) if n.startswith("test_")]:
     setattr(Real, name, None)  # run only this file's tests
