@@ -290,5 +290,52 @@ class DetachedTest(unittest.TestCase):
         self.assertEqual(W.poll(self.w, ["c1"], hang, self.cwd, 15, 1)[0], "timeout")
 
 
+
+SKILL_WARN = ("WARN: T1 {python} {skill_dir:security-posture-audit}/assets/audit_posture.py . "
+              "--baseline .security/posture-baseline.json --fail-on high not timed: it uses a "
+              "{skill_dir} placeholder")
+TIME_OK = "TIME: T1 0.42s {python} -m unittest discover (exit 0)"
+GATE_ROWS = [
+    ("a plain pass", "GATE_PLAN: PASS (0 findings)", 0, "pass"),
+    ("the placeholder warn passes", TIME_OK + "\n" + SKILL_WARN + "\nGATE_PLAN: PASS (1 findings)", 0, "pass"),
+    ("the 80% warn passes",
+     "TIME: T1 500.10s {python} -m unittest discover (exit 0)\nWARN: T1 {python} -m unittest discover "
+     "took 500.10 s, over 80% of the 600 s cap\nGATE_PLAN: PASS (1 findings)", 0, "pass"),
+    ("a red command's exit is not judged",
+     "TIME: T1 0.40s {python} -m unittest discover (exit 1)\nGATE_PLAN: PASS (0 findings)", 0, "pass"),
+    ("an over-cap command stops",
+     "TIME: T1 600.01s {python} -m unittest discover (stopped at the cap)\nFAIL: T1 {python} -m "
+     "unittest discover did not finish inside 600 s\nGATE_PLAN: FAIL (1 findings)", 1, "over-cap T1"),
+    ("an over-cap FAIL whose TIME line was cut off stops",
+     "FAIL: T3 {python} -m unittest discover did not finish inside 600 s\nGATE_PLAN: FAIL (1 findings)",
+     1, "over-cap T3"),
+    ("a TIME above 600 s stops",
+     "TIME: T2 612.00s {python} -m unittest discover (exit 0)\nGATE_PLAN: PASS (0 findings)", 0,
+     "over-cap T2"),
+    ("a feature FAIL is the agent's fix",
+     "FAIL: T1 will have to prove notes-list (its where touches tally.py); declare it or narrow "
+     "where\nGATE_PLAN: FAIL (1 findings)", 1, "fail"),
+    ("a no-where WARN is unmapped",
+     "WARN: T1 has no where; touched features cannot be predicted\nGATE_PLAN: PASS (1 findings)", 0,
+     "unmapped WARN: T1 has no where; touched features cannot be predicted"),
+    ("a count that differs is unmapped", SKILL_WARN + "\nGATE_PLAN: PASS (2 findings)", 0,
+     "unmapped gate-plan findings 1/2"),
+    ("no summary is unmapped", TIME_OK, 0, "unmapped gate-plan exit=0"),
+    ("exit 2 is unmapped", "GATE_PLAN: PASS (0 findings)", 2, "unmapped gate-plan exit=2"),
+    ("a PASS with exit 1 is unmapped", "GATE_PLAN: PASS (0 findings)", 1, "unmapped gate-plan exit=1"),
+    ("a FAIL with no FAIL line is unmapped", "GATE_PLAN: FAIL (0 findings)", 1,
+     "unmapped gate-plan FAIL with no FAIL line"),
+    ("the summary is the last one",
+     "GATE_PLAN: FAIL (0 findings)\nGATE_PLAN: PASS (0 findings)", 0, "pass"),
+]
+
+
+class GatePlanVerdictTest(unittest.TestCase):
+    def test_rows(self):
+        for name, out, rc, want in GATE_ROWS:
+            with self.subTest(name):
+                self.assertEqual(W.gate_plan_verdict(out, rc), want)
+
+
 if __name__ == "__main__":
     unittest.main()

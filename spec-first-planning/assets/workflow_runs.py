@@ -392,9 +392,62 @@ def job_listing(root, commit, rail):
     return {"result": "ok", "files": sorted({f for f, i in passing})}
 
 
+GATE_CAP = 600          # factory-conductor's VERIFY_TIMEOUT
+GATE_WARNS = (re.compile(r"WARN: \S+ .+ took [\d.]+ s, over 80% of the [\d.]+ s cap"),
+              re.compile(r"WARN: \S+ .+ not timed: it uses a \{skill_dir\} placeholder"))
+GATE_SUMMARY = re.compile(r"GATE_PLAN: (PASS|FAIL)(?: \((\d+) findings\))?")
+GATE_TIME = re.compile(r"TIME: (\S+) ([\d.]+)s .*")
+
+
+def gate_plan_verdict(stdout, rc):
+    """pass, fail (the agent fixes the plan or the map), over-cap <task> or unmapped ...
+    from gate-plan --time output. A command's exit is not judged: gate-plan clones outside
+    the repository, and verify-loop already proved the rail green."""
+    lines = stdout.splitlines()
+    last = next((l for l in reversed(lines) if l.startswith("GATE_PLAN: ")), None)
+    m = GATE_SUMMARY.fullmatch(last) if last else None
+    if rc not in (0, 1) or not m:
+        return "unmapped gate-plan exit=%d" % rc
+    verdict, count = m.group(1), m.group(2)
+    if (verdict == "PASS") != (rc == 0):
+        return "unmapped gate-plan exit=%d" % rc
+    findings = [l for l in lines if l.startswith(("WARN: ", "FAIL: "))]
+    if count is not None and int(count) != len(findings):
+        return "unmapped gate-plan findings %d/%s" % (len(findings), count)
+    for l in lines:
+        t = GATE_TIME.fullmatch(l)
+        if t and (l.endswith("(stopped at the cap)") or float(t.group(2)) > GATE_CAP):
+            return "over-cap %s" % t.group(1)
+    fails = [l for l in findings if l.startswith("FAIL: ")]
+    for l in fails:
+        if " did not finish inside " in l:
+            return "over-cap %s" % l.split()[1]
+    for l in findings:
+        if l.startswith("WARN: ") and not any(r.fullmatch(l) for r in GATE_WARNS):
+            return "unmapped %s" % l[:120]
+    if verdict == "FAIL" and not fails:
+        return "unmapped gate-plan FAIL with no FAIL line"
+    if verdict == "PASS" and fails:
+        return "unmapped gate-plan PASS with a FAIL line"
+    return "fail" if fails else "pass"
+
+
+def job_gate_plan(root, forge, plan):
+    p = subprocess.run([sys.executable, forge, "gate-plan", plan, "--root", root, "--time"],
+                       cwd=root, capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                       timeout=JOB_TIMEOUT)
+    verdict = gate_plan_verdict(p.stdout, p.returncode)
+    doc = {"result": "ok" if verdict in ("pass", "fail") else verdict, "verdict": verdict,
+           "stdout": p.stdout[-12000:]}
+    return doc
+
+
 def main(argv):
     if len(argv) == 5 and argv[0] == "job" and argv[1] == "rail":
         print(json.dumps({"result": job_rail(argv[2], argv[3], json.loads(argv[4]))}))
+        return 0
+    if len(argv) == 5 and argv[0] == "job" and argv[1] == "gate-plan":
+        print(json.dumps(job_gate_plan(argv[2], argv[3], argv[4])))
         return 0
     if len(argv) == 5 and argv[0] == "job" and argv[1] == "listing":
         print(json.dumps(job_listing(argv[2], argv[3], json.loads(argv[4]))))

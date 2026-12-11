@@ -3,6 +3,7 @@ and the frame of `next` (one line, wrong-branch, no-progress, fail-closed steps)
 
 Spec: docs/factory/2026-12-10-workflow-file-spec.md, R1, R2, R3 (step list), R5.
 Stdlib only, offline: each test builds a throwaway git repo."""
+import hashlib
 import json
 import os
 import shlex
@@ -1044,6 +1045,66 @@ class VerifySkillTest(PlanBase):
         code, line = self.next()
         self.assertTrue(line.startswith("NEXT: verify-skill verification-skill-forge "), line)
         self.assertIn("## Verification", line)
+
+
+class GatePlanTest(VerifySkillTest):
+    """R3 gate-plan: forge.py gate-plan --time on the plan, detached (R9), its output kept
+    as evidence for the commit (R11)."""
+
+    def test_a_clean_plan_passes_and_keeps_its_evidence(self):
+        self.add_skill()
+        self.planned()
+        code, line = self.next()
+        self.assertTrue(line.startswith("STOP: human grant") or line.startswith("NEXT: grant"), line)
+        head = git(self.root, "rev-parse", "HEAD").strip()
+        ev = os.path.join(self.root, ".skill-contract", "workflow", "x", "evidence",
+                          "gate-plan-%s.txt" % head)
+        with open(ev, "rb") as f:
+            data = f.read()
+        self.assertIn(b"GATE_PLAN: PASS", data)
+        with open(ev + ".sha256") as f:
+            self.assertEqual(f.read().split()[0], hashlib.sha256(data).hexdigest())
+
+    def test_a_feature_map_fail_is_the_agents_fix(self):
+        self.add_skill()
+        feat = os.path.join(self.root, ".claude/skills/verify-notes/features/notes-list.md")
+        with open(feat) as f:
+            text = f.read()
+        with open(feat, "w") as f:
+            f.write(text.replace("- anchors: app.py:do_GET", "- anchors: tally.py:f"))
+        git(self.root, "add", "-f", ".claude")
+        self.commit()
+        self.baseline()
+        self.planned()
+        code, line = self.next()
+        self.assertTrue(line.startswith("NEXT: gate-plan verification-skill-forge fix every FAIL "
+                                        "line of "), line)
+        self.assertIn("gate-plan", line)
+
+    def test_a_slow_run_waits(self):
+        self.add_skill()
+        self.spec(RAIL_CMD, AUDIT_CMD)
+        self.next()                                   # the rail run for HEAD finishes here
+        self.derive()
+        code, out, _ = run(self.root, "next", "--feature", "x",
+                           env=dict(ENV, WORKFLOW_WAIT_S="0"))
+        self.assertRegex(out.strip(), r"^WAIT: gate-plan forge.py gate-plan --time pid=\d+$")
+        code, line = self.next()
+        self.assertTrue(line.startswith("STOP: human grant") or line.startswith("NEXT: grant"), line)
+
+    def test_an_intake_plan_stops(self):
+        self.add_skill()
+        self.planned()
+        folder = os.path.join(self.root, ".skill-contract", "envelopes")
+        path = os.path.join(folder, os.listdir(folder)[0])
+        with open(path) as f:
+            env = json.load(f)
+        env["predicate"]["payload"]["intake_items"] = ["I0123456789"]
+        with open(path, "w") as f:
+            json.dump(env, f)
+        code, line = self.next()
+        self.assertTrue(line.startswith("STOP: human gate-plan "), line)
+        self.assertIn("approve-commands", line)
 
 
 if __name__ == "__main__":

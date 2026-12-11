@@ -973,10 +973,48 @@ def check_verify_skill(ctx):
         shutil.rmtree(clone, ignore_errors=True)
 
 
+# ---------------------------------------------------------------- gate-plan (R3, R11)
+
+def check_gate_plan(ctx):
+    """forge.py gate-plan --time on the plan, detached and keyed by commit and plan; the
+    output is kept as evidence for the commit."""
+    root, head, wf = ctx["root"], ctx["head"], ctx["wf"]
+    plan = ctx["plan"]
+    payload = plan["payload"]
+    if payload.get("intake_items") or payload.get("ideas"):
+        # no human has approved these commands; --time would run them (R3)
+        return False, "intake", ("STOP: human gate-plan approve-commands: an intake or idea "
+                                 "plan needs workflow.py approve-commands, not built yet")
+    with open(os.path.join(root, plan["path"]), "rb") as f:
+        digest = hashlib.sha256(f.read()).hexdigest()
+    forge = sibling("verification-skill-forge", "forge.py")
+    out = {}
+    line = detached_line(ctx, "gate-plan", ["gate-plan", head, digest],
+                         ["job", "gate-plan", root, forge, plan["path"]],
+                         ["forge.py", "gate-plan", "--time"], out)
+    if "stdout" in out:
+        folder = os.path.join(root, ".skill-contract", "workflow", wf["slug"], "evidence")
+        os.makedirs(folder, exist_ok=True)
+        ev = os.path.join(folder, "gate-plan-%s.txt" % head)
+        data = out["stdout"].encode("utf-8")
+        with open(ev, "wb") as f:
+            f.write(data)
+        with open(ev + ".sha256", "w") as f:
+            f.write("%s  %s\n" % (hashlib.sha256(data).hexdigest(), os.path.basename(ev)))
+    if line:
+        return False, "gate:" + digest, line
+    if out.get("verdict") == "fail":
+        return False, "gate:" + digest, (
+            "NEXT: gate-plan verification-skill-forge fix every FAIL line of `forge.py gate-plan "
+            "%s --root . --time` in the spec or the verify skill's feature map, re-derive the "
+            "plan, then run workflow.py next" % plan["path"])
+    return True, "gate:" + digest, None
+
+
 CHECKS = {"work-branch": check_work_branch, "spec": check_spec, "lint": check_lint,
           "verify-loop": check_verify_loop, "safety-net": check_safety_net,
           "security-baseline": check_security_baseline, "plan": check_plan,
-          "verify-skill": check_verify_skill}
+          "verify-skill": check_verify_skill, "gate-plan": check_gate_plan}
 
 
 # ---------------------------------------------------------------- human records
