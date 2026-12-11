@@ -956,9 +956,8 @@ class CrashGuardTest(SafetyNetTest.__mro__[1]):
 NOTES = os.path.join(SKILLS, "verification-skill-forge", "eval", "fixtures", "notes-app")
 
 
-class VerifySkillTest(PlanBase):
-    """R3 verify-skill: forge.py lint passes on the committed skill in a clean clone of HEAD,
-    and every feature the plan names has a committed feature file."""
+class VerifySkillBase(PlanBase):
+    """A repo past plan, with the notes-app product and helpers to add its verify skill."""
 
     def setUp(self):
         super().setUp()
@@ -991,6 +990,12 @@ class VerifySkillTest(PlanBase):
         self.past_plan(line)
         self.assertFalse(line.startswith("NEXT: verify-skill") or
                          line.startswith("STOP: human verify-skill"), line)
+
+
+
+class VerifySkillTest(VerifySkillBase):
+    """R3 verify-skill: forge.py lint passes on the committed skill in a clean clone of HEAD,
+    and every feature the plan names has a committed feature file."""
 
     def test_a_missing_skill_gives_forge_mode(self):
         self.planned()
@@ -1047,7 +1052,7 @@ class VerifySkillTest(PlanBase):
         self.assertIn("## Verification", line)
 
 
-class GatePlanTest(VerifySkillTest):
+class GatePlanTest(VerifySkillBase):
     """R3 gate-plan: forge.py gate-plan --time on the plan, detached (R9), its output kept
     as evidence for the commit (R11)."""
 
@@ -1091,20 +1096,6 @@ class GatePlanTest(VerifySkillTest):
         self.assertRegex(out.strip(), r"^WAIT: gate-plan forge.py gate-plan --time pid=\d+$")
         code, line = self.next()
         self.assertTrue(line.startswith("STOP: human grant") or line.startswith("NEXT: grant"), line)
-
-    def test_an_intake_plan_stops(self):
-        self.add_skill()
-        self.planned()
-        folder = os.path.join(self.root, ".skill-contract", "envelopes")
-        path = os.path.join(folder, os.listdir(folder)[0])
-        with open(path) as f:
-            env = json.load(f)
-        env["predicate"]["payload"]["intake_items"] = ["I0123456789"]
-        with open(path, "w") as f:
-            json.dump(env, f)
-        code, line = self.next()
-        self.assertTrue(line.startswith("STOP: human gate-plan "), line)
-        self.assertIn("approve-commands", line)
 
 
 class LoopTest(RailBase):
@@ -1174,6 +1165,80 @@ class LoopTest(RailBase):
         w = self.module()
         ctx = w.make_ctx(self.root, w.load(self.root, "x"), readonly=True)
         self.assertEqual(w.evaluate(ctx, upto="verify-loop"), (None, None, None))
+
+
+class ApproveCommandsTest(VerifySkillBase):
+    """R3 gate-plan for an intake or idea plan: the step stays open (exempt from
+    no-progress) until a named human records approve-commands for this exact plan; then
+    the static gate-plan runs and each approved command is timed with --cmd."""
+
+    def intake_plan(self):
+        folder = os.path.join(self.root, ".skill-contract", "envelopes")
+        path = os.path.join(folder, sorted(os.listdir(folder))[-1])
+        with open(path) as f:
+            env = json.load(f)
+        env["predicate"]["payload"]["intake_items"] = ["I0123456789"]
+        with open(path, "w") as f:
+            json.dump(env, f)
+        return path
+
+    def setUp(self):
+        super().setUp()
+        self.add_skill()
+        self.planned()
+        self.plan_path = self.intake_plan()
+
+    def approve(self, by="alice"):
+        return run(self.root, "approve-commands", "--feature", "x", "--by", by)
+
+    def test_pending_approval_is_the_humans_step_and_never_no_progress(self):
+        for _ in range(3):
+            code, line = self.next()
+            self.assertTrue(line.startswith("NEXT: gate-plan spec-first-planning "), line)
+            self.assertIn("CHECK_COMMAND:", line)
+            self.assertIn("workflow.py approve-commands --feature x --by <name>", line)
+
+    def test_an_agent_cannot_approve(self):
+        code, out, err = self.approve("agent:x")
+        self.assertEqual(code, 2)
+        self.assertIn("named human", err)
+        self.assertFalse([r for r in self.wf()["human_records"]
+                          if r["kind"] == "approve-commands"])
+
+    def test_a_named_approval_opens_the_step(self):
+        code, out, err = self.approve()
+        self.assertEqual(code, 0, err)
+        self.assertIn("CHECK_COMMAND: T1 {python} -m unittest discover", out)
+        rec = [r for r in self.wf()["human_records"] if r["kind"] == "approve-commands"][-1]
+        self.assertEqual(rec["by"], "alice")
+        with open(self.plan_path, "rb") as f:
+            self.assertEqual(rec["plan_sha256"], hashlib.sha256(f.read()).hexdigest())
+        self.assertIn("{python} -m unittest discover", rec["commands"])
+        code, line = self.next()
+        self.assertTrue(line.startswith("STOP: human grant") or line.startswith("NEXT: grant"), line)
+        head = git(self.root, "rev-parse", "HEAD").strip()
+        with open(os.path.join(self.root, ".skill-contract", "workflow", "x", "evidence",
+                               "gate-plan-%s.txt" % head)) as f:
+            ev = f.read()
+        self.assertIn("TIME: - ", ev)                       # each approved command was timed
+        self.assertNotIn("TIME: T1 ", ev)                   # and never through the plan
+
+    def test_an_approval_of_another_plan_does_not_count(self):
+        self.assertEqual(self.approve()[0], 0)
+        with open(self.plan_path) as f:
+            env = json.load(f)
+        env["predicate"]["payload"]["tasks"][0]["verify"].append(
+            {"text": "x", "command": ["git", "status"]})
+        with open(self.plan_path, "w") as f:
+            json.dump(env, f)
+        code, line = self.next()
+        self.assertTrue(line.startswith("NEXT: gate-plan spec-first-planning "), line)
+
+    def test_approve_with_no_plan_exits_2(self):
+        for name in os.listdir(os.path.join(self.root, ".skill-contract", "envelopes")):
+            os.remove(os.path.join(self.root, ".skill-contract", "envelopes", name))
+        code, out, err = self.approve()
+        self.assertEqual(code, 2)
 
 
 if __name__ == "__main__":

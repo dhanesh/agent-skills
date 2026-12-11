@@ -442,9 +442,32 @@ def job_gate_plan(root, forge, plan):
     return doc
 
 
+def job_gate_plan_intake(root, forge, plan, cmds):
+    """The static gate-plan on the plan, then --time --cmd on each approved command
+    (gate-plan refuses --time on an intake or idea plan). Both verdicts must pass."""
+    p = subprocess.run([sys.executable, forge, "gate-plan", plan, "--root", root], cwd=root,
+                       capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                       timeout=JOB_TIMEOUT)
+    verdict = gate_plan_verdict(p.stdout, p.returncode)
+    stdout = p.stdout
+    if verdict == "pass" and cmds:
+        argv = [sys.executable, forge, "gate-plan", "--root", root, "--time"]
+        for c in cmds:
+            argv += ["--cmd", c]
+        q = subprocess.run(argv, cwd=root, capture_output=True, text=True,
+                           stdin=subprocess.DEVNULL, timeout=JOB_TIMEOUT)
+        verdict = gate_plan_verdict(q.stdout, q.returncode)
+        stdout += q.stdout
+    return {"result": "ok" if verdict in ("pass", "fail") else verdict, "verdict": verdict,
+            "stdout": stdout[-12000:]}
+
+
 def main(argv):
     if len(argv) == 5 and argv[0] == "job" and argv[1] == "rail":
         print(json.dumps({"result": job_rail(argv[2], argv[3], json.loads(argv[4]))}))
+        return 0
+    if len(argv) == 6 and argv[0] == "job" and argv[1] == "gate-plan-intake":
+        print(json.dumps(job_gate_plan_intake(argv[2], argv[3], argv[4], json.loads(argv[5]))))
         return 0
     if len(argv) == 5 and argv[0] == "job" and argv[1] == "gate-plan":
         print(json.dumps(job_gate_plan(argv[2], argv[3], argv[4])))

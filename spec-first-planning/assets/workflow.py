@@ -1005,17 +1005,30 @@ def check_gate_plan(ctx):
     root, head, wf = ctx["root"], ctx["head"], ctx["wf"]
     plan = plan_of(ctx)
     payload = plan["payload"]
-    if payload.get("intake_items") or payload.get("ideas"):
-        # no human has approved these commands; --time would run them (R3)
-        return False, "intake", ("STOP: human gate-plan approve-commands: an intake or idea "
-                                 "plan needs workflow.py approve-commands, not built yet")
     with open(os.path.join(root, plan["path"]), "rb") as f:
         digest = hashlib.sha256(f.read()).hexdigest()
     forge = sibling("verification-skill-forge", "forge.py")
     out = {}
-    line = detached_line(ctx, "gate-plan", ["gate-plan", head, digest],
-                         ["job", "gate-plan", root, forge, plan["path"]],
-                         ["forge.py", "gate-plan", "--time"], out)
+    if payload.get("intake_items") or payload.get("ideas"):
+        # Its commands came partly from untrusted text: gate-plan refuses --time on it, and
+        # nothing runs until a named human approved these exact commands (R3).
+        recs = [r for r in wf["human_records"] if r["kind"] == "approve-commands"
+                and r.get("plan_sha256") == digest]
+        if not recs:
+            shown = "; ".join("CHECK_COMMAND: %s %s" % c for c in plan_commands(payload))
+            return False, "approve:" + digest, (
+                "NEXT: gate-plan spec-first-planning show the human every line (%s), then the "
+                "human runs workflow.py approve-commands --feature %s --by <name>"
+                % (shown, wf["slug"]))
+        cmds = recs[-1]["commands"]
+        line = detached_line(ctx, "gate-plan", ["gate-plan-intake", head, digest, cmds],
+                             ["job", "gate-plan-intake", root, forge, plan["path"],
+                              json.dumps(cmds)],
+                             ["forge.py", "gate-plan", "--time", "--cmd"], out)
+    else:
+        line = detached_line(ctx, "gate-plan", ["gate-plan", head, digest],
+                             ["job", "gate-plan", root, forge, plan["path"]],
+                             ["forge.py", "gate-plan", "--time"], out)
     if "stdout" in out:
         folder = os.path.join(root, ".skill-contract", "workflow", wf["slug"], "evidence")
         os.makedirs(folder, exist_ok=True)
@@ -1045,8 +1058,9 @@ CHECKS = {"work-branch": check_work_branch, "spec": check_spec, "lint": check_li
 
 def human_name(by):
     if not by or by.startswith("agent:") or not by.strip():
-        raise Refused("--by must name a named human, never agent:<id>, because an agent that "
-                      "records its own rail can narrow what the run proves")
+        raise Refused("--by must name a named human, never agent:<id>, because a human "
+                      "record stands for a human's own decision (an agent that records its "
+                      "own rail or approval can narrow what the run proves)")
     return by.strip()
 
 
@@ -1072,6 +1086,39 @@ def cmd_set_rail(a):
         "at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")})
     save(a.root, wf)
     print("SET-RAIL: %s %s by %s" % (a.stack, " ".join(argv), by))
+    return 0
+
+
+def plan_commands(payload):
+    """[(task id, shown command)] for each distinct verify command, first task first: the
+    CHECK_COMMAND: lines a human approves."""
+    seen, out = set(), []
+    for t in payload["tasks"]:
+        for step in t.get("verify", []):
+            cmd = show(step.get("command") or [])
+            if cmd not in seen:
+                seen.add(cmd)
+                out.append((t["id"], cmd))
+    return out
+
+
+def cmd_approve_commands(a):
+    wf = load(a.root, a.feature)
+    by = human_name(a.by)
+    path, env = find_plan(a.root, wf["spec"])
+    if path is None:
+        raise Refused("no plan for the current spec text: run spec_to_tasks.py --envelope first")
+    with open(path, "rb") as f:
+        digest = hashlib.sha256(f.read()).hexdigest()
+    cmds = plan_commands(env["predicate"]["payload"])
+    for tid, cmd in cmds:
+        print("CHECK_COMMAND: %s %s" % (tid, cmd))
+    wf["human_records"].append({
+        "kind": "approve-commands", "by": by, "plan": os.path.relpath(path, a.root),
+        "plan_sha256": digest, "commands": [c for _, c in cmds],
+        "at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")})
+    save(a.root, wf)
+    print("APPROVED: %d command(s) of %s by %s" % (len(cmds), os.path.relpath(path, a.root), by))
     return 0
 
 
@@ -1163,7 +1210,9 @@ def finish_line(root, wf, sid, line, head, evidence):
     count = last.get("count", 0) + 1 if same else 1
     obs["last"] = {"line": line, "head": head, "evidence": evidence, "count": count}
     save(root, wf)
-    if line.startswith("NEXT:") and count >= REPEAT_LIMIT and sid not in NO_PROGRESS_EXEMPT:
+    waiting = line.startswith("NEXT: gate-plan spec-first-planning show the human")
+    if (line.startswith("NEXT:") and count >= REPEAT_LIMIT and sid not in NO_PROGRESS_EXEMPT
+            and not waiting):
         return emit_stop("human %s no-progress" % sid)
     if line.startswith("STOP:"):
         print(line)
@@ -1196,6 +1245,10 @@ def main(argv=None):
     p.add_argument("--reason", required=True)
     p.add_argument("--feature", required=True)
     p.add_argument("--root", required=True)
+    p = sub.add_parser("approve-commands")
+    p.add_argument("--feature", required=True)
+    p.add_argument("--by", required=True)
+    p.add_argument("--root", required=True)
     p = sub.add_parser("set-rail")
     p.add_argument("--feature", required=True)
     p.add_argument("--stack", required=True, choices=["python", "node"])
@@ -1206,7 +1259,7 @@ def main(argv=None):
     a.root = os.path.abspath(a.root)
     try:
         return {"init": cmd_init, "next": cmd_next, "amend": cmd_amend,
-                "set-rail": cmd_set_rail}[a.cmd](a)
+                "set-rail": cmd_set_rail, "approve-commands": cmd_approve_commands}[a.cmd](a)
     except Refused as e:
         print("workflow.py: %s" % e, file=sys.stderr)
         return 2
