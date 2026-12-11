@@ -17,7 +17,7 @@ PLANT_JS = "\nprocess.getBuiltinModule('node:test').test('zz planted', () => { t
 def runner(argv):
     # only the interpreter names that the plan comparison turns into `{python}` (C6 refuses
     # `python3.15` and absolute paths in plan commands), so an accepted rail can be planned
-    if len(argv) >= 3 and argv[0] in ("python3", "python", "py") and argv[1:3] == ["-m", "unittest"]:
+    if len(argv) >= 3 and argv[0] in ("python3", "python") and argv[1:3] == ["-m", "unittest"]:
         return "unittest"
     if len(argv) >= 2 and os.path.basename(argv[0]) == "node" and argv[1] == "--test":
         return "node"
