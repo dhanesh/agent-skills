@@ -25,7 +25,15 @@ def old_test_files(d, grant, g, rail, where=()):
     _, credited, p = H.listing(g, rail)
     credited = set(credited or ())
     tracked = [p for p in git(d, "ls-tree", "-r", "--name-only", grant).split("\n") if p]
-    return credited | {p for p in tracked if TEST.search(p) and p not in where}
+    return credited | {p for p in tracked if TEST.search(p) and not product_named(p, where, credited)}
+
+
+def product_named(path, where, credited):
+    """An uncredited test-pattern file that a `[where:]` entry names exactly (a file, never
+    a folder) and that sits under no `test`/`tests` folder: a product module such as
+    `test_utils.py` (diff review 56 #3: `[where: tests]` must not exempt helpers)."""
+    segs = path.split("/")[:-1]
+    return path in where and path not in credited and not ({"test", "tests"} & set(segs))
 
 
 def old_tests_tree(d, grant, head, rail, changes_tests=(), where=()):
@@ -39,13 +47,25 @@ def old_tests_tree(d, grant, head, rail, changes_tests=(), where=()):
         subprocess.run(["git", "clone", "-q", d, dst], check=True)
         subprocess.run(["git", "-C", dst, "checkout", "-q", rev], check=True)
     at_grant = old_test_files(d, grant, g, rail, where)
-    # every new test-pattern file goes, in any folder: a new file that patches the product
-    # at import must not reach old tests (diff review 55 #1)
-    at_head = {p for p in git(d, "ls-tree", "-r", "--name-only", head).split("\n") if p and TEST.search(p)}
-    for p in sorted(at_head - at_grant - set(where)):
-        # a new file `[changes-tests:]` names is kept; only a named (id-exempt) old file
-        # can import it, so this never changes a verdict, it only avoids a noisy red
-        if p not in changes_tests:
+    tracked_g = {p for p in git(d, "ls-tree", "-r", "--name-only", grant).split("\n") if p}
+    # every NEW file that is test-shaped or that a head listing of the rail credits goes, in
+    # any folder and with no `[changes-tests:]` exception (named limit: a new file with no
+    # test of its own, outside the test pattern or named exactly by a [where:], that patches
+    # the product at import is kept, because nothing tells it from product code): one process imports every test
+    # file, so a new file's import-time patch reaches old tests (diff reviews 55 #1, 56 #1,
+    # #2, #4); a new product module named like a test is kept only under product_named
+    # the head listing runs in its own clone: run in the overlay tree, it leaves
+    # __pycache__ behind, and a grant file checked out later with the same size in the
+    # same second is then read from the head's stale bytecode (found in iteration 57)
+    hl = tempfile.mkdtemp()
+    subprocess.run(["git", "clone", "-q", d, hl], check=True)
+    subprocess.run(["git", "-C", hl, "checkout", "-q", head], check=True)
+    _, head_credited, _ = H.listing(hl, rail)
+    head_credited = set(head_credited or ())
+    at_head = {p for p in git(d, "ls-tree", "-r", "--name-only", head).split("\n")
+               if p and (TEST.search(p) or p in head_credited)}
+    for p in sorted(at_head - tracked_g):
+        if not product_named(p, where, head_credited):
             os.remove(os.path.join(t, p))
     keep = sorted(p for p in at_grant if p not in changes_tests)
     if keep:
@@ -129,6 +149,10 @@ CASES = [
     ("diff54 #6 changes-tests file loses an id", PY, {"tally.py": BROKEN, "test_t.py": OLD.replace("def test_f", "def test_f2")}, U, ("test_t.py",), "ok"),
     ("diff54 #6 new named helper the old test needs is kept", {"tally.py": SRC, "test_t.py": OLD.replace("import unittest, tally", "import unittest, tally\ntry:\n    import test_helper\nexcept ImportError:\n    test_helper = None")}, {"test_helper.py": "X = 1\n", "test_t.py": OLD.replace("import unittest, tally", "import unittest, tally, test_helper").replace("def test_f", "def test_g")}, U, ("test_helper.py", "test_t.py"), "ok"),
     ("diff54 #6 old setUpModule fails on new code", {"tally.py": SRC, "test_m.py": "import unittest, tally\ndef setUpModule():\n    assert tally.f() == 1\nclass M(unittest.TestCase):\n    def test_a(self): pass\n"}, {"tally.py": BROKEN}, U, (), "STOP: human finish tests-lost test_m.py::test_m.M.test_a"),
+    ("diff56 #1 changes-tests names a new patching file", PY, {"tally.py": BROKEN, "test_new.py": "import tally\ntally.f = lambda: 1\n"}, U, ("test_new.py",), "STOP: human finish tests-lost"),
+    ("diff56 #2 where names a new patching test file", PY, {"tally.py": BROKEN, "test_new.py": "import unittest, tally\ntally.f = lambda: 1\nclass N(unittest.TestCase):\n    def test_n(self): pass\n"}, U, (), "STOP: human finish tests-lost", ("tally.py", "test_new.py")),
+    ("diff56 #3 where names folder tests, helper edited", {"tally.py": SRC, "tests/__init__.py": "", "tests/helpers.py": "WANT = 1\n", "tests/test_x.py": "import unittest, tally\nfrom tests.helpers import WANT\nclass X(unittest.TestCase):\n    def test_x(self): self.assertEqual(tally.f(), WANT)\n"}, {"tally.py": BROKEN, "tests/helpers.py": "WANT = 2\n"}, U, (), "STOP: human finish tests-lost", ("tests", "tests/helpers.py")),
+    ("diff56 #4 new file the rail collects by -p *_spec.py", {"tally.py": SRC, "a_spec.py": OLD}, {"tally.py": BROKEN, "zz_spec.py": "import unittest, tally\ntally.f = lambda: 1\nclass N(unittest.TestCase):\n    def test_n(self): pass\n"}, ["python3", "-m", "unittest", "discover", "-p", "*_spec.py"], (), "STOP: human finish tests-lost"),
     ("node: it() added inside the file", {"lib.js": JS_SRC, "test/a.test.js": JS_OLD}, {"test/a.test.js": JS_OLD + "test('g',()=>{});\n"}, N, (), "ok"),
 ]
 bad = 0
