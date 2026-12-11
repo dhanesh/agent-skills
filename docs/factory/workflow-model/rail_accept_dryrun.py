@@ -15,16 +15,18 @@ PLANT_PY = "class ZzPlanted(__import__('unittest').TestCase):\n    def test_zz_p
 PLANT_JS = "\nprocess.getBuiltinModule('node:test').test('zz planted', () => { throw new Error('planted'); });\n"
 
 def runner(argv):
-    if len(argv) >= 3 and os.path.basename(argv[0]) in PY and argv[1:3] == ["-m", "unittest"]:
+    if len(argv) >= 3 and re.fullmatch(r"(python3?(\.\d+)?|py)", os.path.basename(argv[0])) and argv[1:3] == ["-m", "unittest"]:
         return "unittest"
     if len(argv) >= 2 and os.path.basename(argv[0]) == "node" and argv[1] == "--test":
         return "node"
     return None
 
-SKIPPED = re.compile(r"(?:skipped=(\d+)|^(?:#|ℹ) skipped (\d+)$)", re.M)
+SKIPPED = re.compile(r"(?:skipped=(\d+)|^(?:#|ℹ) (?:skipped|todo) (\d+)$)", re.M)  # node todo tests do not run
 
 def counts(out):
-    return [int(a or b) for a, b in SUMMARY.findall(out)]
+    """The rail's summary: the LAST match only (a test that runs a runner in a subprocess
+    prints an earlier one), as the id listing reads it."""
+    return [int(a or b) for a, b in SUMMARY.findall(out)][-1:]
 
 def ran(out):
     """Tests that ran: the summary count minus skipped ones (unittest and node both count them)."""
@@ -61,7 +63,8 @@ def check(clone, argv):
     if len(base) != 1:
         return "STOP: human verify-loop unmapped (%d summary lines)" % len(base)
     if ran(out0) <= 0:
-        return "STOP: human verify-loop zero-tests"
+        # no test ran but a module or class setup failed: red, whatever the exit (3.12 exits 5)
+        return "STOP: human verify-loop red" if re.search(r"FAILED \((?:failures|errors)=", out0) else "STOP: human verify-loop zero-tests"
     if rc0 != 0:
         return "STOP: human verify-loop red"
     for path in plant_files(clone, kind):
@@ -89,12 +92,16 @@ CASES = [
     ("sh -c rail", {"test_tally.py": PY_T}, ["sh", "-c", "python3 -m unittest || true"], "STOP: human verify-loop compound-rail"),
     ("no tests", {"x.py": ""}, U + ["discover"], "STOP: human verify-loop zero-tests"),
     ("all skipped", {"test_tally.py": PY_T.replace("def test_a", "@unittest.skip('s')\n    def test_a")}, U + ["discover"], "STOP: human verify-loop zero-tests"),
+    ("versioned interpreter", {"test_tally.py": PY_T}, [os.path.basename(__import__("sys").executable)] + U[1:] + ["discover"], "ok"),
+    ("subprocess prints a summary", {"test_tally.py": "import unittest, subprocess, sys\nclass T(unittest.TestCase):\n    def test_a(self): subprocess.run([sys.executable, '-c', 'import sys; sys.stderr.write(\"Ran 1 test in 0.0s\\n\")'])\n"}, U + ["discover"], "ok"),
+    ("setUpModule error", {"test_tally.py": "import unittest\ndef setUpModule(): raise RuntimeError('x')\n" + PY_T.split("\n", 1)[1]}, U + ["discover"], "STOP: human verify-loop red"),
     ("red suite", {"test_tally.py": PY_T.replace("pass", "self.fail('x')")}, U + ["discover"], "STOP: human verify-loop red"),
 ]
 if shutil.which("node"):
     CASES += [("node cjs", {"a.test.js": JS_T}, ["node", "--test"], "ok"),
               ("node esm .mjs", {"a.test.mjs": MJS_T}, ["node", "--test"], "ok"),
-              ("node a_test.js", {"a_test.js": JS_T}, ["node", "--test"], "ok")]
+              ("node a_test.js", {"a_test.js": JS_T}, ["node", "--test"], "ok"),
+              ("node all todo (rev21 #2)", {"a.test.js": "require('node:test')('x', {todo: true}, () => {});\n"}, ["node", "--test"], "STOP: human verify-loop zero-tests")]
 
 bad = 0
 for name, files, argv, want in CASES:
