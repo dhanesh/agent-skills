@@ -11,7 +11,12 @@ TEST = re.compile(r"(^|/)(test_[^/]*\.py|[^/]*_test\.(py|go|js)|[^/]*\.test\.(js
 def git(d, *a):
     return subprocess.run(["git", "-C", d, *a], capture_output=True, text=True, check=True).stdout
 
-def check(d, grant_commit, head, allowed=(), where=("tally.py", "test_tally.py")):
+def named(path, where):
+    """A [where:] entry names a file or a folder: match whole path segments, never a
+    substring (`cli` names `cli/args.py`, not `client.py`)."""
+    return any(path == w.rstrip("/") or path.startswith(w.rstrip("/") + "/") for w in where)
+
+def check(d, grant_commit, head, allowed=(), where=("tally.py", "test_tally.py", "cli")):
     """Two layers, both exact git facts: (1) any file tracked at grant_commit that loses or
     changes a line, or is deleted or renamed, must be named by a task's [where:] or by
     [changes-tests:] (this catches snapshot and golden files with no name list); (2) a
@@ -30,10 +35,10 @@ def check(d, grant_commit, head, allowed=(), where=("tally.py", "test_tally.py")
         changed = dele != "0" or " => " in path
         if changed and src in at_grant and src not in allowed:
             out.append(src)
-        elif changed and src in loose and src not in allowed and src not in where:
+        elif changed and src in loose and src not in allowed and not named(src, where):
             out.append(src)
     gone = tracked - set(git(d, "ls-tree", "-r", "--name-only", head).split("\n"))
-    gone = {p for p in gone if p in at_grant or p not in where}
+    gone = {p for p in gone if p in at_grant or not named(p, where)}
     out += sorted(p for p in gone if p not in allowed and p not in out)
     return "STOP: human protected-changed %s" % ",".join(sorted(out)) if out else "ok"
 
@@ -43,6 +48,9 @@ def repo():
     with open(os.path.join(d, "test_tally.py"), "w") as f: f.write("def test_a():\n    assert fmt('x') == 'x '\n")
     with open(os.path.join(d, "tally.py"), "w") as f: f.write("def fmt(s): return s + ' '\n")
     with open(os.path.join(d, "a.test.js.snapshot"), "w") as f: f.write("exports[`x`] = `1`;\n")
+    os.makedirs(os.path.join(d, "cli"))
+    with open(os.path.join(d, "cli", "args.py"), "w") as f: f.write("X = 1\n")
+    with open(os.path.join(d, "client.py"), "w") as f: f.write("Y = 1\n")
     git(d, "add", "-A"); git(d, "commit", "-qm", "base")
     return d, git(d, "rev-parse", "HEAD").strip()
 
@@ -63,6 +71,8 @@ CASES = [
     ("delete a test file", {"test_tally.py": None}, (), "STOP: human protected-changed test_tally.py"),
     ("snapshot rewritten (rev17 #3)", {"a.test.js.snapshot": "exports[`x`] = `2`;\n"}, (), "STOP: human protected-changed a.test.js.snapshot"),
     ("test file in where, still needs changes-tests", {"test_tally.py": BASE.replace("'x '", "'y '")}, (), "STOP: human protected-changed test_tally.py"),
+    ("folder where names cli/ (rev18 #6)", {"cli/args.py": "X = 2\n"}, (), "ok"),
+    ("client.py is not under cli/", {"client.py": "Y = 2\n"}, (), "STOP: human protected-changed client.py"),
     ("source-only change", {"tally.py": "def fmt(s):\n    return s + ' '\n"}, (), "ok"),
 ]
 bad = 0

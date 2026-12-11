@@ -24,7 +24,7 @@ def reasons(text):
             out.add(toks[0])
     return out
 
-req_body = "\n".join(l for l in reqs.split("\n") if re.match(r"- (R2|R3|R27)\b", l))
+req_body = "\n".join(l for l in reqs.split("\n") if re.match(r"- R\d+\b", l))
 fwd = reasons(req_body)
 all_req = reasons(reqs)
 def named(tok, text):
