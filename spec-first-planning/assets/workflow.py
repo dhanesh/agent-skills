@@ -18,6 +18,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -216,7 +217,51 @@ def check_spec(ctx):
     return True, sha256_file(p), None
 
 
-CHECKS = {"work-branch": check_work_branch, "spec": check_spec}
+LINT_TIMEOUT = 120
+HERE = os.path.dirname(os.path.abspath(__file__))
+REQ_RE = re.compile(r"^- (R\d+):(.*)$")
+
+
+def requirements_without_where(text):
+    """Requirement ids in `## Requirements` whose line has no `[where: ...]` hint."""
+    out, inside = [], False
+    for line in text.splitlines():
+        if line.startswith("## "):
+            inside = line.strip() == "## Requirements"
+            continue
+        m = REQ_RE.match(line) if inside else None
+        if m and "[where:" not in m.group(2):
+            out.append(m.group(1))
+    return out
+
+
+def check_lint(ctx):
+    rel = ctx["wf"]["spec"]
+    path = os.path.join(ctx["root"], rel)
+    evidence = sha256_file(path)
+    argv = [sys.executable, os.path.join(HERE, "spec_lint.py"), "--unattended", rel]
+    try:
+        p = subprocess.run(argv, cwd=ctx["root"], capture_output=True, text=True,
+                           timeout=LINT_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return False, evidence, "STOP: human lint timeout spec_lint.py"
+    last = [l for l in p.stdout.splitlines() if l.startswith("LINT_RESULT:")]
+    result = last[-1] if last else ""
+    if p.returncode == 1 and result.startswith("LINT_RESULT: FAIL"):
+        return False, evidence, ("NEXT: lint spec-first-planning fix every FAIL line of "
+                                 "spec_lint.py --unattended %s, then run workflow.py next" % rel)
+    if p.returncode != 0 or not result.startswith("LINT_RESULT: PASS"):
+        return False, evidence, "STOP: human lint unmapped exit=%d %s" % (
+            p.returncode, result or "no LINT_RESULT line")
+    with open(path, encoding="utf-8", errors="replace") as f:
+        missing = requirements_without_where(f.read())
+    if missing:
+        return False, evidence, "NEXT: lint spec-first-planning add [where: ...] to %s" % (
+            missing[0])
+    return True, evidence, None
+
+
+CHECKS = {"work-branch": check_work_branch, "spec": check_spec, "lint": check_lint}
 
 
 def cmd_next(a):

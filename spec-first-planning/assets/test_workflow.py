@@ -23,9 +23,12 @@ def git(root, *args):
                           text=True).stdout.strip()
 
 
+ENV = dict(os.environ, SPEC_LINT_SKILL_ROOTS="")  # no installed-copy staleness in tests
+
+
 def run(root, *args):
     p = subprocess.run([sys.executable, TOOL, *args, "--root", root], capture_output=True,
-                       text=True)
+                       text=True, env=ENV)
     return p.returncode, p.stdout, p.stderr
 
 
@@ -190,6 +193,97 @@ class NextFrameTest(Repo):
         code, out, err = run(self.root, "next", "--feature", "nope")
         self.assertEqual(code, 2)
         self.assertEqual(out, "")
+
+
+READY_SPEC = """# Spec: x
+
+## Problem
+Users cannot export rows.
+
+## Users
+- analysts
+
+## Goals
+- export works
+
+## Non-goals
+- PDF
+
+## Constraints
+- B1 [invariant]: No row is lost.
+- T1 [boundary]: Export finishes within 10 s for 10000 rows.
+
+## Required truths
+- RT1 [SPECIFICATION_READY]: Every row reaches the file. (parent: OUTCOME; maps_to: B1; reqs: R1; confidence: 0.8; check: python3 -m unittest)
+- RT2 [SPECIFICATION_READY]: The writer streams. (parent: RT1; maps_to: T1; reqs: R1; confidence: 0.6; check: python3 -m unittest)
+
+## Requirements
+- R1: The export must include every row. [feature: export-download] [proof: the downloaded CSV lists every seeded row] [parallel-safe] WHERE
+
+## Acceptance criteria
+- R1: run the unit tests, expect exit 0. [cmd: {python} -m unittest]
+
+## Open questions
+
+## Verification
+Verify skill: `.claude/skills/verify-export`
+
+## Tensions
+- TN1 [trade_off]: Streaming vs. atomic write. (between: B1, T1; status: resolved; strategy: Partition)
+
+## Solution options
+- OPT-A: Stream rows to a temp file, rename at end. (complexity: Low; reversibility: TWO_WAY; satisfies: RT1, RT2)
+- OPT-B: Build in memory, then write. (complexity: Medium; reversibility: TWO_WAY; satisfies: RT1)
+Recommended: OPT-A — satisfies every RT at the lowest complexity.
+
+## Iterations
+- I1: constrained, tensioned, anchored; chose OPT-A.
+
+## Decisions
+- D1: May the export add a dependency? -> no (source: sweep)
+"""
+
+
+class LintStepTest(Repo):
+    def write_spec(self, text):
+        with open(os.path.join(self.root, "docs", "x.md"), "w") as f:
+            f.write(text)
+
+    def setUp(self):
+        super().setUp()
+        self.init()
+        git(self.root, "switch", "-qc", "feat")
+
+    def test_failing_lint_gives_lint_step(self):
+        self.write_spec("# Spec: x\n\n## Problem\nnone\n")
+        code, line = self.next()
+        self.assertEqual(code, 0)
+        self.assertTrue(line.startswith("NEXT: lint spec-first-planning "), line)
+        self.assertIn("--unattended", line)
+
+    def test_missing_where_names_the_requirement(self):
+        self.write_spec(READY_SPEC.replace(" WHERE", ""))
+        code, line = self.next()
+        self.assertEqual(line, "NEXT: lint spec-first-planning add [where: ...] to R1")
+
+    def test_clean_lint_moves_on(self):
+        self.write_spec(READY_SPEC.replace("WHERE", "[where: export.py]"))
+        code, line = self.next()
+        self.assertTrue(line.startswith("NEXT: verify-loop ") or
+                        line.startswith("STOP: human verify-loop "), line)
+
+    def test_repeated_lint_line_is_no_progress(self):
+        self.write_spec(READY_SPEC.replace(" WHERE", ""))
+        lines = [self.next()[1] for _ in range(3)]
+        self.assertEqual(lines[2], "STOP: human lint no-progress")
+
+    def test_editing_the_spec_is_progress(self):
+        self.write_spec(READY_SPEC.replace(" WHERE", ""))
+        self.next()
+        self.next()
+        self.write_spec(READY_SPEC.replace(" WHERE", "") + "\n")
+        code, line = self.next()
+        self.assertTrue(line.startswith("NEXT: lint"), line)
 
 
 if __name__ == "__main__":
