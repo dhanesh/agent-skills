@@ -18,15 +18,10 @@ def _file(test):
 
 class Result(unittest.TextTestResult):
     def _rec(self, test, outcome):
-        # a hash of the source of the method that runs: a shadowing def or a `return` at the
-        # top of an old body changes it; a line inserted elsewhere, in this file or in a
-        # helper, mixin or decorator file, does not (review 29 F4, diff review 50 #1, #2)
-        fn = getattr(test, getattr(test, "_testMethodName", ""), None)
-        try:
-            import hashlib
-            line = hashlib.sha256(inspect.getsource(inspect.unwrap(fn)).encode()).hexdigest()[:12]
-        except (AttributeError, TypeError, ValueError, OSError):
-            line = None
+        # ids only: an edit that disables or shadows an old test is judged statically on the
+        # protected file's parsed code (protected_tests_dryrun.ast_kept), not by a runtime
+        # source hash, which misses helpers and setUp and breaks on decorators (diff review 51)
+        line = None
         recs.append({"id": test.id(), "file": _file(test), "outcome": outcome, "line": line})
     def addSuccess(self, t): super().addSuccess(t); self._rec(t, "pass")
     def addFailure(self, t, e): super().addFailure(t, e); self._rec(t, "fail")

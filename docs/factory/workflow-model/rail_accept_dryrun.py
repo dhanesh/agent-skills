@@ -134,6 +134,7 @@ CASES = [
     ("diff50 #4 node file throws at import is red", {"a.test.js": "throw new Error('x');\n"}, ["node", "--test"], "STOP: human verify-loop red"),
     ("rev29 F2 setUpClass SkipTest beside a real test", {"test_a.py": PY_T, "test_s.py": SKIPCLS}, U + ["discover"], "ok"),
     ("rev29 F2 setUpModule SkipTest beside a real test", {"test_a.py": PY_T, "test_m.py": "import unittest\ndef setUpModule(): raise unittest.SkipTest('x')\n" + PY_T.replace("class T", "class M")}, U + ["discover"], "ok"),
+    ("rev29 F2 subprocess prints FAILED (failures=1)", {"test_c.py": SUBOUT("FAILED (failures=1)\n")}, U + ["discover"], "ok"),
     ("rev29 F2 subprocess prints OK (skipped=1)", {"test_c.py": SUBOUT("OK (skipped=1)\n")}, U + ["discover"], "ok"),
     ("t1g flat discover", {"test_tally.py": PY_T}, U + ["discover"], "ok"),
     ("package discover", {"tests/__init__.py": "", "tests/test_x.py": PY_T}, U + ["discover"], "ok"),
