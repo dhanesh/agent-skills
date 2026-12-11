@@ -702,8 +702,73 @@ def check_safety_net(ctx):
     return True, digest, None
 
 
+# ---------------------------------------------------------------- security-baseline (R3, R22)
+
+BASELINE = ".security/posture-baseline.json"
+
+
+def check_security_baseline(ctx):
+    """The audit of a clean clone of HEAD (so an uncommitted deletion of a tracked .env
+    cannot hide a finding, and a git-ignored one adds no key) must give exactly the keys
+    of the committed baseline, and no high finding."""
+    root, head = ctx["root"], ctx["head"]
+    tool = sibling("security-posture-audit", "audit_posture.py")
+    runs = sibling_runs()
+    name = "audit-" + head[:12]
+    clones = os.path.join(root, ".skill-contract", "clones")
+    if os.path.isdir(clones):
+        for old in os.listdir(clones):
+            if old.startswith("audit-") and old != name:      # a hint's clone of an older HEAD
+                shutil.rmtree(os.path.join(clones, old), ignore_errors=True)
+    clone = runs.clean_clone(root, head, name)
+    keep = False
+    try:
+        tmp = tempfile.mkdtemp()
+        try:
+            out = os.path.join(tmp, "keys.json")
+            p = run_tool([sys.executable, tool, clone, "--format", "json", "--fail-on", "never",
+                          "--write-baseline", out], root)
+            if p is None:
+                return False, "timeout", "STOP: human security-baseline timeout audit_posture.py"
+            try:
+                with open(out, encoding="utf-8") as f:
+                    keys = json.load(f)["keys"]
+                findings = json.loads(p.stdout)["findings"]
+            except (OSError, ValueError, KeyError, TypeError):
+                return False, "unmapped", ("STOP: human security-baseline unmapped "
+                                           "audit_posture.py exit=%d" % p.returncode)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+        evidence = hashlib.sha256(json.dumps(keys).encode()).hexdigest()
+        committed = None
+        try:
+            with open(os.path.join(clone, BASELINE), encoding="utf-8") as f:
+                doc = json.load(f)
+            if isinstance(doc, dict) and doc.get("version") == 1:
+                committed = doc.get("keys")
+        except (OSError, ValueError):
+            pass
+        if committed is None or sorted(committed) != sorted(keys):
+            keep = True
+            cmd = shlex.join([sys.executable, tool, clone, "--fail-on", "never",
+                              "--write-baseline", BASELINE])
+            return False, evidence, (
+                "NEXT: security-baseline security-posture-audit run `%s` from the repo root "
+                "while the human is present, then commit %s on the work branch"
+                % (cmd, BASELINE))
+        for f in findings:
+            if f.get("severity") == "HIGH":
+                return False, evidence, "STOP: human security-baseline high %s %s" % (
+                    f["check"], f["path"])
+        return True, evidence, None
+    finally:
+        if not keep:
+            shutil.rmtree(clone, ignore_errors=True)
+
+
 CHECKS = {"work-branch": check_work_branch, "spec": check_spec, "lint": check_lint,
-          "verify-loop": check_verify_loop, "safety-net": check_safety_net}
+          "verify-loop": check_verify_loop, "safety-net": check_safety_net,
+          "security-baseline": check_security_baseline}
 
 
 # ---------------------------------------------------------------- human records

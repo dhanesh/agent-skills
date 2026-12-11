@@ -393,6 +393,12 @@ class TestBaseline(TreeCase):
         self._step(rel=".github/workflows/other.yml")
         self.assertEqual(self._run(self.repo, "--baseline", path)[0], 1)
 
+    def test_write_baseline_makes_its_folder(self):
+        out = os.path.join(tempfile.mkdtemp(prefix="spa-base-"), ".security", "b.json")
+        self.addCleanup(shutil.rmtree, os.path.dirname(os.path.dirname(out)), ignore_errors=True)
+        self.assertEqual(self._run(self.repo, "--write-baseline", out)[0], 0)
+        self.assertTrue(os.path.isfile(out))
+
     def test_an_unreadable_baseline_exits_2(self):
         self.write("bad.json", "{")
         self.assertEqual(self._run(self.repo, "--baseline", os.path.join(self.repo, "bad.json"))[0], 2)

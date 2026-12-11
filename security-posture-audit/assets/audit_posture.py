@@ -402,6 +402,9 @@ def baseline_key(f):
 
 def write_baseline(path, findings):
     doc = {"version": 1, "keys": sorted(baseline_key(f) for f in findings)}
+    parent = os.path.dirname(path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)     # .security/ does not exist on a first run
     with open(path, "w", encoding="utf-8") as fh:
         json.dump(doc, fh, indent=1, sort_keys=True)
         fh.write("\n")

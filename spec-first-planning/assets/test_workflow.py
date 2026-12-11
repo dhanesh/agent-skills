@@ -5,6 +5,7 @@ Spec: docs/factory/2026-12-10-workflow-file-spec.md, R1, R2, R3 (step list), R5.
 Stdlib only, offline: each test builds a throwaway git repo."""
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -645,6 +646,84 @@ class SafetyNetTest(RailBase):
         self.assertEqual(self.set_rail("node", "--test", stack="node")[0], 0)
         code, line = self.next()
         self.assertEqual(line, "STOP: human safety-net rank-and-report jest")
+
+
+class SecurityBaselineTest(RailBase):
+    """R3 security-baseline: the audit of a clean clone of HEAD, exactly as the committed
+    .security/posture-baseline.json keys say, with no high finding."""
+
+    def setUp(self):
+        super().setUp()
+        self.write("pyproject.toml", "[project]\nname = 'x'\n")
+        self.write("test_tally.py", UT_TEST)
+        self.write("SECURITY.md", "Report issues privately.\n")
+        self.commit()
+
+    def at_baseline(self):
+        code, line = self.next()
+        self.assertTrue(line.startswith("NEXT: security-baseline security-posture-audit "), line)
+        return line
+
+    def follow(self, line):
+        cmd = line.split("`")[1]
+        p = subprocess.run(cmd, shell=True, cwd=self.root, capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        git(self.root, "add", ".security/posture-baseline.json")
+        git(self.root, "commit", "-qm", "baseline")    # the baseline only, as the hint says
+
+    def test_no_baseline_gives_the_step_with_a_clean_clone(self):
+        line = self.at_baseline()
+        self.assertIn("--write-baseline .security/posture-baseline.json", line)
+        clone = shlex.split(line.split("`")[1])[2]
+        self.assertTrue(clone.startswith(os.path.join(os.path.realpath(self.root), ".skill-contract", "clones")) or
+                        clone.startswith(os.path.join(self.root, ".skill-contract", "clones")), clone)
+        self.assertTrue(os.path.isdir(clone), clone)
+
+    def test_following_the_hint_verbatim_passes(self):
+        self.write(".gitignore", ".env\n")
+        self.commit()
+        self.write(".env", "A=1\n")                    # git-ignored: not in the clone
+        self.follow(self.at_baseline())
+        code, line = self.next()
+        self.assertFalse(line.startswith("NEXT: security-baseline") or
+                         line.startswith("STOP: human security-baseline"), line)
+        self.assertEqual(os.listdir(os.path.join(self.root, ".skill-contract", "clones")), [],
+                         "a passing check leaves no clone behind")
+
+    def test_a_key_the_baseline_lacks_repeats_the_step(self):
+        self.follow(self.at_baseline())
+        self.write("requirements.txt", "pyyaml\n")      # a new medium finding
+        self.commit()
+        self.at_baseline()
+
+    def test_a_key_the_tree_lacks_repeats_the_step(self):
+        self.write("requirements.txt", "pyyaml\n")
+        self.commit()
+        self.follow(self.at_baseline())
+        git(self.root, "rm", "-q", "requirements.txt")
+        self.commit()
+        self.at_baseline()
+
+    def test_a_high_finding_stops(self):
+        self.write(".env", "A=1\n")
+        self.commit()
+        self.follow(self.at_baseline())
+        code, line = self.next()
+        self.assertEqual(line, "STOP: human security-baseline high credential-file .env")
+
+    def test_an_uncommitted_deletion_does_not_hide_a_finding(self):
+        self.write(".env", "A=1\n")
+        self.commit()
+        os.remove(os.path.join(self.root, ".env"))
+        self.follow(self.at_baseline())
+        code, line = self.next()
+        self.assertEqual(line, "STOP: human security-baseline high credential-file .env")
+
+    def test_no_change_three_times_is_no_progress(self):
+        self.at_baseline()
+        self.at_baseline()
+        code, line = self.next()
+        self.assertEqual(line, "STOP: human security-baseline no-progress")
 
 
 if __name__ == "__main__":
