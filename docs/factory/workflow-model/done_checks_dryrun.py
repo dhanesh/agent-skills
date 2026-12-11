@@ -45,7 +45,9 @@ def check(st, work_branch, pr=None, grant_live=False):
         return remote_line(st, grant_live)
     if pr is None:
         return "NEXT: retarget gh pr edit --base <default>"
-    if pr.get("baseRefName") != "main" or section(st) not in (pr.get("body") or ""):
+    # retarget is judged only while the PR is open (spec R3): a body or base the host or a
+    # human edits after the merge must not send a merged run back (review 27 F2)
+    if pr.get("state") == "OPEN" and (pr.get("baseRefName") != "main" or section(st) not in (pr.get("body") or "")):
         return "NEXT: retarget gh pr edit --base main --body-file <conductor body + how-to-run section>"
     if pr.get("state") == "OPEN" and pr.get("headRefOid") != integ.get("head"):
         return "STOP: human head-moved (the PR head is not the integration head)"
@@ -155,6 +157,8 @@ cases.append(("open, head moved", mk(["proven"], finished=F(pushed=True, pr=True
               {"state": "OPEN", "baseRefName": "main", "headRefOid": "c" * 40, "body": "conductor body\n" + SECTION}, "STOP: human head-moved"))
 cases.append(("pr closed", mk(["proven"], finished=F(pushed=True, pr=True)),
               {"state": "CLOSED", "baseRefName": "main", "headRefOid": H, "body": "conductor body\n" + SECTION}, "STOP: human pr-closed"))
+cases.append(("merged, body edited after (rev27 F2)", mk(["proven"], finished=F(pushed=True, pr=True)),
+              {"state": "MERGED", "baseRefName": "main", "headRefOid": H, "body": "edited"}, "DONE"))
 cases.append(("retargeted, marker only", mk(["proven"], finished=F(pushed=True, pr=True)),
               {"state": "OPEN", "baseRefName": "main", "headRefOid": H, "body": MARK}, "NEXT: retarget"))
 cases.append(("old branch gate, then fixed, one failure", mk(["proven"], finished=F(), events=[

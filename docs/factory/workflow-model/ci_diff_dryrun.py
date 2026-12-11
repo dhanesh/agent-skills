@@ -41,8 +41,8 @@ def proposed(root, default_branches):
     if b is None or b.returncode != 0:
         return None
     bounds = [l.split()[1] for l in b.stdout.decode().splitlines() if l.startswith("-")]
-    def blob(rev, path):
-        r = C._git(root, "rev-parse", "-q", "--verify", "%s:%s" % (rev, path))
+    def blob(rev, path):  # mode and object id: a chmod on a CI script is a change (review 27 F3)
+        r = C._git(root, "ls-tree", "--full-tree", rev, "--", path)
         return r.stdout.strip() if r is not None and r.returncode == 0 else None
     return {p for p in cand if not bounds or all(blob("HEAD", p) != blob(x, p) for x in bounds)}
 
@@ -110,6 +110,12 @@ def case_revert_ci_edit():
     return w, {"b.py"}
 
 
+def case_chmod_ci():                                                       # must stay closed
+    t, o, w = setup(); commit(w, CI); g(w, "push", "-q", "origin", "main"); g(w, "switch", "-qc", "feat/x")
+    g(w, "update-index", "--chmod=+x", CI); g(w, "commit", "-qm", "chmod"); commit(w, "b.py")
+    return w, {CI, "b.py"}
+
+
 def case_branch_deletes_ci():                                              # must stay closed
     t, o, w = setup(); g(w, "push", "-q", "origin", "main:master"); commit(w, CI); g(w, "push", "-q", "origin", "main")
     g(w, "switch", "-qc", "feat/x"); g(w, "rm", "-q", CI); g(w, "commit", "-qm", "del"); commit(w, "b.py")
@@ -151,7 +157,7 @@ def case_no_origin():
 
 
 CASES = [case_stale_origin_master, case_stale_local_main, case_gitflow, case_gitflow_head_unset,
-         case_add_then_remove_ci, case_revert_ci_edit, case_branch_deletes_ci, case_unpushed_local_ci,
+         case_add_then_remove_ci, case_revert_ci_edit, case_chmod_ci, case_branch_deletes_ci, case_unpushed_local_ci,
          case_branch_adds_ci, case_merge_brings_origin_ci, case_merge_resolution_edits_ci, case_no_origin]
 
 bad = 0

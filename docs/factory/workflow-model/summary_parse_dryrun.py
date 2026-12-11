@@ -1,4 +1,8 @@
-"""Design prototype (not shipped, not run by the gate) of workflow.py's verify-loop summary
+"""SUPERSEDED (iteration 34): history only. rail_accept_dryrun.py and id_harness_dryrun.py hold
+the current verify-loop rules (last summary line, harness count). Kept so earlier iteration lines
+stay traceable; do not review against it.
+
+Design prototype (not shipped, not run by the gate) of workflow.py's verify-loop summary
 table (spec R3), run on real runner output captured in runner_outputs/.
 Each row says whether its count already excludes skipped tests."""
 import os, re, sys

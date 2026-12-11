@@ -13,9 +13,10 @@ Run: python3 detached_run_dryrun.py  ->  DRY_RESULT: PASS
 import hashlib, json, os, signal, subprocess, sys, tempfile, threading, time
 
 STALE_S = 3.0
+TOOL_VERSION = "proto-1"  # part of the run key: a capture from another tool version is never read
 RUNNER = r'''
 import json, os, subprocess, sys, threading, time
-cap, hb, timeout, argv = sys.argv[1], sys.argv[2], float(sys.argv[3]), sys.argv[4:]
+cap, hb, timeout, argv = sys.argv[1], sys.argv[2], float(sys.argv[3]), sys.argv[5:]  # argv[4]: run key
 stop = threading.Event()
 def beat():
     while not stop.is_set():
@@ -27,14 +28,18 @@ try:
     rec = {"argv": argv, "exit": p.returncode, "secs": round(time.time() - t, 2)}
 except subprocess.TimeoutExpired:
     rec = {"argv": argv, "exit": None, "timeout": True}
-open(cap + ".tmp", "w").write(json.dumps(rec)); os.replace(cap + ".tmp", cap)
+with open(cap + ".tmp", "w") as f:          # review 27 F5: a write error (ENOSPC) raises here,
+    f.write(json.dumps(rec)); f.flush(); os.fsync(f.fileno())   # before any replace
+os.replace(cap + ".tmp", cap)
 stop.set()
 '''
 
 
 def paths(work, commit, argv):
-    k = hashlib.sha256(json.dumps([commit, argv]).encode()).hexdigest()[:16]
-    return {n: os.path.join(work, "%s.%s" % (k, n)) for n in ("cap", "run", "hb", "lost")}
+    k = hashlib.sha256(json.dumps([TOOL_VERSION, commit, argv]).encode()).hexdigest()[:16]
+    d = {n: os.path.join(work, "%s.%s" % (k, n)) for n in ("cap", "run", "hb", "lost")}
+    d["key"] = "wfrun-" + k
+    return d
 
 
 def start(P, argv, run_timeout):
@@ -43,11 +48,35 @@ def start(P, argv, run_timeout):
     except FileExistsError:
         return False
     open(P["hb"], "w").close()                                          # fresh heartbeat
-    p = subprocess.Popen([sys.executable, "-c", RUNNER, P["cap"], P["hb"], str(run_timeout), *argv],
+    p = subprocess.Popen([sys.executable, "-c", RUNNER, P["cap"], P["hb"], str(run_timeout), P["key"], *argv],
                          start_new_session=True, stdin=subprocess.DEVNULL,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     os.write(fd, str(p.pid).encode()); os.close(fd)
     return True
+
+
+def stop_old(P):
+    """Review 27 F4: before a restart, kill the old runner's process group, but only when that
+    pid's command line still carries this run's key (a reused pid is someone else)."""
+    try:
+        pid = int(open(P["run"]).read() or 0)
+    except (OSError, ValueError):
+        return
+    r = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True)
+    if pid > 1 and P["key"] in r.stdout:
+        try:
+            os.killpg(pid, signal.SIGKILL)
+        except OSError:
+            pass
+
+
+def read_cap(P):
+    """The capture, or None when it is empty, unreadable or lacks its fields (a lost run)."""
+    try:
+        rec = json.load(open(P["cap"]))
+        return rec if "exit" in rec or rec.get("timeout") else None
+    except (OSError, ValueError):
+        return None
 
 
 def next_step(work, commit, argv, wait_s, run_timeout):
@@ -55,14 +84,22 @@ def next_step(work, commit, argv, wait_s, run_timeout):
     end = time.time() + wait_s
     while True:
         if os.path.exists(P["cap"]):
-            rec = json.load(open(P["cap"]))
-            return "TIMEOUT" if rec.get("timeout") else "DONE exit=%s" % rec["exit"]
-        if not os.path.exists(P["run"]):
-            start(P, argv, run_timeout)
-        elif os.path.exists(P["hb"]) and time.time() - os.path.getmtime(P["hb"]) > STALE_S:
+            rec = read_cap(P)
+            if rec is not None:
+                return "TIMEOUT" if rec.get("timeout") else "DONE exit=%s" % rec["exit"]
+            lost = True                                                 # a bad capture is a lost run
+        elif not os.path.exists(P["run"]):
+            start(P, argv, run_timeout); lost = False
+        else:
+            beat = P["hb"] if os.path.exists(P["hb"]) else P["run"]     # no heartbeat: the run file's age
+            lost = time.time() - os.path.getmtime(beat) > STALE_S
+        if lost:
             if os.path.exists(P["lost"]):
                 return "STOP: human verify-loop run-lost"
-            open(P["lost"], "w").close(); os.remove(P["run"])           # start it once more
+            open(P["lost"], "w").close(); stop_old(P)
+            for n in ("run", "cap", "hb"):
+                if os.path.exists(P[n]):
+                    os.remove(P[n])
             continue
         if time.time() >= end:
             return "WAIT pid=%s" % open(P["run"]).read()
@@ -99,6 +136,18 @@ if __name__ == "__main__":
     open(P["run"], "w").write("1"); open(P["hb"], "w").close(); os.utime(P["hb"], (0, 0))
     check("recycled pid: heartbeat age decides", next_step(w, "c1", hang, 0.3, 60), "WAIT pid=")
     check("  and it is a fresh run, not pid 1", str(next_step(w, "c1", hang, 0.1, 60) != "WAIT pid=1"), "True")
+    # 4b. an empty capture (a write lost to a full disk) is a lost run, not a crash
+    w = tempfile.mkdtemp(); P = paths(w, "c1", rail); open(P["cap"], "w").close()
+    check("empty capture: restarted, no crash", next_step(w, "c1", rail, 0.2, 60), "WAIT")
+    # 4c. a run file with no heartbeat ages out instead of WAITing for ever
+    w = tempfile.mkdtemp(); P = paths(w, "c1", hang); open(P["run"], "w").write("999999"); os.utime(P["run"], (0, 0))
+    check("run file without heartbeat: restarted", next_step(w, "c1", hang, 0.2, 60), "WAIT")
+    # 4d. a paused runner restarted after a stale heartbeat is killed, not left racing
+    w = tempfile.mkdtemp(); P = paths(w, "c1", hang)
+    next_step(w, "c1", hang, 0.3, 60); old = int(open(P["run"]).read()); os.killpg(old, signal.SIGSTOP)
+    time.sleep(STALE_S + 0.5); next_step(w, "c1", hang, 0.3, 60); time.sleep(0.3)
+    gone = subprocess.run(["ps", "-o", "stat=", "-p", str(old)], capture_output=True, text=True).stdout.strip()
+    check("paused runner killed on restart", str(gone in ("", "Z", "Z+")), "True")
     # 5. two racing calls start one run
     w = tempfile.mkdtemp(); out = []
     ts = [threading.Thread(target=lambda: out.append(next_step(w, "c1", rail, 0.3, 60))) for _ in range(2)]

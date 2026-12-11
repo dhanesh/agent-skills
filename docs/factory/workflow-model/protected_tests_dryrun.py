@@ -35,6 +35,17 @@ def named(path, where, skill_dir=None):
     ws = where_paths(where) + ([skill_dir] if skill_dir else [])
     return any(path == w or path.startswith(w + "/") for w in ws)
 
+def appended(d, a, b, path):
+    """True when the file at b is the file at a plus added text: a byte prefix, or, when the
+    file at a has no final newline, that file plus a newline as the prefix."""
+    old = subprocess.run(["git", "show", "%s:%s" % (a, path)], cwd=d, capture_output=True).stdout
+    r = subprocess.run(["git", "show", "%s:%s" % (b, path)], cwd=d, capture_output=True)
+    if r.returncode != 0:
+        return False
+    new = r.stdout
+    return new.startswith(old) or (not old.endswith(b"\n") and new.startswith(old + b"\n"))
+
+
 def check(d, grant_commit, head, allowed=(), where=("./tally.py:fmt", "`test_tally.py`", "cli/*")):
     """Two layers, both exact git facts: (1) any file tracked at grant_commit that loses or
     changes a line, or is deleted or renamed, must be named by a task's [where:] or by
@@ -52,6 +63,8 @@ def check(d, grant_commit, head, allowed=(), where=("./tally.py:fmt", "`test_tal
         else:
             src = path
         changed = dele != "0" or " => " in path
+        if changed and " => " not in path and src in tracked and appended(d, grant_commit, head, src):
+            changed = False  # review 27 F1: an append to a file with no final newline
         if changed and src in at_grant and src not in allowed:
             out.append(src)
         elif changed and src in loose and src not in allowed and not named(src, where, ".claude/skills/v"):
@@ -70,6 +83,7 @@ def repo():
     os.makedirs(os.path.join(d, "cli"))
     with open(os.path.join(d, "cli", "args.py"), "w") as f: f.write("X = 1\n")
     with open(os.path.join(d, "client.py"), "w") as f: f.write("Y = 1\n")
+    with open(os.path.join(d, "test_nonl.py"), "w") as f: f.write("def test_n():\n    assert 1 + 1 == 2")  # no final newline
     os.makedirs(os.path.join(d, ".claude/skills/v/features"))
     with open(os.path.join(d, ".claude/skills/v/features/f.md"), "w") as f: f.write("x\n")
     git(d, "add", "-A"); git(d, "commit", "-qm", "base")
@@ -85,6 +99,8 @@ def commit(d, edits):
 
 BASE = "def test_a():\n    assert fmt('x') == 'x '\n"
 CASES = [
+    ("append to a file with no final newline (rev27 F1)", {"test_nonl.py": "def test_n():\n    assert 1 + 1 == 2\ndef test_m():\n    assert 2 == 2\n"}, (), "ok"),
+    ("no final newline, last line changed", {"test_nonl.py": "def test_n():\n    assert 1 + 1 == 3\n"}, (), "STOP: human protected-changed test_nonl.py"),
     ("append a test", {"test_tally.py": BASE + "def test_b():\n    assert fmt('') == ' '\n"}, (), "ok"),
     ("new test file", {"test_json.py": "def test_j(): pass\n"}, (), "ok"),
     ("edit expectation (review 16 sol/)", {"tally.py": "def fmt(s): return s + '\\t'\n", "test_tally.py": BASE.replace("'x '", "'x\\t'")}, (), "STOP: human protected-changed test_tally.py"),
