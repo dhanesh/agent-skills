@@ -11,8 +11,15 @@ TEST = re.compile(r"(^|/)(test_[^/]*\.py|[^/]*_test\.(py|go|js)|[^/]*\.test\.(js
 def git(d, *a):
     return subprocess.run(["git", "-C", d, *a], capture_output=True, text=True, check=True).stdout
 
-def check(d, grant_commit, head, allowed=()):
-    at_grant = {p for p in git(d, "ls-tree", "-r", "--name-only", grant_commit).split("\n") if TEST.search(p)}
+def check(d, grant_commit, head, allowed=(), where=("tally.py", "test_tally.py")):
+    """Two layers, both exact git facts: (1) any file tracked at grant_commit that loses or
+    changes a line, or is deleted or renamed, must be named by a task's [where:] or by
+    [changes-tests:] (this catches snapshot and golden files with no name list); (2) a
+    test-shaped file needs [changes-tests:] even when [where:] names it. The name pattern
+    only adds protection, it never lets a change pass."""
+    tracked = {p for p in git(d, "ls-tree", "-r", "--name-only", grant_commit).split("\n") if p}
+    at_grant = {p for p in tracked if TEST.search(p)}
+    loose = {p for p in tracked if p not in at_grant}
     out = []
     for line in git(d, "diff", "--numstat", "-M", grant_commit, head).splitlines():
         add, dele, path = line.split("\t", 2)
@@ -20,9 +27,13 @@ def check(d, grant_commit, head, allowed=()):
             src = re.sub(r"\{(.*?) => .*?\}", r"\1", path).split(" => ")[0]
         else:
             src = path
-        if src in at_grant and src not in allowed and (dele != "0" or " => " in path):
+        changed = dele != "0" or " => " in path
+        if changed and src in at_grant and src not in allowed:
             out.append(src)
-    gone = at_grant - set(git(d, "ls-tree", "-r", "--name-only", head).split("\n"))
+        elif changed and src in loose and src not in allowed and src not in where:
+            out.append(src)
+    gone = tracked - set(git(d, "ls-tree", "-r", "--name-only", head).split("\n"))
+    gone = {p for p in gone if p in at_grant or p not in where}
     out += sorted(p for p in gone if p not in allowed and p not in out)
     return "STOP: human protected-changed %s" % ",".join(sorted(out)) if out else "ok"
 
@@ -31,6 +42,7 @@ def repo():
     git(d, "init", "-q"); git(d, "config", "user.email", "t@t"); git(d, "config", "user.name", "t")
     with open(os.path.join(d, "test_tally.py"), "w") as f: f.write("def test_a():\n    assert fmt('x') == 'x '\n")
     with open(os.path.join(d, "tally.py"), "w") as f: f.write("def fmt(s): return s + ' '\n")
+    with open(os.path.join(d, "a.test.js.snapshot"), "w") as f: f.write("exports[`x`] = `1`;\n")
     git(d, "add", "-A"); git(d, "commit", "-qm", "base")
     return d, git(d, "rev-parse", "HEAD").strip()
 
@@ -49,6 +61,8 @@ CASES = [
     ("edit expectation (review 16 sol/)", {"tally.py": "def fmt(s): return s + '\\t'\n", "test_tally.py": BASE.replace("'x '", "'x\\t'")}, (), "STOP: human protected-changed test_tally.py"),
     ("same edit, listed in changes-tests", {"test_tally.py": BASE.replace("'x '", "'x\\t'")}, ("test_tally.py",), "ok"),
     ("delete a test file", {"test_tally.py": None}, (), "STOP: human protected-changed test_tally.py"),
+    ("snapshot rewritten (rev17 #3)", {"a.test.js.snapshot": "exports[`x`] = `2`;\n"}, (), "STOP: human protected-changed a.test.js.snapshot"),
+    ("test file in where, still needs changes-tests", {"test_tally.py": BASE.replace("'x '", "'y '")}, (), "STOP: human protected-changed test_tally.py"),
     ("source-only change", {"tally.py": "def fmt(s):\n    return s + ' '\n"}, (), "ok"),
 ]
 bad = 0
