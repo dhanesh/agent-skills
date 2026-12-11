@@ -56,16 +56,43 @@ def planted(path, text):
     g = re.search(r"^if __name__ == .__main__.:", text, re.M)
     return (text[:g.start()] + PLANT_PY + "\n" + text[g.start():]) if g else text + "\n\n" + PLANT_PY
 
-FILTERS = ("-k", "-f", "--failfast", "--test-name-pattern", "--test-only")
+# An accepted argv grammar, not a denylist (iteration 31's lesson; review 28 found
+# --test-skip-pattern and --test-shard past a filter list). Anything else is `rail-flag`.
+UT_DISCOVER_VALUE = {"-s", "--start-directory", "-p", "--pattern", "-t", "--top-level-directory"}
+UT_PLAIN = {"-v", "--verbose", "-q", "--quiet", "-b", "--buffer", "--locals"}
+
+
+def rail_flag(kind, argv):
+    """The first token outside the grammar, or None.
+    unittest: `-m unittest [plain flags] [discover [value options] | module ...]`;
+    node: `node --test [path or glob ...]` with no flag after `--test`."""
+    if kind == "node":
+        return next((t for t in argv[2:] if t.startswith("-")), None)
+    rest, i = argv[3:], 0
+    while i < len(rest) and rest[i] in UT_PLAIN:
+        i += 1
+    if i < len(rest) and rest[i] == "discover":
+        i += 1
+        while i < len(rest):
+            t = rest[i]
+            if t in UT_PLAIN:
+                i += 1
+            elif t in UT_DISCOVER_VALUE and i + 1 < len(rest):
+                i += 2
+            elif t.startswith("-"):
+                return t
+            else:
+                i += 1          # positional start dir / pattern / top dir
+        return None
+    return next((t for t in rest[i:] if t.startswith("-") and t not in UT_PLAIN), None)
 
 def check(clone, argv):
     kind = runner(argv)
     if not kind:
         return "STOP: human verify-loop compound-rail (record a direct rail: workflow.py set-rail -- <runner argv>)"
-    # review 28 F5: a filter narrows what the rail proves and hides the plant
-    for t in argv[1:]:
-        if t in FILTERS or any(t.startswith(f + "=") for f in FILTERS if f.startswith("--")):
-            return "STOP: human verify-loop rail-filter %s (record the rail without it)" % t.split("=")[0]
+    bad = rail_flag(kind, argv)
+    if bad:
+        return "STOP: human verify-loop rail-flag %s (record the rail without it)" % bad
     rc0, out0 = run(clone, argv)
     base = counts(out0)
     if len(base) != 1:
@@ -100,9 +127,13 @@ CASES = [
     ("sh -c rail", {"test_tally.py": PY_T}, ["sh", "-c", "python3 -m unittest || true"], "STOP: human verify-loop compound-rail"),
     ("no tests", {"x.py": ""}, U + ["discover"], "STOP: human verify-loop zero-tests"),
     ("all skipped", {"test_tally.py": PY_T.replace("def test_a", "@unittest.skip('s')\n    def test_a")}, U + ["discover"], "STOP: human verify-loop zero-tests"),
-    ("unittest -k filter (rev28 F5)", {"test_tally.py": PY_T}, U + ["discover", "-k", "json"], "STOP: human verify-loop rail-filter -k"),
-    ("unittest failfast (rev28 F5)", {"test_tally.py": PY_T}, U + ["discover", "-f"], "STOP: human verify-loop rail-filter -f"),
-    ("node name pattern (rev28 F5)", {"a.test.js": JS_T}, ["node", "--test", "--test-name-pattern=json"], "STOP: human verify-loop rail-filter --test-name-pattern"),
+    ("unittest -k filter (rev28 F5)", {"test_tally.py": PY_T}, U + ["discover", "-k", "json"], "STOP: human verify-loop rail-flag -k"),
+    ("unittest failfast (rev28 F5)", {"test_tally.py": PY_T}, U + ["discover", "-f"], "STOP: human verify-loop rail-flag -f"),
+    ("node name pattern (rev28 F5)", {"a.test.js": JS_T}, ["node", "--test", "--test-name-pattern=json"], "STOP: human verify-loop rail-flag --test-name-pattern=json"),
+    ("node skip pattern (rev28, grammar)", {"a.test.js": JS_T}, ["node", "--test", "--test-skip-pattern=x"], "STOP: human verify-loop rail-flag --test-skip-pattern=x"),
+    ("node shard (rev28, grammar)", {"a.test.js": JS_T}, ["node", "--test", "--test-shard=1/2"], "STOP: human verify-loop rail-flag --test-shard=1/2"),
+    ("unittest discover -s . -v accepted", {"test_tally.py": PY_T}, U + ["discover", "-s", ".", "-v"], "ok"),
+    ("node reporter flag (grammar)", {"a.test.js": JS_T}, ["node", "--test", "--test-reporter=spec"], "STOP: human verify-loop rail-flag --test-reporter=spec"),
     ("versioned interpreter (rev22 #3)", {"test_tally.py": PY_T}, ["python3.15"] + U[1:] + ["discover"], "STOP: human verify-loop compound-rail"),
     ("subprocess prints a summary", {"test_tally.py": "import unittest, subprocess, sys\nclass T(unittest.TestCase):\n    def test_a(self): subprocess.run([sys.executable, '-c', 'import sys; sys.stderr.write(\"Ran 1 test in 0.0s\\n\")'])\n"}, U + ["discover"], "ok"),
     ("setUpModule error", {"test_tally.py": "import unittest\ndef setUpModule(): raise RuntimeError('x')\n" + PY_T.split("\n", 1)[1]}, U + ["discover"], "STOP: human verify-loop red"),

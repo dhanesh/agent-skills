@@ -26,4 +26,24 @@ All of these happen before the grant, with the human present, and each names its
 |---|---|---|
 | `compound-rail` | a rail of `make test`, `npm test`, `tox` or similar | `workflow.py set-rail --by <name> -- <direct runner argv>` |
 | `unsupported-runner` | pytest, jest, vitest, go, cargo | build the feature without a grant |
+| `rail-flag` | a recorded rail with a flag outside the accepted grammar (`-k`, `-f`, `--test-name-pattern`, `--test-shard` and others) | record the rail without the flag with `set-rail` |
+| `no-rail` | a stack with units and no test command after verifier-installer has run once | `set-rail` |
 | `nested-dependencies` | a monorepo subfolder with its own `node_modules` | build the feature without a grant |
+
+## Attack ledger
+
+A pass's zero counts only for what it attacked. A pass that repeats the previous pass's
+prompt with no new target is the one that can end the loop. Each row says what has been
+attacked on real tools, and what is still open.
+
+| Area | Attacked by | Still open |
+|---|---|---|
+| verify-loop rail grammar, harness ids, plant | reviews 21-28 | `-p` patterns that exclude the plant file |
+| safety-net | reviews 20-28 | none known |
+| security-baseline | review 25 (trees) | `--write-baseline` and `--baseline` (R22, not built) |
+| CI rule (`ci_diff_dryrun.py`) | reviews 26-28 | shallow clones (scope proposal) |
+| detached runs (`detached_run_dryrun.py`) | reviews 26-28 | real machine sleep |
+| conductor and the `no-commits` re-run | reviews 22, 27, 28 | the re-run with the evidence gate on |
+| finish: protected files and test ids | reviews 16-28 | none known |
+| R8, R19 and R27 read in full | none | all |
+| grant, push, retarget, merge on real tools | read only so far | all (needs workflow.py, write_grant changes and the gh shim's `pr edit`) |
