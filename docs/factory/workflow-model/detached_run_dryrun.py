@@ -81,11 +81,12 @@ def boot_id():
 
 
 def _read_boot_id():
-    """This boot's identity: macOS kern.boottime, Linux boot_id. The monotonic clock restarts
+    """This boot's identity: macOS kern.bootsessionuuid, Linux boot_id, by absolute path
+    so a call under cron's short PATH reads the same id (diff review 47 #1). The monotonic clock restarts
     at boot, so a stamp from another boot cannot be compared (diff review 45 #3)."""
     # kern.bootsessionuuid, not kern.boottime: a per-boot UUID the calendar clock cannot change
     # (diff review 46 #3); read once per `next` call, not on every poll
-    for cmd in (["sysctl", "-n", "kern.bootsessionuuid"], ["cat", "/proc/sys/kernel/random/boot_id"]):
+    for cmd in (["/usr/sbin/sysctl", "-n", "kern.bootsessionuuid"], ["/bin/cat", "/proc/sys/kernel/random/boot_id"]):
         try:
             r = subprocess.run(cmd, capture_output=True, text=True)
             if r.returncode == 0 and r.stdout.strip():
@@ -104,7 +105,8 @@ def stale(P, mtime):
         seen_mtime, seen_at, seen_boot = json.load(open(P["seen"]))
     except (OSError, ValueError):
         seen_mtime, seen_at, seen_boot = None, None, boot
-    if seen_at is not None and (seen_boot != boot or seen_at > now):
+    # an unknown id on either side is not a mismatch; the clock check still catches a reboot
+    if seen_at is not None and ((seen_boot and boot and seen_boot != boot) or seen_at > now):
         return True                     # stamped in another boot: the runner died with it
     if seen_mtime != mtime or seen_at is None:
         json.dump([mtime, now, boot], open(P["seen"], "w"))
@@ -204,6 +206,19 @@ if __name__ == "__main__":
     json.dump([os.path.getmtime(P["hb"]), time.monotonic() - 1, "an earlier boot"], open(P["seen"], "w"))
     got = next_step(w, "c1", hang, 0.5, 60)
     check("stamp from an earlier boot: restarted", str(got.startswith("WAIT pid=") and got != "WAIT pid=999999"), "True")
+    # 4g. no boot id on either side, stamp ahead of the clock (a reboot): lost by the clock check
+    w = tempfile.mkdtemp(); P = paths(w, "c1", hang)
+    open(P["run"], "w").write("999999"); open(P["hb"], "w").close()
+    json.dump([os.path.getmtime(P["hb"]), time.monotonic() + 1000, None], open(P["seen"], "w"))
+    got = next_step(w, "c1", hang, 0.5, 60)
+    check("stamp ahead of the clock: restarted", str(got.startswith("WAIT pid=") and got != "WAIT pid=999999"), "True")
+    # 4h. a stamp with an unknown boot id and a sane time is not a mismatch (cron PATH case)
+    w = tempfile.mkdtemp(); P = paths(w, "c1", hang)
+    next_step(w, "c1", hang, 0.3, 60); first = open(P["run"]).read()
+    m, t, _ = json.load(open(P["seen"])) if os.path.exists(P["seen"]) else (os.path.getmtime(P["hb"]), time.monotonic(), None)
+    json.dump([os.path.getmtime(P["hb"]), time.monotonic(), None], open(P["seen"], "w"))
+    next_step(w, "c1", hang, 0.1, 60)
+    check("unknown boot id is not a new boot", str(open(P["run"]).read() == first), "True")
     # 5. two racing calls start one run
     w = tempfile.mkdtemp(); out = []
     ts = [threading.Thread(target=lambda: out.append(next_step(w, "c1", rail, 0.3, 60))) for _ in range(2)]
