@@ -31,7 +31,20 @@ def proposed(root, default_branches):
                "--no-renames", "-c", "HEAD", *(["--not"] + refs if refs else []), "--")
     if d is None or d.returncode != 0:
         return None
-    return {p.strip("\n") for p in d.stdout.decode("utf-8", "surrogateescape").split("\0") if p.strip("\n")}
+    cand = {p.strip("\n") for p in d.stdout.decode("utf-8", "surrogateescape").split("\0") if p.strip("\n")}
+    if not refs:
+        return cand
+    # Review 26 F1: history keeps a path the tree no longer changes (added then removed, or
+    # reverted). Keep a candidate only when its content at HEAD differs from its content at
+    # every boundary commit (a commit origin has that is a parent of a commit it lacks).
+    b = C._git(root, "log", "--boundary", "--format=%m %H", "HEAD", "--not", *refs)
+    if b is None or b.returncode != 0:
+        return None
+    bounds = [l.split()[1] for l in b.stdout.decode().splitlines() if l.startswith("-")]
+    def blob(rev, path):
+        r = C._git(root, "rev-parse", "-q", "--verify", "%s:%s" % (rev, path))
+        return r.stdout.strip() if r is not None and r.returncode == 0 else None
+    return {p for p in cand if not bounds or all(blob("HEAD", p) != blob(x, p) for x in bounds)}
 
 
 def g(cwd, *a):
@@ -72,10 +85,35 @@ def case_stale_local_main():
     return w, {"b.py"}                                                     # local main stale
 
 
-def case_gitflow():
+def case_gitflow():                                                        # origin/HEAD -> develop
     t, o, w = setup(); g(w, "switch", "-qc", "develop"); commit(w, CI)
+    g(w, "push", "-q", "origin", "develop"); g(w, "remote", "set-head", "origin", "develop")
+    g(w, "switch", "-qc", "feat/x"); commit(w, "b.py")
+    return w, {"b.py"}
+
+
+def case_gitflow_head_unset():                                             # default resolves to main:
+    t, o, w = setup(); g(w, "switch", "-qc", "develop"); commit(w, CI)     # a PR into main carries
     g(w, "push", "-q", "origin", "develop"); g(w, "switch", "-qc", "feat/x"); commit(w, "b.py")
-    return w, {"b.py"}                                                     # origin/main behind
+    return w, {CI, "b.py"}                                                 # develop's CI: ask is right
+
+
+def case_add_then_remove_ci():                                             # review 26 F1
+    t, o, w = setup(); g(w, "switch", "-qc", "feat/x"); commit(w, CI)
+    g(w, "rm", "-q", CI); g(w, "commit", "-qm", "rm ci"); commit(w, "b.py")
+    return w, {"b.py"}
+
+
+def case_revert_ci_edit():
+    t, o, w = setup(); commit(w, CI); g(w, "push", "-q", "origin", "main")
+    g(w, "switch", "-qc", "feat/x"); commit(w, CI, "edit\n"); g(w, "revert", "--no-edit", "HEAD"); commit(w, "b.py")
+    return w, {"b.py"}
+
+
+def case_branch_deletes_ci():                                              # must stay closed
+    t, o, w = setup(); g(w, "push", "-q", "origin", "main:master"); commit(w, CI); g(w, "push", "-q", "origin", "main")
+    g(w, "switch", "-qc", "feat/x"); g(w, "rm", "-q", CI); g(w, "commit", "-qm", "del"); commit(w, "b.py")
+    return w, {CI, "b.py"}
 
 
 def case_unpushed_local_ci():                                              # must stay closed
@@ -112,13 +150,15 @@ def case_no_origin():
     return t, {CI, "b.py"}
 
 
-CASES = [case_stale_origin_master, case_stale_local_main, case_gitflow, case_unpushed_local_ci,
+CASES = [case_stale_origin_master, case_stale_local_main, case_gitflow, case_gitflow_head_unset,
+         case_add_then_remove_ci, case_revert_ci_edit, case_branch_deletes_ci, case_unpushed_local_ci,
          case_branch_adds_ci, case_merge_brings_origin_ci, case_merge_resolution_edits_ci, case_no_origin]
 
 bad = 0
 for c in CASES:
     w, want = c()
-    old, new = C.changed_since_default(w, DEFAULTS), proposed(w, DEFAULTS)
+    d = C.detect_default_branches(w)
+    old, new = C.changed_since_default(w, d), proposed(w, d)
     ok = new == want
     bad += not ok
     print("%-4s %-34s want=%s new=%s old=%s" % ("ok" if ok else "FAIL", c.__name__[5:], sorted(want), sorted(new or []), sorted(old or [])))
