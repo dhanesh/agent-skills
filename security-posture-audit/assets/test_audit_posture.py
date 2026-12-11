@@ -312,5 +312,93 @@ class TestOutputAndExitCodes(TreeCase):
         self.assertEqual(rc, 2)
 
 
+class TestBaseline(TreeCase):
+    """R22: non-regular files and state folders are skipped; a baseline of
+    (check, path, sha256 of the evidence) keys makes only new findings count."""
+
+    def _run(self, *argv):
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = audit_posture.main(list(argv))
+        return rc, buf.getvalue()
+
+    def _step(self, rel=".github/workflows/setup.yml", pad=0):
+        self.write(rel, "on: push\n" + "# pad\n" * pad + fixture("workflow_curl_pipe_sh_step.yml"))
+
+    def _baseline(self):
+        path = os.path.join(tempfile.mkdtemp(prefix="spa-base-"), "base.json")
+        self.addCleanup(shutil.rmtree, os.path.dirname(path), ignore_errors=True)
+        rc, _ = self._run(self.repo, "--fail-on", "never", "--write-baseline", path)
+        self.assertEqual(rc, 0)
+        return path
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "no FIFOs on this platform")
+    def test_a_fifo_does_not_hang_the_audit(self):
+        import subprocess
+        os.mkfifo(os.path.join(self.repo, "pipe"))
+        p = subprocess.run([sys.executable, os.path.abspath(audit_posture.__file__),
+                            self.repo, "--fail-on", "never"], capture_output=True, timeout=10)
+        self.assertEqual(p.returncode, 0)
+
+    def test_state_folders_are_skipped(self):
+        for d in (".skill-contract", ".verify-run", ".verify"):
+            self.write(d + "/.env", "A=1\n")
+        self.assertEqual(self.by_check("credential-file"), [])
+
+    def test_write_baseline_holds_keys_only(self):
+        self._step()
+        self.write(".env", "A=1\n")              # a second key, sorted before the first
+        path = self._baseline()
+        with open(path) as fh:
+            text = fh.read()
+        doc = json.loads(text)
+        self.assertEqual(sorted(doc), ["keys", "version"])
+        self.assertEqual(doc["version"], 1)
+        self.assertEqual(doc["keys"], sorted(doc["keys"]))
+        for key in doc["keys"]:
+            self.assertEqual(len(key), 3)
+            self.assertRegex(key[2], r"^[0-9a-f]{64}$")
+        self.assertNotIn("get.invalid", text, "the baseline holds no evidence text")
+        self.assertIn(["workflow-curl-pipe-sh", ".github/workflows/setup.yml"],
+                      [k[:2] for k in doc["keys"]])
+
+    def test_only_the_baseline_finding_passes(self):
+        self._step()
+        path = self._baseline()
+        self.assertEqual(self._run(self.repo, "--baseline", path)[0], 0)
+        self.assertEqual(self._run(self.repo)[0], 1, "without the baseline it still fails")
+
+    def test_a_new_high_finding_fails(self):
+        self._step()
+        path = self._baseline()
+        self.write(".env", "A=1\n")
+        self.assertEqual(self._run(self.repo, "--baseline", path)[0], 1)
+
+    def test_a_moved_finding_is_not_new(self):
+        self._step()
+        path = self._baseline()
+        self._step(pad=5)
+        self.assertEqual(self._run(self.repo, "--baseline", path)[0], 0)
+
+    def test_a_second_finding_in_the_same_file_is_new(self):
+        self._step()
+        path = self._baseline()
+        with open(os.path.join(self.repo, ".github/workflows/setup.yml"), "a") as fh:
+            fh.write(fixture("workflow_curl_pipe_sh_step.yml"))
+        self.assertEqual(self._run(self.repo, "--baseline", path)[0], 1)
+
+    def test_the_same_finding_in_another_file_is_new(self):
+        self._step()
+        path = self._baseline()
+        self._step(rel=".github/workflows/other.yml")
+        self.assertEqual(self._run(self.repo, "--baseline", path)[0], 1)
+
+    def test_an_unreadable_baseline_exits_2(self):
+        self.write("bad.json", "{")
+        self.assertEqual(self._run(self.repo, "--baseline", os.path.join(self.repo, "bad.json"))[0], 2)
+        self.write("bad2.json", json.dumps({"version": 2, "keys": []}))
+        self.assertEqual(self._run(self.repo, "--baseline", os.path.join(self.repo, "bad2.json"))[0], 2)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

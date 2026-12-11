@@ -25,7 +25,10 @@ import json
 import os
 import re
 import stat
+import hashlib
+import stat
 import sys
+from collections import Counter
 
 SEVERITIES = ("HIGH", "MEDIUM", "LOW", "INFO")
 SEV_RANK = {s: i for i, s in enumerate(SEVERITIES)}  # 0 = most severe
@@ -34,6 +37,9 @@ SKIP_DIRS = {
     ".git", ".hg", ".svn", "node_modules", "vendor", "vendored", "third_party",
     ".venv", "venv", "__pycache__", ".tox", ".mypy_cache", ".pytest_cache",
     "dist", "build", ".next", "target",
+    # git-ignored state folders that skills write during a run (forge's evidence
+    # recorder writes after the baseline); a finding there is not the repo's posture
+    ".skill-contract", ".verify-run", ".verify",
 }
 
 MAX_FILE_BYTES = 1_000_000  # content checks skip larger files (modes/names still checked)
@@ -335,7 +341,13 @@ def audit(repo, extra_skip=(), max_bytes=MAX_FILE_BYTES):
         dirnames[:] = sorted(d for d in dirnames if d not in skip)
         for fn in sorted(filenames):
             ab = os.path.join(dirpath, fn)
-            if os.path.islink(ab):
+            try:
+                st = os.lstat(ab)
+            except OSError:
+                continue
+            # only regular files: a link is not followed, and opening a FIFO or a
+            # device blocks the audit for ever
+            if not stat.S_ISREG(st.st_mode):
                 continue
             rel = os.path.relpath(ab, repo).replace(os.sep, "/")
             files.append((rel, ab, fn))
@@ -383,6 +395,49 @@ def audit(repo, extra_skip=(), max_bytes=MAX_FILE_BYTES):
     return findings
 
 
+def baseline_key(f):
+    """(check, path, sha256 of the evidence): a finding whose line moves keeps its key."""
+    return [f["check"], f["path"], hashlib.sha256(f["evidence"].encode("utf-8")).hexdigest()]
+
+
+def write_baseline(path, findings):
+    doc = {"version": 1, "keys": sorted(baseline_key(f) for f in findings)}
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(doc, fh, indent=1, sort_keys=True)
+        fh.write("\n")
+
+
+def read_baseline(path):
+    """The baseline keys as a Counter, or None when the file is not a version-1 baseline."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            doc = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(doc, dict) or doc.get("version") != 1 or not isinstance(doc.get("keys"), list):
+        return None
+    keys = Counter()
+    for k in doc["keys"]:
+        if not (isinstance(k, list) and len(k) == 3 and all(isinstance(x, str) for x in k)):
+            return None
+        keys[tuple(k)] += 1
+    return keys
+
+
+def new_findings(findings, keys):
+    """The findings the baseline lacks. Keys count: a second finding with the same key
+    in the same file is new."""
+    left = Counter(keys)
+    out = []
+    for f in findings:
+        k = tuple(baseline_key(f))
+        if left[k] > 0:
+            left[k] -= 1
+        else:
+            out.append(f)
+    return out
+
+
 def summarize(findings):
     counts = {s: 0 for s in SEVERITIES}
     for f in findings:
@@ -419,6 +474,11 @@ def main(argv=None):
                         help="lowest severity that makes the exit code 1 (default: high)")
     parser.add_argument("--skip-dir", action="append", default=[],
                         help="extra directory name to skip (repeatable), e.g. a vendored tree")
+    parser.add_argument("--write-baseline", metavar="FILE", dest="write_baseline",
+                        help="write the findings' (check, path, sha256 of the evidence) keys "
+                             "to FILE, with no evidence text")
+    parser.add_argument("--baseline", metavar="FILE",
+                        help="count toward --fail-on only the findings whose key FILE lacks")
     try:
         args = parser.parse_args(argv)
     except SystemExit as exc:
@@ -429,6 +489,19 @@ def main(argv=None):
         return 2
 
     findings = audit(args.repo, extra_skip=args.skip_dir)
+    counted = findings
+    if args.baseline:
+        keys = read_baseline(args.baseline)
+        if keys is None:
+            print("error: not a version-1 baseline: %s" % args.baseline, file=sys.stderr)
+            return 2
+        counted = new_findings(findings, keys)
+    if args.write_baseline:
+        try:
+            write_baseline(args.write_baseline, findings)
+        except OSError as exc:
+            print("error: cannot write baseline: %s" % exc, file=sys.stderr)
+            return 2
 
     if args.format == "json":
         doc = {
@@ -444,7 +517,7 @@ def main(argv=None):
     if args.fail_on == "never":
         return 0
     threshold = {"high": 0, "medium": 1, "low": 2, "info": 3}[args.fail_on]
-    if any(SEV_RANK[f["severity"]] <= threshold for f in findings):
+    if any(SEV_RANK[f["severity"]] <= threshold for f in counted):
         return 1
     return 0
 
