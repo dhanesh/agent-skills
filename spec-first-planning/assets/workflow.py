@@ -744,8 +744,11 @@ def check_security_baseline(ctx):
         try:
             with open(os.path.join(clone, BASELINE), encoding="utf-8") as f:
                 doc = json.load(f)
-            if isinstance(doc, dict) and doc.get("version") == 1:
-                committed = doc.get("keys")
+            if (isinstance(doc, dict) and doc.get("version") == 1
+                    and isinstance(doc.get("keys"), list)
+                    and all(isinstance(k, list) and len(k) == 3
+                            and all(isinstance(x, str) for x in k) for k in doc["keys"])):
+                committed = doc["keys"]
         except (OSError, ValueError):
             pass
         if committed is None or sorted(committed) != sorted(keys):
@@ -766,9 +769,162 @@ def check_security_baseline(ctx):
             shutil.rmtree(clone, ignore_errors=True)
 
 
+# ---------------------------------------------------------------- plan (R3)
+
+TASK_PLAN_KIND = "https://github.com/dhanesh/agent-skills/skill-contract/task-plan/v1"
+AUDIT_ARGV = ["{python}", "{skill_dir:security-posture-audit}/assets/audit_posture.py", ".",
+              "--baseline", BASELINE, "--fail-on", "high"]
+COMPOUND = {"make", "npm", "npx", "yarn", "pnpm", "tox", "nox"}
+RUNNERS = (["{python}", "-m", "unittest"], ["node", "--test"])
+
+
+def planned(argv):
+    """A rail as a plan command writes it: a leading python3 or python becomes {python}."""
+    argv = list(argv)
+    if argv and argv[0] in ("python3", "python"):
+        argv[0] = "{python}"
+    return argv
+
+
+def show(argv):
+    return " ".join(a if re.fullmatch(r"[\w@%+=:,./{}-]+", a) else shlex.quote(a)
+                    for a in argv)
+
+
+def find_plan(root, spec_rel):
+    """The newest task-plan envelope whose subject digest matches the spec file now; None
+    when there is none (an envelope of an older spec text is stale)."""
+    with open(os.path.join(root, spec_rel), "rb") as f:
+        digest = hashlib.sha256(f.read()).hexdigest()
+    folder = os.path.join(root, ".skill-contract", "envelopes")
+    best = None
+    for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+        path = os.path.join(folder, name)
+        try:
+            with open(path, encoding="utf-8") as f:
+                env = json.load(f)
+            if env.get("predicateType") != TASK_PLAN_KIND:
+                continue
+            if not any(s.get("name") == spec_rel and s.get("digest", {}).get("sha256") == digest
+                       for s in env.get("subject", [])):
+                continue
+            key = (env["predicate"].get("generatedAtTime", ""), name)
+        except (OSError, ValueError, AttributeError, KeyError, TypeError):
+            continue
+        if best is None or key > best[0]:
+            best = (key, path, env)
+    return (best[1], best[2]) if best else (None, None)
+
+
+def shell_command(argv):
+    cc = sibling_module("spec-first-planning", "contract_check.py", "_wf_contract_check")
+    if not argv:
+        return False
+    if argv[0] in cc.SHELLS:
+        return True
+    return argv[0] in cc.LAUNCHERS and any(a in cc.SHELLS for a in argv[1:])
+
+
+def earlier_run_branches(root):
+    out = set()
+    runs = os.path.join(root, ".skill-contract", "runs")
+    for name in os.listdir(runs) if os.path.isdir(runs) else []:
+        try:
+            with open(os.path.join(runs, name, "state.json"), encoding="utf-8") as f:
+                out.add(json.load(f)["run_branch"])
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return out
+
+
+def branch_exists(root, branch):
+    """(exists, problem): the branch locally, as a remote-tracking ref, or on origin."""
+    for ref in ("refs/heads/" + branch, "refs/remotes/origin/" + branch):
+        if git(root, "rev-parse", "--verify", "--quiet", ref, check=False).returncode == 0:
+            return True, None
+    if git(root, "remote", "get-url", "origin", check=False).returncode != 0:
+        return False, None
+    try:
+        p = subprocess.run(["git", "-C", root, "ls-remote", "--heads", "origin", branch],
+                           capture_output=True, text=True, timeout=TOOL_TIMEOUT,
+                           stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        return False, "timeout git ls-remote origin"
+    if p.returncode != 0:
+        return False, "unmapped git ls-remote exit=%d" % p.returncode
+    return bool(p.stdout.strip()), None
+
+
+def plan_hint(ctx, spec_rel):
+    rails = [planned(a) for _, a in sorted(ctx.get("rails", {}).items())]
+    cmds = ["[cmd: %s]" % show(a) for a in rails + [AUDIT_ARGV]]
+    return ("NEXT: plan spec-first-planning run spec_to_tasks.py %s --envelope . after the last "
+            "requirement of the spec carries these acceptance criteria, one [cmd:] each: %s; "
+            "a test [cmd:] is the rail, not a single test filter; add [changes-tests: <path>] "
+            "for each net test the change must edit" % (spec_rel, " ".join(cmds)))
+
+
+def check_plan(ctx):
+    root, wf = ctx["root"], ctx["wf"]
+    spec_rel = wf["spec"]
+    path, env = find_plan(root, spec_rel)
+    if path is None:
+        return False, "no-plan", plan_hint(ctx, spec_rel)
+    with open(path, "rb") as f:
+        evidence = hashlib.sha256(f.read()).hexdigest()
+    cc = sibling_module("spec-first-planning", "contract_check.py", "_wf_contract_check")
+    report = cc.check_envelope(path, root=root)
+    if report["violations"] or report["stale"]:
+        first = (report["violations"] or report["stale"])[0]
+        return False, evidence, "STOP: human plan check-envelope %s" % str(first).split("\n")[0]
+    payload = env["predicate"]["payload"]
+    errs = sibling_module("spec-first-planning", "spec_to_tasks.py",
+                          "_wf_spec_to_tasks").payload_errors(payload)
+    if errs:
+        return False, evidence, "STOP: human plan check-envelope %s" % errs[0]
+    parse = sibling_module("factory-conductor", "conductor.py", "_wf_conductor")._where_paths
+    rails = {k: planned(v) for k, v in ctx.get("rails", {}).items()}
+    commands = []
+    for t in payload["tasks"]:
+        if not t.get("where") or not parse(t["where"]):
+            return False, evidence, "STOP: human plan no-where %s" % t["id"]
+        if "." in parse(t["where"]):
+            return False, evidence, "STOP: human plan where-root %s" % t["id"]
+        for step in t.get("verify", []):
+            argv = step.get("command") or []
+            if shell_command(argv):
+                return False, evidence, "STOP: human plan shell-command %s" % t["id"]
+            if argv and argv[0] in COMPOUND:
+                return False, evidence, "STOP: human plan compound-command %s" % t["id"]
+            commands.append(argv)
+            for rail in rails.values():
+                runner = next((r for r in RUNNERS if rail[:len(r)] == r), None)
+                if runner and argv[:len(runner)] == runner and argv != rail:
+                    return False, evidence, (
+                        'NEXT: plan spec-first-planning rail-mismatch %s "%s": edit that '
+                        "acceptance criterion's [cmd:] hint in the spec to the recorded rail "
+                        "[cmd: %s], then re-run spec_to_tasks.py"
+                        % (t["id"], step.get("text", "")[:80], show(rail)))
+    if any(r not in commands for r in rails.values()) or AUDIT_ARGV not in commands:
+        return False, evidence, plan_hint(ctx, spec_rel)
+    branch = "factory/%s" % re.sub(r"[^a-z0-9]+", "-", (payload.get("title") or "").lower()).strip("-")
+    if branch == "factory/":
+        branch = "factory/plan"
+    if branch in earlier_run_branches(root):
+        return False, evidence, "NEXT: plan spec-first-planning retitle the spec"
+    exists, problem = branch_exists(root, branch)
+    if problem:
+        return False, evidence, "STOP: human plan %s" % problem
+    if exists:
+        return False, evidence, "STOP: human plan run-branch-exists"
+    ctx["plan"] = {"path": os.path.relpath(path, root), "id": env["predicate"].get("id"),
+                   "run_branch": branch}
+    return True, evidence, None
+
+
 CHECKS = {"work-branch": check_work_branch, "spec": check_spec, "lint": check_lint,
           "verify-loop": check_verify_loop, "safety-net": check_safety_net,
-          "security-baseline": check_security_baseline}
+          "security-baseline": check_security_baseline, "plan": check_plan}
 
 
 # ---------------------------------------------------------------- human records
@@ -827,6 +983,10 @@ def cmd_next(a):
             ok, evidence, line = check(ctx)
         except Missing as e:
             ok, evidence, line = False, "missing", "STOP: human %s checker-missing %s" % (sid, e)
+        except Exception as e:        # R2: one line always, never a traceback and no line
+            ok, evidence = False, "crash"
+            line = "STOP: human %s unmapped %s: %s" % (sid, type(e).__name__,
+                                                       str(e).splitlines()[0][:120] if str(e) else "")
         if ok:
             if sid == "work-branch" and not ident.get("work_branch"):
                 ident["work_branch"] = ctx["branch"]

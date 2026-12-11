@@ -13,6 +13,7 @@ import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+SKILLS = os.path.dirname(os.path.dirname(HERE))
 TOOL = os.path.join(HERE, "workflow.py")
 
 STEPS = ["work-branch", "spec", "lint", "verify-loop", "safety-net", "security-baseline",
@@ -719,11 +720,235 @@ class SecurityBaselineTest(RailBase):
         code, line = self.next()
         self.assertEqual(line, "STOP: human security-baseline high credential-file .env")
 
+    def test_a_malformed_baseline_gives_the_step(self):
+        self.write(".security/posture-baseline.json", json.dumps({"version": 1, "keys": [1, "a"]}))
+        self.commit()
+        self.at_baseline()
+
     def test_no_change_three_times_is_no_progress(self):
         self.at_baseline()
         self.at_baseline()
         code, line = self.next()
         self.assertEqual(line, "STOP: human security-baseline no-progress")
+
+
+AUDIT_CMD = ("{python} {skill_dir:security-posture-audit}/assets/audit_posture.py . "
+             "--baseline .security/posture-baseline.json --fail-on high")
+RAIL_CMD = "{python} -m unittest discover"
+AUDIT_TOOL = os.path.join(SKILLS, "security-posture-audit", "assets", "audit_posture.py")
+
+
+class PlanBase(RailBase):
+    """A repo past security-baseline: a green rail, a netted unit, a committed baseline."""
+
+    def setUp(self):
+        super().setUp()
+        self.write("pyproject.toml", "[project]\nname = 'x'\n")
+        self.write("test_tally.py", UT_TEST)
+        self.write("SECURITY.md", "Report issues privately.\n")
+        self.commit()
+        self.baseline()
+
+    def baseline(self):
+        subprocess.run([sys.executable, AUDIT_TOOL, self.root, "--fail-on", "never",
+                        "--write-baseline", os.path.join(self.root, ".security",
+                                                         "posture-baseline.json")],
+                       check=True, capture_output=True)
+        self.commit()
+
+    def spec(self, *cmds, where="[where: tally.py]", title="x"):
+        crit = "".join("- R1: check %d passes, expect exit 0. [cmd: %s]\n" % (i + 1, c)
+                       for i, c in enumerate(cmds))
+        text = READY_SPEC.replace("WHERE", where).replace("# Spec: x", "# Spec: " + title)
+        text = text.replace("- R1: run the unit tests, expect exit 0. [cmd: {python} -m unittest]\n",
+                            crit)
+        self.write("docs/x.md", text)
+        self.commit()
+
+    def derive(self):
+        p = subprocess.run([sys.executable, os.path.join(HERE, "spec_to_tasks.py"), "docs/x.md",
+                            "--envelope", "."], cwd=self.root, capture_output=True, text=True,
+                           env=ENV)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        return p.stdout.strip().splitlines()[-1].split("ENVELOPE: ")[1]
+
+    def past_plan(self, line):
+        for earlier in ("NEXT: plan", "STOP: human plan", "NEXT: security-baseline",
+                        "STOP: human security-baseline", "NEXT: safety-net",
+                        "STOP: human safety-net", "NEXT: verify-loop", "WAIT:"):
+            self.assertFalse(line.startswith(earlier), line)
+
+
+class PlanStepTest(PlanBase):
+    def test_no_plan_gives_the_plan_step_with_both_commands(self):
+        code, line = self.next()
+        self.assertTrue(line.startswith("NEXT: plan spec-first-planning "), line)
+        self.assertIn("spec_to_tasks.py docs/x.md --envelope .", line)
+        self.assertIn("[cmd: %s]" % RAIL_CMD, line)
+        self.assertIn("[cmd: %s]" % AUDIT_CMD, line)
+        self.assertIn("one [cmd:] each", line)
+        self.assertIn("[changes-tests: <path>]", line)
+
+    def test_a_plan_with_the_rail_and_the_audit_passes(self):
+        self.spec(RAIL_CMD, AUDIT_CMD)
+        self.derive()
+        code, line = self.next()
+        self.past_plan(line)
+
+    def test_a_plan_of_an_older_spec_text_is_stale(self):
+        self.spec(RAIL_CMD, AUDIT_CMD)
+        self.derive()
+        with open(os.path.join(self.root, "docs/x.md"), "a") as f:
+            f.write("\n")
+        self.commit()
+        code, line = self.next()
+        self.assertTrue(line.startswith("NEXT: plan spec-first-planning "), line)
+
+    def test_a_narrowed_test_command_is_rail_mismatch(self):
+        self.spec("{python} -m unittest test_tally", AUDIT_CMD)
+        self.derive()
+        code, line = self.next()
+        self.assertTrue(line.startswith('NEXT: plan spec-first-planning rail-mismatch T1 '
+                                        '"check 1 passes, expect exit 0.": '), line)
+        self.assertIn("[cmd: %s]" % RAIL_CMD, line)
+        self.assertIn("re-run spec_to_tasks.py", line)
+
+    def test_a_missing_audit_command_gives_the_plan_step(self):
+        self.spec(RAIL_CMD)
+        self.derive()
+        code, line = self.next()
+        self.assertTrue(line.startswith("NEXT: plan spec-first-planning "), line)
+        self.assertIn("[cmd: %s]" % AUDIT_CMD, line)
+
+    def test_a_missing_rail_command_gives_the_plan_step(self):
+        self.spec(AUDIT_CMD)
+        self.derive()
+        code, line = self.next()
+        self.assertTrue(line.startswith("NEXT: plan spec-first-planning "), line)
+        self.assertNotIn("rail-mismatch", line)
+
+    def test_a_shell_command_stops(self):
+        for cmd in ("sh -c true", "env FOO=1 bash -c true"):
+            self.spec(RAIL_CMD, AUDIT_CMD, cmd)
+            self.derive()
+            code, line = self.next()
+            self.assertEqual(line, "STOP: human plan shell-command T1", cmd)
+
+    def test_a_launcher_without_a_shell_is_not_a_shell_command(self):
+        self.spec(RAIL_CMD, AUDIT_CMD, "env FOO=1 git status")
+        self.derive()
+        code, line = self.next()
+        self.past_plan(line)
+
+    def test_a_compound_command_stops(self):
+        self.spec(RAIL_CMD, AUDIT_CMD, "make check")
+        self.derive()
+        code, line = self.next()
+        self.assertEqual(line, "STOP: human plan compound-command T1")
+
+    def test_a_where_of_the_whole_tree_stops(self):
+        self.spec(RAIL_CMD, AUDIT_CMD, where="[where: tally.py, *.py]")
+        self.derive()
+        code, line = self.next()
+        self.assertEqual(line, "STOP: human plan where-root T1")
+
+    def test_a_task_with_no_where_stops(self):
+        self.spec(RAIL_CMD, AUDIT_CMD)
+        path = self.derive()
+        with open(path) as f:
+            env = json.load(f)
+        del env["predicate"]["payload"]["tasks"][0]["where"]
+        os.remove(path)
+        sys.path.insert(0, HERE)
+        import contract_check
+        contract_check.write_envelope(self.root, env)
+        code, line = self.next()
+        self.assertEqual(line, "STOP: human plan no-where T1")
+
+    def test_an_existing_run_branch_stops(self):
+        self.spec(RAIL_CMD, AUDIT_CMD)
+        self.derive()
+        git(self.root, "branch", "factory/x")
+        code, line = self.next()
+        self.assertEqual(line, "STOP: human plan run-branch-exists")
+
+    def test_a_run_branch_on_origin_stops(self):
+        self.spec(RAIL_CMD, AUDIT_CMD)
+        self.derive()
+        origin = tempfile.mkdtemp()
+        git(origin, "init", "-q", "--bare")
+        git(self.root, "remote", "add", "origin", origin)
+        git(self.root, "push", "-q", "origin", "HEAD:refs/heads/factory/x")
+        git(self.root, "update-ref", "-d", "refs/remotes/origin/factory/x")  # only on origin
+        code, line = self.next()
+        self.assertEqual(line, "STOP: human plan run-branch-exists")
+
+    def test_an_earlier_runs_slug_asks_for_a_new_title(self):
+        self.spec(RAIL_CMD, AUDIT_CMD)
+        self.derive()
+        git(self.root, "branch", "factory/x")
+        run_dir = os.path.join(self.root, ".skill-contract", "runs", "r1")
+        os.makedirs(run_dir)
+        with open(os.path.join(run_dir, "state.json"), "w") as f:
+            json.dump({"run_branch": "factory/x"}, f)
+        code, line = self.next()
+        self.assertEqual(line, "NEXT: plan spec-first-planning retitle the spec")
+
+    def test_a_null_payload_stops(self):
+        self.spec(RAIL_CMD, AUDIT_CMD)
+        path = self.derive()
+        with open(path) as f:
+            env = json.load(f)
+        env["predicate"]["payload"] = None
+        with open(path, "w") as f:
+            json.dump(env, f)
+        code, line = self.next()
+        self.assertTrue(line.startswith("STOP: human plan "), line)
+
+    def test_the_newest_envelope_of_the_spec_text_counts(self):
+        self.spec(RAIL_CMD, AUDIT_CMD)
+        path = self.derive()
+        with open(path) as f:
+            env = json.load(f)
+        env["predicate"]["payload"]["tasks"][0]["verify"][0]["command"] = [
+            "{python}", "-m", "unittest", "test_tally"]
+        env["predicate"]["generatedAtTime"] = "2099-01-01T00:00:00Z"
+        newer = os.path.join(os.path.dirname(path), "task-plan-v1-20990101T000000Z-aaaaaa.json")
+        with open(newer, "w") as f:
+            json.dump(env, f)
+        code, line = self.next()
+        self.assertIn("rail-mismatch", line)
+
+    def test_an_invalid_envelope_stops(self):
+        self.spec(RAIL_CMD, AUDIT_CMD)
+        path = self.derive()
+        with open(path) as f:
+            env = json.load(f)
+        env["predicate"]["payload"]["tasks"] = "none"
+        with open(path, "w") as f:
+            json.dump(env, f)
+        code, line = self.next()
+        self.assertTrue(line.startswith("STOP: human plan check-envelope "), line)
+
+
+class CrashGuardTest(SafetyNetTest.__mro__[1]):
+    """R2: a check that raises still prints one STOP line, never a traceback alone."""
+
+    def test_a_corrupt_observation_prints_one_stop_line(self):
+        self.write("pyproject.toml", "[project]\nname = 'x'\n")
+        self.write("tally.py", TALLY_FG)
+        self.write("test_tally.py", UT_TEST)
+        self.commit()
+        self.next()
+        with open(self.wf_path()) as f:
+            wf = json.load(f)
+        wf["observations"]["net_last"] = "corrupt"
+        with open(self.wf_path(), "w") as f:
+            json.dump(wf, f)
+        self.write("x.txt", "x")
+        self.commit()
+        code, line = self.next()
+        self.assertTrue(line.startswith("STOP: human safety-net unmapped TypeError"), line)
 
 
 if __name__ == "__main__":
