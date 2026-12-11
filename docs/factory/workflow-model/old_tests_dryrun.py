@@ -15,20 +15,20 @@ import id_harness_dryrun as H                       # its own cases run on impor
 from protected_tests_dryrun import TEST, git        # the same test-file pattern
 
 
-def old_test_files(d, grant, g, rail):
+def old_test_files(d, grant, g, rail, where=()):
     """The old test files: every file the grant-time listing credits with an id (so
     `tests.py`, `lib-test.js` and `test-lib.js` count, which the name pattern misses), plus
-    every test-pattern file in a folder that holds one (helpers under tests/), never a
-    product file such as `pkg/test_utils.py` in a folder with no credited test (diff
-    review 54 #1, #5). In workflow.py the listing is the grant-time capture (R11)."""
+    every test-pattern file tracked at grant_commit (helpers and data in any folder), except
+    one that no listing credits and a task's `[where:]` names (a product module named
+    `test_utils.py`; diff reviews 54 #1, #5 and 55 #2, #3). In workflow.py the listing is
+    the grant-time capture, else a detached listing at grant_commit (R11), over every rail."""
     _, credited, p = H.listing(g, rail)
     credited = set(credited or ())
-    dirs = {os.path.dirname(c) for c in credited}
     tracked = [p for p in git(d, "ls-tree", "-r", "--name-only", grant).split("\n") if p]
-    return credited | {p for p in tracked if TEST.search(p) and os.path.dirname(p) in dirs}
+    return credited | {p for p in tracked if TEST.search(p) and p not in where}
 
 
-def old_tests_tree(d, grant, head, rail, changes_tests=()):
+def old_tests_tree(d, grant, head, rail, changes_tests=(), where=()):
     """A clean clone at the head; every test file the head has but grant_commit does not is
     removed; every test file of grant_commit is checked out from grant_commit, except the
     files `[changes-tests:]` names, which stay as the head has them (a shared helper the
@@ -38,10 +38,13 @@ def old_tests_tree(d, grant, head, rail, changes_tests=()):
     for dst, rev in ((t, head), (g, grant)):
         subprocess.run(["git", "clone", "-q", d, dst], check=True)
         subprocess.run(["git", "-C", dst, "checkout", "-q", rev], check=True)
-    at_grant = old_test_files(d, grant, g, rail)
-    at_head = {p for p in git(d, "ls-tree", "-r", "--name-only", head).split("\n")
-               if p and TEST.search(p) and os.path.dirname(p) in {os.path.dirname(q) for q in at_grant}}
-    for p in sorted(at_head - at_grant):
+    at_grant = old_test_files(d, grant, g, rail, where)
+    # every new test-pattern file goes, in any folder: a new file that patches the product
+    # at import must not reach old tests (diff review 55 #1)
+    at_head = {p for p in git(d, "ls-tree", "-r", "--name-only", head).split("\n") if p and TEST.search(p)}
+    for p in sorted(at_head - at_grant - set(where)):
+        # a new file `[changes-tests:]` names is kept; only a named (id-exempt) old file
+        # can import it, so this never changes a verdict, it only avoids a noisy red
         if p not in changes_tests:
             os.remove(os.path.join(t, p))
     keep = sorted(p for p in at_grant if p not in changes_tests)
@@ -50,8 +53,8 @@ def old_tests_tree(d, grant, head, rail, changes_tests=()):
     return g, t
 
 
-def check(d, grant, head, rail, changes_tests=()):
-    g, t = old_tests_tree(d, grant, head, rail, changes_tests)
+def check(d, grant, head, rail, changes_tests=(), where=()):
+    g, t = old_tests_tree(d, grant, head, rail, changes_tests, where)
     a, _, p = H.listing(g, rail)
     if p: return "STOP: human finish " + p
     b, _, p = H.listing(t, rail)
@@ -120,15 +123,17 @@ CASES = [
     ("node: return in an old it() body", {"lib.js": JS_SRC, "test/a.test.js": JS_OLD}, {"lib.js": "exports.f = () => 2;\n", "test/a.test.js": JS_OLD.replace("{a.strictEqual", "{return;a.strictEqual")}, N, (), "STOP: human finish tests-lost test/a.test.js::0:f"),
     ("diff54 #1 tests.py (Django style) neutered, product broken", {"tally.py": SRC, "tests.py": OLD}, {"tally.py": BROKEN, "tests.py": OLD.replace("    def check(self, v):\n", "    def check(self, v):\n        return\n")}, ["python3", "-m", "unittest", "discover", "-p", "tests.py"], (), "STOP: human finish tests-lost tests.py::tests.T.test_f"),
     ("diff54 #1 node lib-test.js neutered, product broken", {"lib.js": JS_SRC, "lib-test.js": JS_OLD.replace("../lib.js", "./lib.js")}, {"lib.js": "exports.f = () => 2;\n", "lib-test.js": JS_OLD.replace("../lib.js", "./lib.js").replace("{a.strictEqual", "{return;a.strictEqual")}, N, (), "STOP: human finish tests-lost lib-test.js::0:f"),
-    ("diff54 #5 product pkg/test_utils.py gains a function", {"tally.py": SRC, "test_t.py": OLD, "pkg/__init__.py": "", "pkg/test_utils.py": "def u(): return 1\n"}, {"pkg/test_utils.py": "def u(): return 1\ndef v(): return 2\n"}, U, (), "ok"),
+    ("diff55 #3 product test_utils.py named in where, changed and used", {"tally.py": "from test_utils import u\ndef f():\n    return u()\n", "test_utils.py": "def u(): return 1\n", "test_t.py": OLD}, {"test_utils.py": "def u(): return 1\ndef v(): return 1\n", "tally.py": "from test_utils import v\ndef f():\n    return v()\n"}, U, (), "ok", ("test_utils.py", "tally.py")),
+    ("diff55 #1 new patching test file in a new folder", {"tally.py": SRC, "tests/__init__.py": "", "tests/unit/__init__.py": "", "tests/unit/test_x.py": OLD}, {"tally.py": BROKEN, "tests/zz/__init__.py": "", "tests/zz/test_patch.py": "import tally\ntally.f = lambda: 1\n"}, U, (), "STOP: human finish tests-lost"),
+    ("diff55 #2 sibling helper edited to hide a break", {"tally.py": SRC, "tests/__init__.py": "", "tests/helpers/__init__.py": "", "tests/helpers/want.py": "WANT = 1\n", "tests/unit/__init__.py": "", "tests/unit/test_x.py": "import unittest, tally\nfrom tests.helpers.want import WANT\nclass X(unittest.TestCase):\n    def test_x(self): self.assertEqual(tally.f(), WANT)\n"}, {"tally.py": BROKEN, "tests/helpers/want.py": "WANT = 2\n"}, U, (), "STOP: human finish tests-lost"),
     ("diff54 #6 changes-tests file loses an id", PY, {"tally.py": BROKEN, "test_t.py": OLD.replace("def test_f", "def test_f2")}, U, ("test_t.py",), "ok"),
-    ("diff54 #6 new named helper the old test needs is kept", {"tally.py": SRC, "test_t.py": OLD.replace("import unittest, tally", "import unittest, tally\ntry:\n    import test_helper\nexcept ImportError:\n    test_helper = None")}, {"test_helper.py": "X = 1\n", "test_t.py": OLD.replace("import unittest, tally", "import unittest, tally\ntry:\n    import test_helper\nexcept ImportError:\n    test_helper = None").replace("        self.check(result)", "        self.check(result)\n        assert test_helper is None or test_helper.X == 1")}, U, ("test_helper.py",), "ok"),
+    ("diff54 #6 new named helper the old test needs is kept", {"tally.py": SRC, "test_t.py": OLD.replace("import unittest, tally", "import unittest, tally\ntry:\n    import test_helper\nexcept ImportError:\n    test_helper = None")}, {"test_helper.py": "X = 1\n", "test_t.py": OLD.replace("import unittest, tally", "import unittest, tally, test_helper").replace("def test_f", "def test_g")}, U, ("test_helper.py", "test_t.py"), "ok"),
     ("diff54 #6 old setUpModule fails on new code", {"tally.py": SRC, "test_m.py": "import unittest, tally\ndef setUpModule():\n    assert tally.f() == 1\nclass M(unittest.TestCase):\n    def test_a(self): pass\n"}, {"tally.py": BROKEN}, U, (), "STOP: human finish tests-lost test_m.py::test_m.M.test_a"),
     ("node: it() added inside the file", {"lib.js": JS_SRC, "test/a.test.js": JS_OLD}, {"test/a.test.js": JS_OLD + "test('g',()=>{});\n"}, N, (), "ok"),
 ]
 bad = 0
-for name, base, edits, rail, ct, want in CASES:
+for name, base, edits, rail, ct, want, *wh in CASES:
     d, g = repo(base); h = commit(d, edits)
-    got = check(d, g, h, rail, ct); ok = got.startswith(want); bad += not ok
+    got = check(d, g, h, rail, ct, tuple(wh[0]) if wh else ()); ok = got.startswith(want); bad += not ok
     print("%s %-48s %s" % ("ok  " if ok else "FAIL", name, got))
 print("DRY_RESULT:", "PASS" if not bad else "FAIL %d" % bad)
