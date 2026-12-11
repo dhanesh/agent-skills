@@ -70,17 +70,32 @@ def stop_old(P):
             pass
 
 
+def boot_id():
+    """This boot's identity: macOS kern.boottime, Linux boot_id. The monotonic clock restarts
+    at boot, so a stamp from another boot cannot be compared (diff review 45 #3)."""
+    for cmd in (["sysctl", "-n", "kern.boottime"], ["cat", "/proc/sys/kernel/random/boot_id"]):
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True)
+            if r.returncode == 0 and r.stdout.strip():
+                return r.stdout.strip()
+        except OSError:
+            pass
+    return None
+
+
 def stale(P, mtime):
     """Review 28 F2: never compare the heartbeat with the wall clock (a wake from sleep or an
     NTP step makes a live runner look dead). Record when, on the monotonic clock, this mtime
     was first seen; stale only when the same mtime is still there STALE_S later."""
-    now = time.monotonic()
+    now, boot = time.monotonic(), boot_id()
     try:
-        seen_mtime, seen_at = json.load(open(P["seen"]))
+        seen_mtime, seen_at, seen_boot = json.load(open(P["seen"]))
     except (OSError, ValueError):
-        seen_mtime, seen_at = None, None
-    if seen_mtime != mtime or seen_at is None or seen_at > now:   # new beat, or a reboot
-        json.dump([mtime, now], open(P["seen"], "w"))
+        seen_mtime, seen_at, seen_boot = None, None, boot
+    if seen_at is not None and (seen_boot != boot or seen_at > now):
+        return True                     # stamped in another boot: the runner died with it
+    if seen_mtime != mtime or seen_at is None:
+        json.dump([mtime, now, boot], open(P["seen"], "w"))
         return False
     return now - seen_at > STALE_S
 
@@ -170,6 +185,12 @@ if __name__ == "__main__":
     os.utime(P["hb"], (time.time() - 3600, time.time() - 3600))
     next_step(w, "c1", hang, 0.1, 60); time.sleep(1.5); next_step(w, "c1", hang, 0.1, 60)
     check("clock step: live runner kept", str(open(P["run"]).read() == first and not os.path.exists(P["lost"])), "True")
+    # 4f. a stamp from an earlier boot (monotonic clock restarted) is lost at once, not WAIT for ever
+    w = tempfile.mkdtemp(); P = paths(w, "c1", hang)
+    open(P["run"], "w").write("999999"); open(P["hb"], "w").close()
+    json.dump([os.path.getmtime(P["hb"]), 500000.0, "an earlier boot"], open(P["seen"], "w"))
+    got = next_step(w, "c1", hang, 0.5, 60)
+    check("stamp from an earlier boot: restarted", str(got.startswith("WAIT pid=") and got != "WAIT pid=999999"), "True")
     # 5. two racing calls start one run
     w = tempfile.mkdtemp(); out = []
     ts = [threading.Thread(target=lambda: out.append(next_step(w, "c1", rail, 0.3, 60))) for _ in range(2)]

@@ -8,10 +8,12 @@ Run: python3 offdefault_git_dryrun.py  ->  DRY_RESULT: PASS
 """
 import os, subprocess, sys, tempfile
 
-def g(cwd, *a):
-    return subprocess.run(["git", *a], cwd=cwd, capture_output=True, text=True,
-                          env={**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@x",
-                               "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@x"})
+def g(cwd, *a, date=None):
+    env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@x",
+           "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@x"}
+    if date:
+        env["GIT_COMMITTER_DATE"] = date   # a rebase merge on the host gives new committer data
+    return subprocess.run(["git", *a], cwd=cwd, capture_output=True, text=True, env=env)
 
 def anc(d, a, b):
     return g(d, "merge-base", "--is-ancestor", a, b).returncode == 0
@@ -30,11 +32,14 @@ for style in ("merge", "squash", "rebase"):
     elif style == "squash":
         g(d, "merge", "-q", "--squash", "factory/x"); g(d, "commit", "-qm", "squash")
     else:
-        g(d, "cherry-pick", "%s~1" % integ, integ)
+        g(d, "cherry-pick", "%s~1" % integ, integ, date="2030-01-01T00:00:00")
     merge_commit = g(d, "rev-parse", "work").stdout.strip()     # what gh reports as mergeCommit.oid
-    remedy_head = merge_commit                                   # the remedy PR's head is the work branch
+    open(os.path.join(d, "z"), "w").write("z\n"); g(d, "add", "z"); g(d, "commit", "-qm", "later")
+    remedy_head = g(d, "rev-parse", "work").stdout.strip()      # a remedy head later than the merge
+    stale_head = g(d, "rev-parse", "main").stdout.strip()       # a remedy head from before the merge
     old, new = anc(d, integ, remedy_head), anc(d, merge_commit, remedy_head)
-    ok = new is True
+    neg = anc(d, merge_commit, stale_head)
+    ok = new is True and neg is False and (style == "merge" or old is False)
     bad += not ok
-    print("%-4s %-7s integration-head rule=%s  merge-commit rule=%s" % ("ok" if ok else "FAIL", style, old, new))
+    print("%-4s %-7s integration-head rule=%s  merge-commit rule=%s  stale head=%s" % ("ok" if ok else "FAIL", style, old, new, neg))
 print("DRY_RESULT:", "PASS" if not bad else "FAIL"); sys.exit(1 if bad else 0)

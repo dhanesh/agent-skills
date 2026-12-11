@@ -20,7 +20,11 @@ def check(st, work_branch, pr=None, grant_live=False, reruns=None, work_pr=None,
     # file as an observation (not a capture), so a tool update later does not lose it
     # diff review 44 #2: a result counts only for this run, this task and this run-branch
     # head, so a restart (a new run id) or a new head re-runs the task
-    reruns = {k[1]: v for k, v in (reruns or {}).items() if k[0] == st.run_id and k[2] == run_head}
+    # the head is the commit the re-run checked out, recorded before it starts; after finish it
+    # is compared with the run-result's integration head, never with a live branch ref, which
+    # `gh pr merge --delete-branch` removes (diff review 45 #2)
+    head = ((st.finished or {}).get("integration") or {}).get("head") or run_head
+    reruns = {k[1]: v for k, v in (reruns or {}).items() if k[0] == st.run_id and k[2] == head}
     nocommit = [t for t in st.order if st.tasks[t]["status"] == "parked" and st.tasks[t].get("park_reason") == "no-commits"]
     parked = [t for t in st.order if st.tasks[t]["status"] in ("parked", "blocked") and not (t in nocommit and reruns.get(t) is True)]
     open_ = [t for t in st.order if st.tasks[t]["status"] not in C.FINAL]
@@ -242,7 +246,8 @@ RERUN = [
     ("t1g: finished, merged -> DONE", nc(NS, FIN), OK_PR, {"T2": True}, "DONE"),
     ("t1g: finished, no re-run record", nc(NS, FIN), OK_PR, None, "STOP: human integration-incomplete T2"),
 ]
-def keyed(st, rr, head="h"):
+def keyed(st, rr, head=None):
+    head = head or ((st.finished or {}).get("integration") or {}).get("head") or "h"
     return {(st.run_id, t, head): v for t, v in (rr or {}).items()}
 RERUN += [
     ("restart: old run's False ignored", nc(NS), None, "OLDRUN", "NEXT: conductor workflow.py rerun T2"),
@@ -255,7 +260,7 @@ for name, st, pr, rr, want in RERUN:
         rr = keyed(st, {"T2": True}, head="an-earlier-head")
     else:
         rr = keyed(st, rr)
-    got = check(st, "work", pr, reruns=rr); ok = got.startswith(want); bad += not ok
+    got = check(st, "work", pr, reruns=rr, run_head=None if st.finished else "h")  # branch deleted after merge; ok = got.startswith(want); bad += not ok
     print("%s %-34s %s" % ("ok  " if ok else "FAIL", name, got))
 # every STOP_REASONS entry has a row
 # Totality property: every random state gives exactly one line with a known prefix.

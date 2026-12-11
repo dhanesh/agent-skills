@@ -29,7 +29,8 @@ class Editor:
         clauses = [c.strip() for line in crit.split("\n") for c in re.split(r";|(?<=\.) ", line) if c.strip()]
         out = []
         for old, new in self.touched:
-            toks = {t for t in re.findall(r"`([^`]{3,})`", old)} - {"next", "STOP", "NEXT"}
+            # a short plain word (`test`, `DONE`) matches most of the spec and hides the signal
+            toks = {t for t in re.findall(r"`([^`]{3,})`", old) if len(t) >= 6 or re.search(r"[-_ .]", t)}
             for c in clauses:
                 if c in new or c in old:
                     continue
