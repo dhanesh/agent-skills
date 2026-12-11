@@ -27,8 +27,8 @@ ENV = dict(os.environ, SPEC_LINT_SKILL_ROOTS="")  # no installed-copy staleness 
 
 
 def run(root, *args):
-    p = subprocess.run([sys.executable, TOOL, *args, "--root", root], capture_output=True,
-                       text=True, env=ENV)
+    p = subprocess.run([sys.executable, TOOL, args[0], "--root", root, *args[1:]],
+                       capture_output=True, text=True, env=ENV)
     return p.returncode, p.stdout, p.stderr
 
 
@@ -269,8 +269,10 @@ class LintStepTest(Repo):
     def test_clean_lint_moves_on(self):
         self.write_spec(READY_SPEC.replace("WHERE", "[where: export.py]"))
         code, line = self.next()
-        self.assertTrue(line.startswith("NEXT: verify-loop ") or
-                        line.startswith("STOP: human verify-loop "), line)
+        # export.py does not exist and the repo has no Python unit: no rail is needed
+        for earlier in ("NEXT: work-branch", "NEXT: spec ", "NEXT: lint", "STOP: human lint",
+                        "NEXT: verify-loop", "STOP: human verify-loop"):
+            self.assertFalse(line.startswith(earlier), line)
 
     def test_repeated_lint_line_is_no_progress(self):
         self.write_spec(READY_SPEC.replace(" WHERE", ""))
@@ -284,6 +286,135 @@ class LintStepTest(Repo):
         self.write_spec(READY_SPEC.replace(" WHERE", "") + "\n")
         code, line = self.next()
         self.assertTrue(line.startswith("NEXT: lint"), line)
+
+
+TALLY = "def f(x):\n    return x + 1\n"
+UT_TEST = "import unittest\nimport tally\n\n\nclass T(unittest.TestCase):\n    def test_f(self):\n        self.assertEqual(tally.f(1), 2)\n"
+
+
+class VerifyLoopRailTest(Repo):
+    """R3 verify-loop, the part before any rail runs: which stacks need a rail, which rail
+    is accepted, and the human set-rail record."""
+
+    def setUp(self):
+        super().setUp()
+        self.init()
+        git(self.root, "switch", "-qc", "feat")
+        self.write("docs/x.md", READY_SPEC.replace("WHERE", "[where: tally.py]"))
+        self.write("tally.py", TALLY)
+        self.commit()
+
+    def write(self, rel, text):
+        path = os.path.join(self.root, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write(text)
+
+    def commit(self):
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-qm", "c")
+
+    def set_rail(self, *argv, by="alice", stack="python"):
+        return run(self.root, "set-rail", "--feature", "x", "--stack", stack, "--by", by,
+                   "--", *argv)
+
+    def wf(self):
+        with open(self.wf_path()) as f:
+            return json.load(f)
+
+    def test_no_rail_first_gives_installer_then_stops(self):
+        code, line = self.next()
+        self.assertTrue(line.startswith("NEXT: verify-loop verifier-installer "), line)
+        self.assertIn("test rail only", line)
+        code, line = self.next()
+        self.assertEqual(line, "STOP: human verify-loop no-rail python")
+        self.assertEqual(code, 3)
+
+    def test_installer_hint_is_printed_once_even_after_a_commit(self):
+        self.next()
+        self.write("README.md", "x\n")
+        self.commit()
+        code, line = self.next()
+        self.assertEqual(line, "STOP: human verify-loop no-rail python")
+
+    def test_markdown_only_where_needs_no_rail(self):
+        self.write("docs/x.md", READY_SPEC.replace("WHERE", "[where: docs/notes.md]"))
+        self.commit()
+        code, line = self.next()
+        self.assertFalse(line.startswith("NEXT: verify-loop") or
+                         line.startswith("STOP: human verify-loop"), line)
+
+    def test_make_rail_is_compound(self):
+        self.write("Makefile", "test:\n\tpython3 -m unittest\n")
+        self.write("test_tally.py", UT_TEST)
+        self.commit()
+        code, line = self.next()
+        self.assertTrue(line.startswith("STOP: human verify-loop compound-rail"), line)
+
+    def test_pytest_rail_is_unsupported(self):
+        self.assertEqual(self.set_rail("python3", "-m", "pytest")[0], 2)
+        self.write("pyproject.toml", "[tool.pytest.ini_options]\n")
+        self.write("test_tally.py", UT_TEST)
+        self.commit()
+        code, line = self.next()
+        self.assertTrue(line.startswith("STOP: human verify-loop unsupported-runner pytest"),
+                        line)
+
+    def test_set_rail_refuses_an_agent(self):
+        code, _, err = self.set_rail("python3", "-m", "unittest", by="agent:bot")
+        self.assertEqual(code, 2)
+        self.assertIn("named human", err)
+        self.assertNotIn("set-rail", json.dumps(self.wf()["human_records"]))
+
+    def test_set_rail_refuses_a_narrowing_flag(self):
+        for argv in (["python3", "-m", "unittest", "discover", "-k", "x"],
+                     ["python3", "-m", "unittest", "-f"],
+                     ["node", "--test", "--test-name-pattern=x"],
+                     ["python3", "-m", "unittest", "discover", "-s", "-k"]):
+            code, _, err = self.set_rail(*argv, stack="node" if argv[0] == "node" else "python")
+            self.assertEqual(code, 2, argv)
+            self.assertIn("rail-flag", err, argv)
+
+    def test_set_rail_refuses_other_interpreters_and_names_the_forms(self):
+        for argv in (["python3.15", "-m", "unittest"], ["/usr/bin/python3", "-m", "unittest"],
+                     ["make", "test"], ["sh", "-c", "python3 -m unittest || true"]):
+            code, _, err = self.set_rail(*argv)
+            self.assertEqual(code, 2, argv)
+            self.assertIn("python3 -m unittest", err, argv)
+
+    def test_set_rail_record_is_used(self):
+        self.write("Makefile", "test:\n\tpython3 -m unittest\n")
+        self.write("test_tally.py", UT_TEST)
+        self.commit()
+        code, out, err = self.set_rail("python3", "-m", "unittest", "discover")
+        self.assertEqual(code, 0, err)
+        rec = self.wf()["human_records"][-1]
+        self.assertEqual((rec["kind"], rec["by"], rec["stack"], rec["argv"]),
+                         ("set-rail", "alice", "python",
+                          ["python3", "-m", "unittest", "discover"]))
+        code, line = self.next()
+        self.assertFalse(line.startswith("STOP: human verify-loop compound-rail"), line)
+        self.assertFalse(line.startswith("NEXT: verify-loop verifier-installer"), line)
+
+    def test_a_flagged_record_is_still_checked(self):
+        # a record from an older tool version, or edited by hand, gets the same grammar check
+        wf = self.wf()
+        wf["human_records"].append({"kind": "set-rail", "by": "alice", "stack": "python",
+                                    "argv": ["python3", "-m", "unittest", "discover", "-k", "x"],
+                                    "at": "2026-12-12T00:00:00+00:00"})
+        with open(self.wf_path(), "w") as f:
+            json.dump(wf, f)
+        code, line = self.next()
+        self.assertTrue(line.startswith("STOP: human verify-loop rail-flag -k"), line)
+
+    def test_detected_unittest_rail_passes_the_grammar(self):
+        self.write("pyproject.toml", "[project]\nname = 'x'\n")
+        self.write("test_tally.py", UT_TEST)
+        self.commit()
+        code, line = self.next()
+        self.assertFalse(line.startswith("STOP: human verify-loop compound-rail"), line)
+        self.assertFalse(line.startswith("NEXT: verify-loop verifier-installer"), line)
+        self.assertFalse(line.startswith("STOP: human verify-loop no-rail"), line)
 
 
 if __name__ == "__main__":

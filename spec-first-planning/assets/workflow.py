@@ -15,10 +15,13 @@ check is not built yet, or whose result the step table does not list, gives
 Exit codes: 0 for NEXT, WAIT and DONE; 3 for STOP; 2 for a refused or invalid command.
 Standard library only; Python 3.10 or newer."""
 import argparse
+import datetime
 import hashlib
+import importlib.util
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 
@@ -261,7 +264,253 @@ def check_lint(ctx):
     return True, evidence, None
 
 
-CHECKS = {"work-branch": check_work_branch, "spec": check_spec, "lint": check_lint}
+# ---------------------------------------------------------------- verify-loop (R3)
+
+TOOL_TIMEOUT = 120
+SKILLS_DIR = os.path.dirname(os.path.dirname(HERE))   # skills are installed side by side
+STACK_EXTS = {".py": "python", ".go": "go", ".rs": "rust"}
+for _e in (".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".mts", ".cts"):
+    STACK_EXTS[_e] = "node"
+RUNNER_STACK = {"unittest": "python", "node": "node"}
+UNSUPPORTED = ("pytest", "go", "cargo", "jest", "vitest", "mocha")
+UT_DISCOVER_VALUE = {"-s", "--start-directory", "-p", "--pattern", "-t", "--top-level-directory"}
+UT_PLAIN = {"-v", "--verbose", "-q", "--quiet", "-b", "--buffer", "--locals"}
+RAIL_FORMS = "`python3 -m unittest ...`, `python -m unittest ...` or `node --test ...`"
+_MODULES = {}
+
+
+class Missing(Exception):
+    """A sibling skill's tool is not installed: STOP: human <step> checker-missing."""
+
+
+def sibling(skill, rel):
+    path = os.path.join(SKILLS_DIR, skill, "assets", rel)
+    if not os.path.isfile(path):
+        raise Missing("%s (%s)" % (skill, rel))
+    return path
+
+
+def sibling_module(skill, rel, name):
+    if name not in _MODULES:
+        spec = importlib.util.spec_from_file_location(name, sibling(skill, rel))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _MODULES[name] = mod
+    return _MODULES[name]
+
+
+def where_paths(text):
+    """Every [where: ...] path of the spec's requirements, through conductor's one parser."""
+    parse = sibling_module("factory-conductor", "conductor.py", "_wf_conductor")._where_paths
+    out, inside = [], False
+    for line in text.splitlines():
+        if line.startswith("## "):
+            inside = line.strip() == "## Requirements"
+            continue
+        if inside and REQ_RE.match(line):
+            for m in re.finditer(r"\[where:([^\]]*)\]", line):
+                out.extend(p for p in parse(m.group(1)) if p not in out)
+    return out
+
+
+def tracked(root, path="."):
+    p = git(root, "ls-files", "-z", "--", path)
+    return [f for f in p.stdout.split("\0") if f]
+
+
+def stacks_of(root, paths):
+    """The stacks that own the paths, by file extension; a folder (or `.`) owns the
+    stacks of its tracked files; a path that does not exist yet counts by its name."""
+    found = set()
+    for path in paths:
+        full = os.path.join(root, path)
+        files = tracked(root, path) if os.path.isdir(full) else [path]
+        for f in files:
+            st = STACK_EXTS.get(os.path.splitext(f)[1])
+            if st:
+                found.add(st)
+    return sorted(found)
+
+
+def run_tool(argv, root):
+    try:
+        return subprocess.run(argv, cwd=root, capture_output=True, text=True,
+                              timeout=TOOL_TIMEOUT, stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        return None
+
+
+def units_discovered(root, stack):
+    p = run_tool([sys.executable, sibling("test-safety-net", "rank_risk.py"), "--stack",
+                  stack, root], root)
+    if p is None:
+        return None, "timeout rank_risk.py"
+    try:
+        return int(json.loads(p.stdout)["units_discovered"]), None
+    except (ValueError, KeyError, TypeError):
+        return None, "rank_risk.py exit=%d" % p.returncode
+
+
+def detected_test_rail(root):
+    p = run_tool([sys.executable, sibling("verifier-installer", "detect_stack.py"), root], root)
+    if p is None:
+        return None, "timeout detect_stack.py"
+    try:
+        d = json.loads(p.stdout)
+    except ValueError:
+        return None, "detect_stack.py exit=%d" % p.returncode
+    if "test" in d.get("missing", []) or not d.get("existing_verifiers", {}).get("test"):
+        return [], None
+    return shlex.split(d["existing_verifiers"]["test"]), None
+
+
+def runner_of(argv):
+    """`unittest` or `node` for an accepted runner, else None."""
+    if len(argv) >= 3 and argv[0] in ("python3", "python") and argv[1:3] == ["-m", "unittest"]:
+        return "unittest"
+    if len(argv) >= 2 and argv[0] == "node" and argv[1] == "--test":
+        return "node"
+    return None
+
+
+def unsupported_runner(argv):
+    """The runner name of a rail whose runner stage 1 has no captured summary for."""
+    words = [os.path.basename(w) for w in argv[:4]]
+    if len(argv) >= 3 and re.fullmatch(r"python[0-9.]*", words[0]) and argv[1] == "-m":
+        return argv[2] if argv[2] in UNSUPPORTED else None
+    for w in words:
+        if w in UNSUPPORTED:
+            return w
+    return None
+
+
+def rail_flag(kind, argv):
+    """The first token outside the accepted grammar, or None (rail_accept_dryrun.py)."""
+    if kind == "node":
+        return next((t for t in argv[2:] if t.startswith("-")), None)
+    rest, i = argv[3:], 0
+    while i < len(rest) and rest[i] in UT_PLAIN:
+        i += 1
+    if i < len(rest) and rest[i] == "discover":
+        i += 1
+        while i < len(rest):
+            t = rest[i]
+            if t in UT_PLAIN:
+                i += 1
+            elif t in UT_DISCOVER_VALUE and i + 1 < len(rest) and not rest[i + 1].startswith("-"):
+                i += 2
+            elif t.startswith("-"):
+                return t
+            else:
+                i += 1
+        return None
+    return next((t for t in rest[i:] if t.startswith("-") and t not in UT_PLAIN), None)
+
+
+def rail_problem(argv):
+    """None for an accepted rail, else the verify-loop stop reason."""
+    bad = unsupported_runner(argv)
+    if bad:
+        return "unsupported-runner %s" % bad
+    kind = runner_of(argv)
+    if kind is None:
+        return "compound-rail"
+    bad = rail_flag(kind, argv)
+    if bad:
+        return "rail-flag %s" % bad
+    return None
+
+
+def recorded_rail(wf, stack):
+    recs = [r for r in wf["human_records"] if r["kind"] == "set-rail" and r["stack"] == stack]
+    return recs[-1]["argv"] if recs else None
+
+
+def check_verify_loop(ctx):
+    root, wf = ctx["root"], ctx["wf"]
+    with open(os.path.join(root, wf["spec"]), encoding="utf-8", errors="replace") as f:
+        paths = where_paths(f.read())
+    needed = []
+    for stack in stacks_of(root, paths):
+        n, problem = units_discovered(root, stack)
+        if problem:
+            return False, problem, "STOP: human verify-loop unmapped %s" % problem
+        if n > 0:
+            needed.append(stack)
+    if not needed:
+        return True, "no-stack", None
+    detected = None
+    rails = {}
+    for stack in needed:
+        argv = recorded_rail(wf, stack)
+        if argv is None:
+            if detected is None:
+                detected, problem = detected_test_rail(root)
+                if problem:
+                    return False, problem, "STOP: human verify-loop unmapped %s" % problem
+            argv = detected or None
+            kind = runner_of(argv) if argv else None
+            if kind and RUNNER_STACK[kind] != stack:
+                argv = None          # a rail of another stack is no rail for this one
+        if argv is None:
+            obs = wf["observations"]
+            if not obs.get("installer_hint"):
+                obs["installer_hint"] = True
+                save(root, wf)
+                return False, "no-rail:" + stack, (
+                    "NEXT: verify-loop verifier-installer test rail only: decline the ci "
+                    "proposal (this step runs before the grant, so verifier-installer's rule "
+                    "for work under a grant does not apply); commit the rail on the work "
+                    "branch, or have the human run workflow.py set-rail --stack %s --by "
+                    "<name> -- <argv>" % stack)
+            return False, "no-rail:" + stack, "STOP: human verify-loop no-rail %s" % stack
+        problem = rail_problem(argv)
+        if problem:
+            return False, "rail:" + " ".join(argv), "STOP: human verify-loop %s (remedy: " \
+                "workflow.py set-rail --stack %s --by <name> -- %s)" % (problem, stack,
+                                                                         RAIL_FORMS)
+        rails[stack] = argv
+    # the clean-clone run, the id listing and the plant come next (slice 3c)
+    return False, "rails:" + json.dumps(rails, sort_keys=True), \
+        "STOP: human verify-loop unmapped rail run not built"
+
+
+CHECKS = {"work-branch": check_work_branch, "spec": check_spec, "lint": check_lint,
+          "verify-loop": check_verify_loop}
+
+
+# ---------------------------------------------------------------- human records
+
+def human_name(by):
+    if not by or by.startswith("agent:") or not by.strip():
+        raise Refused("--by must name a named human, never agent:<id>, because an agent that "
+                      "records its own rail can narrow what the run proves")
+    return by.strip()
+
+
+def cmd_set_rail(a):
+    wf = load(a.root, a.feature)
+    by = human_name(a.by)
+    argv = list(a.argv)
+    if argv and argv[0] == "--":
+        argv = argv[1:]
+    if not argv:
+        raise Refused("give the rail after --")
+    if runner_of(argv) is None:
+        raise Refused("set-rail accepts only %s (one runner module, one process, no shell); "
+                      "got %s" % (RAIL_FORMS, " ".join(argv)))
+    bad = rail_flag(runner_of(argv), argv)
+    if bad:
+        raise Refused("rail-flag %s: a flag that narrows what the rail proves is refused; "
+                      "record the rail without it" % bad)
+    if RUNNER_STACK[runner_of(argv)] != a.stack:
+        raise Refused("a %s rail cannot serve the %s stack" % (runner_of(argv), a.stack))
+    wf["human_records"].append({
+        "kind": "set-rail", "by": by, "stack": a.stack, "argv": argv,
+        "at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")})
+    save(a.root, wf)
+    print("SET-RAIL: %s %s by %s" % (a.stack, " ".join(argv), by))
+    return 0
 
 
 def cmd_next(a):
@@ -282,7 +531,10 @@ def cmd_next(a):
         if check is None:
             line, evidence = "STOP: human %s unmapped no checker in this build" % sid, sid
             return finish_line(root, wf, sid, line, head, evidence)
-        ok, evidence, line = check(ctx)
+        try:
+            ok, evidence, line = check(ctx)
+        except Missing as e:
+            ok, evidence, line = False, "missing", "STOP: human %s checker-missing %s" % (sid, e)
         if ok:
             if sid == "work-branch" and not ident.get("work_branch"):
                 ident["work_branch"] = ctx["branch"]
@@ -335,10 +587,17 @@ def main(argv=None):
     p.add_argument("--reason", required=True)
     p.add_argument("--feature", required=True)
     p.add_argument("--root", required=True)
+    p = sub.add_parser("set-rail")
+    p.add_argument("--feature", required=True)
+    p.add_argument("--stack", required=True, choices=["python", "node"])
+    p.add_argument("--by", required=True)
+    p.add_argument("--root", required=True)
+    p.add_argument("argv", nargs=argparse.REMAINDER)
     a = ap.parse_args(argv)
     a.root = os.path.abspath(a.root)
     try:
-        return {"init": cmd_init, "next": cmd_next, "amend": cmd_amend}[a.cmd](a)
+        return {"init": cmd_init, "next": cmd_next, "amend": cmd_amend,
+                "set-rail": cmd_set_rail}[a.cmd](a)
     except Refused as e:
         print("workflow.py: %s" % e, file=sys.stderr)
         return 2
