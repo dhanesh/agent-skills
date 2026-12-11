@@ -86,7 +86,14 @@ def _read_boot_id():
     at boot, so a stamp from another boot cannot be compared (diff review 45 #3)."""
     # kern.bootsessionuuid, not kern.boottime: a per-boot UUID the calendar clock cannot change
     # (diff review 46 #3); read once per `next` call, not on every poll
-    for cmd in (["/usr/sbin/sysctl", "-n", "kern.bootsessionuuid"], ["/bin/cat", "/proc/sys/kernel/random/boot_id"]):
+    try:  # Linux: read the file, no subprocess (/bin/cat is missing on NixOS; diff review 48 #2)
+        with open("/proc/sys/kernel/random/boot_id") as f:
+            v = f.read().strip()
+            if v:
+                return v
+    except OSError:
+        pass
+    for cmd in (["/usr/sbin/sysctl", "-n", "kern.bootsessionuuid"],):
         try:
             r = subprocess.run(cmd, capture_output=True, text=True)
             if r.returncode == 0 and r.stdout.strip():
@@ -215,10 +222,15 @@ if __name__ == "__main__":
     # 4h. a stamp with an unknown boot id and a sane time is not a mismatch (cron PATH case)
     w = tempfile.mkdtemp(); P = paths(w, "c1", hang)
     next_step(w, "c1", hang, 0.3, 60); first = open(P["run"]).read()
-    m, t, _ = json.load(open(P["seen"])) if os.path.exists(P["seen"]) else (os.path.getmtime(P["hb"]), time.monotonic(), None)
     json.dump([os.path.getmtime(P["hb"]), time.monotonic(), None], open(P["seen"], "w"))
     next_step(w, "c1", hang, 0.1, 60)
     check("unknown boot id is not a new boot", str(open(P["run"]).read() == first), "True")
+    os.killpg(int(first), signal.SIGKILL)   # the runner this row started
+    # 4i. the boot id is readable under cron's short PATH (diff review 48 #1)
+    code = ("import importlib.util as u; s = u.spec_from_file_location('m', %r); m = u.module_from_spec(s); "
+            "s.loader.exec_module(m); print(m._read_boot_id())" % os.path.abspath(__file__))   # this very file
+    r = subprocess.run([py, "-c", code], capture_output=True, text=True, env={"PATH": "/usr/bin:/bin"})
+    check("boot id under cron PATH", str(r.stdout.strip() not in ("", "None")), "True")
     # 5. two racing calls start one run
     w = tempfile.mkdtemp(); out = []
     ts = [threading.Thread(target=lambda: out.append(next_step(w, "c1", rail, 0.3, 60))) for _ in range(2)]
