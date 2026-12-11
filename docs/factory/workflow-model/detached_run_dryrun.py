@@ -37,7 +37,7 @@ stop.set()
 
 def paths(work, commit, argv):
     k = hashlib.sha256(json.dumps([TOOL_VERSION, commit, argv]).encode()).hexdigest()[:16]
-    d = {n: os.path.join(work, "%s.%s" % (k, n)) for n in ("cap", "run", "hb", "lost")}
+    d = {n: os.path.join(work, "%s.%s" % (k, n)) for n in ("cap", "run", "hb", "lost", "seen")}
     d["key"] = "wfrun-" + k
     return d
 
@@ -70,6 +70,21 @@ def stop_old(P):
             pass
 
 
+def stale(P, mtime):
+    """Review 28 F2: never compare the heartbeat with the wall clock (a wake from sleep or an
+    NTP step makes a live runner look dead). Record when, on the monotonic clock, this mtime
+    was first seen; stale only when the same mtime is still there STALE_S later."""
+    now = time.monotonic()
+    try:
+        seen_mtime, seen_at = json.load(open(P["seen"]))
+    except (OSError, ValueError):
+        seen_mtime, seen_at = None, None
+    if seen_mtime != mtime or seen_at is None or seen_at > now:   # new beat, or a reboot
+        json.dump([mtime, now], open(P["seen"], "w"))
+        return False
+    return now - seen_at > STALE_S
+
+
 def read_cap(P):
     """The capture, or None when it is empty, unreadable or lacks its fields (a lost run)."""
     try:
@@ -91,13 +106,13 @@ def next_step(work, commit, argv, wait_s, run_timeout):
         elif not os.path.exists(P["run"]):
             start(P, argv, run_timeout); lost = False
         else:
-            beat = P["hb"] if os.path.exists(P["hb"]) else P["run"]     # no heartbeat: the run file's age
-            lost = time.time() - os.path.getmtime(beat) > STALE_S
+            beat = P["hb"] if os.path.exists(P["hb"]) else P["run"]     # no heartbeat: the run file
+            lost = stale(P, os.path.getmtime(beat))
         if lost:
             if os.path.exists(P["lost"]):
                 return "STOP: human verify-loop run-lost"
             open(P["lost"], "w").close(); stop_old(P)
-            for n in ("run", "cap", "hb"):
+            for n in ("run", "cap", "hb", "seen"):
                 if os.path.exists(P[n]):
                     os.remove(P[n])
             continue
@@ -134,20 +149,27 @@ if __name__ == "__main__":
     # 4. a recycled pid (pid 1 is alive) does not keep a dead run waiting
     w = tempfile.mkdtemp(); P = paths(w, "c1", hang)
     open(P["run"], "w").write("1"); open(P["hb"], "w").close(); os.utime(P["hb"], (0, 0))
-    check("recycled pid: heartbeat age decides", next_step(w, "c1", hang, 0.3, 60), "WAIT pid=")
-    check("  and it is a fresh run, not pid 1", str(next_step(w, "c1", hang, 0.1, 60) != "WAIT pid=1"), "True")
+    got = next_step(w, "c1", hang, STALE_S + 1.5, 60)                  # observe past the limit
+    check("recycled pid: a fresh run replaces pid 1", str(got.startswith("WAIT pid=") and got != "WAIT pid=1"), "True")
     # 4b. an empty capture (a write lost to a full disk) is a lost run, not a crash
     w = tempfile.mkdtemp(); P = paths(w, "c1", rail); open(P["cap"], "w").close()
     check("empty capture: restarted, no crash", next_step(w, "c1", rail, 0.2, 60), "WAIT")
     # 4c. a run file with no heartbeat ages out instead of WAITing for ever
     w = tempfile.mkdtemp(); P = paths(w, "c1", hang); open(P["run"], "w").write("999999"); os.utime(P["run"], (0, 0))
-    check("run file without heartbeat: restarted", next_step(w, "c1", hang, 0.2, 60), "WAIT")
+    got = next_step(w, "c1", hang, STALE_S + 1.5, 60)
+    check("run file without heartbeat: restarted", str(got.startswith("WAIT pid=") and got != "WAIT pid=999999"), "True")
     # 4d. a paused runner restarted after a stale heartbeat is killed, not left racing
     w = tempfile.mkdtemp(); P = paths(w, "c1", hang)
     next_step(w, "c1", hang, 0.3, 60); old = int(open(P["run"]).read()); os.killpg(old, signal.SIGSTOP)
     time.sleep(STALE_S + 0.5); next_step(w, "c1", hang, 0.3, 60); time.sleep(0.3)
     gone = subprocess.run(["ps", "-o", "stat=", "-p", str(old)], capture_output=True, text=True).stdout.strip()
     check("paused runner killed on restart", str(gone in ("", "Z", "Z+")), "True")
+    # 4e. a clock step (heartbeat mtime an hour in the past) does not kill a live runner
+    w = tempfile.mkdtemp(); P = paths(w, "c1", hang)
+    next_step(w, "c1", hang, 0.3, 60); first = open(P["run"]).read()
+    os.utime(P["hb"], (time.time() - 3600, time.time() - 3600))
+    next_step(w, "c1", hang, 0.1, 60); time.sleep(1.5); next_step(w, "c1", hang, 0.1, 60)
+    check("clock step: live runner kept", str(open(P["run"]).read() == first and not os.path.exists(P["lost"])), "True")
     # 5. two racing calls start one run
     w = tempfile.mkdtemp(); out = []
     ts = [threading.Thread(target=lambda: out.append(next_step(w, "c1", rail, 0.3, 60))) for _ in range(2)]

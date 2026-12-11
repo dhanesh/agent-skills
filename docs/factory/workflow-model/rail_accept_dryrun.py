@@ -56,10 +56,16 @@ def planted(path, text):
     g = re.search(r"^if __name__ == .__main__.:", text, re.M)
     return (text[:g.start()] + PLANT_PY + "\n" + text[g.start():]) if g else text + "\n\n" + PLANT_PY
 
+FILTERS = ("-k", "-f", "--failfast", "--test-name-pattern", "--test-only")
+
 def check(clone, argv):
     kind = runner(argv)
     if not kind:
         return "STOP: human verify-loop compound-rail (record a direct rail: workflow.py set-rail -- <runner argv>)"
+    # review 28 F5: a filter narrows what the rail proves and hides the plant
+    for t in argv[1:]:
+        if t in FILTERS or any(t.startswith(f + "=") for f in FILTERS if f.startswith("--")):
+            return "STOP: human verify-loop rail-filter %s (record the rail without it)" % t.split("=")[0]
     rc0, out0 = run(clone, argv)
     base = counts(out0)
     if len(base) != 1:
@@ -94,6 +100,9 @@ CASES = [
     ("sh -c rail", {"test_tally.py": PY_T}, ["sh", "-c", "python3 -m unittest || true"], "STOP: human verify-loop compound-rail"),
     ("no tests", {"x.py": ""}, U + ["discover"], "STOP: human verify-loop zero-tests"),
     ("all skipped", {"test_tally.py": PY_T.replace("def test_a", "@unittest.skip('s')\n    def test_a")}, U + ["discover"], "STOP: human verify-loop zero-tests"),
+    ("unittest -k filter (rev28 F5)", {"test_tally.py": PY_T}, U + ["discover", "-k", "json"], "STOP: human verify-loop rail-filter -k"),
+    ("unittest failfast (rev28 F5)", {"test_tally.py": PY_T}, U + ["discover", "-f"], "STOP: human verify-loop rail-filter -f"),
+    ("node name pattern (rev28 F5)", {"a.test.js": JS_T}, ["node", "--test", "--test-name-pattern=json"], "STOP: human verify-loop rail-filter --test-name-pattern"),
     ("versioned interpreter (rev22 #3)", {"test_tally.py": PY_T}, ["python3.15"] + U[1:] + ["discover"], "STOP: human verify-loop compound-rail"),
     ("subprocess prints a summary", {"test_tally.py": "import unittest, subprocess, sys\nclass T(unittest.TestCase):\n    def test_a(self): subprocess.run([sys.executable, '-c', 'import sys; sys.stderr.write(\"Ran 1 test in 0.0s\\n\")'])\n"}, U + ["discover"], "ok"),
     ("setUpModule error", {"test_tally.py": "import unittest\ndef setUpModule(): raise RuntimeError('x')\n" + PY_T.split("\n", 1)[1]}, U + ["discover"], "STOP: human verify-loop red"),

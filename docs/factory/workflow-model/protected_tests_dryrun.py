@@ -43,7 +43,11 @@ def appended(d, a, b, path):
     if r.returncode != 0:
         return False
     new = r.stdout
-    return new.startswith(old) or (not old.endswith(b"\n") and new.startswith(old + b"\n"))
+    if old == b"" or old.endswith(b"\n"):
+        return new.startswith(old)
+    # no final newline: only a newline then added text keeps the old last line whole
+    # (review 28 F1: a bare prefix let `== 1` become `== 1.5`)
+    return new.startswith(old + b"\n") or new.startswith(old + b"\r\n")
 
 
 def check(d, grant_commit, head, allowed=(), where=("./tally.py:fmt", "`test_tally.py`", "cli/*")):
@@ -100,6 +104,8 @@ def commit(d, edits):
 BASE = "def test_a():\n    assert fmt('x') == 'x '\n"
 CASES = [
     ("append to a file with no final newline (rev27 F1)", {"test_nonl.py": "def test_n():\n    assert 1 + 1 == 2\ndef test_m():\n    assert 2 == 2\n"}, (), "ok"),
+    ("no final newline, last line extended (rev28 F1)", {"test_nonl.py": "def test_n():\n    assert 1 + 1 == 22\n"}, (), "STOP: human protected-changed test_nonl.py"),
+    ("no final newline, CRLF append", {"test_nonl.py": "def test_n():\n    assert 1 + 1 == 2\r\ndef test_m(): pass\r\n"}, (), "ok"),
     ("no final newline, last line changed", {"test_nonl.py": "def test_n():\n    assert 1 + 1 == 3\n"}, (), "STOP: human protected-changed test_nonl.py"),
     ("append a test", {"test_tally.py": BASE + "def test_b():\n    assert fmt('') == ' '\n"}, (), "ok"),
     ("new test file", {"test_json.py": "def test_j(): pass\n"}, (), "ok"),

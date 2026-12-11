@@ -8,14 +8,19 @@ import conductor as C, conductor_testkit as K
 BEFORE_FINISH = {"grant_ask": "STOP: human grant",
                  "budget_unmetered": "NEXT: conductor factory-conductor usage"}
 
-def check(st, work_branch, pr=None, grant_live=False):
+def check(st, work_branch, pr=None, grant_live=False, reruns=None):
     """Return the one line `next` prints from the conductor step onward."""
     if not st.verification:
         return "STOP: evidence-gate-off"
     if st.base_branch != work_branch:
         return "STOP: human wrong-base %s" % st.base_branch
     tasks = [st.tasks[t] for t in st.order]
-    parked = [t for t in st.order if st.tasks[t]["status"] in ("parked", "blocked")]
+    # spec R3: a task parked no-commits is re-run on the run branch head at the conductor
+    # step once the run stops, before NEXT: finish; its result is stored in the workflow
+    # file as an observation (not a capture), so a tool update later does not lose it
+    reruns = reruns or {}
+    nocommit = [t for t in st.order if st.tasks[t]["status"] == "parked" and st.tasks[t].get("park_reason") == "no-commits"]
+    parked = [t for t in st.order if st.tasks[t]["status"] in ("parked", "blocked") and not (t in nocommit and reruns.get(t) is True)]
     open_ = [t for t in st.order if st.tasks[t]["status"] not in C.FINAL]
     fin = st.finished
     if not fin:
@@ -26,6 +31,13 @@ def check(st, work_branch, pr=None, grant_live=False):
             return "STOP: unknown-stop %s" % reason
         if reason == "grant_ask" and grant_live:
             return "NEXT: conductor factory-conductor resume (a renewed grant covers the run)"
+        if reason not in BEFORE_FINISH:
+            todo = [t for t in nocommit if t not in reruns]
+            if todo:
+                return "NEXT: conductor workflow.py rerun %s (no-commits re-run before finish)" % todo[0]
+            failed = [t for t in nocommit if reruns.get(t) is False]
+            if failed:
+                return "STOP: human integration-incomplete %s (re-run failed; restart-run)" % " ".join(failed)
         return BEFORE_FINISH.get(reason, "NEXT: finish factory-conductor")
     integ = fin.get("integration") or {}
     if integ.get("skipped") and grant_live and remote_line(st, True).startswith("STOP"):
@@ -51,6 +63,10 @@ def check(st, work_branch, pr=None, grant_live=False):
         return "NEXT: retarget gh pr edit --base main --body-file <conductor body + how-to-run section>"
     if pr.get("state") == "OPEN" and pr.get("headRefOid") != integ.get("head"):
         return "STOP: human head-moved (the PR head is not the integration head)"
+    if pr.get("state") == "MERGED" and pr.get("baseRefName") != "main":
+        # review 28 F6: merged into the work branch before the retarget: the change is not on
+        # the default branch and that PR can no longer be retargeted
+        return "STOP: human merged-off-default (open a PR from %s to main)" % pr.get("baseRefName")
     if pr.get("state") == "CLOSED":
         return "STOP: human pr-closed"
     if pr.get("state") != "MERGED":
@@ -159,6 +175,8 @@ cases.append(("pr closed", mk(["proven"], finished=F(pushed=True, pr=True)),
               {"state": "CLOSED", "baseRefName": "main", "headRefOid": H, "body": "conductor body\n" + SECTION}, "STOP: human pr-closed"))
 cases.append(("merged, body edited after (rev27 F2)", mk(["proven"], finished=F(pushed=True, pr=True)),
               {"state": "MERGED", "baseRefName": "main", "headRefOid": H, "body": "edited"}, "DONE"))
+cases.append(("merged into the work branch (rev28 F6)", mk(["proven"], finished=F(pushed=True, pr=True)),
+              {"state": "MERGED", "baseRefName": "work", "headRefOid": H, "body": "x"}, "STOP: human merged-off-default"))
 cases.append(("retargeted, marker only", mk(["proven"], finished=F(pushed=True, pr=True)),
               {"state": "OPEN", "baseRefName": "main", "headRefOid": H, "body": MARK}, "NEXT: retarget"))
 cases.append(("old branch gate, then fixed, one failure", mk(["proven"], finished=F(), events=[
@@ -188,6 +206,24 @@ for name, st, pr, want in cases:
     got = check(st, "work", pr)
     ok = got.startswith(want); bad += not ok
     print("%s %-28s %s" % ("ok  " if ok else "FAIL", name, got))
+# The t1g happy path (review 27/28): T3 is the audit-only task, parked no-commits.
+def nc(stopped=None, finished=None):
+    st = mk(["proven", "proven", "parked"], stopped=stopped, finished=finished)
+    st.tasks[st.order[2]]["park_reason"] = "no-commits"
+    return st
+NS = {"reason": "no_ready_tasks"}
+FIN = {"integration": {"passed": True, "head": H}, "pushed": True, "pr": True}
+OK_PR = {"state": "MERGED", "baseRefName": "main", "headRefOid": H, "body": "conductor body\n" + SECTION}
+RERUN = [
+    ("t1g: stopped, re-run pending", nc(NS), None, None, "NEXT: conductor workflow.py rerun T2"),
+    ("t1g: re-run passed -> finish", nc(NS), None, {"T2": True}, "NEXT: finish"),
+    ("t1g: re-run failed, before push", nc(NS), None, {"T2": False}, "STOP: human integration-incomplete T2"),
+    ("t1g: finished, merged -> DONE", nc(NS, FIN), OK_PR, {"T2": True}, "DONE"),
+    ("t1g: finished, no re-run record", nc(NS, FIN), OK_PR, None, "STOP: human integration-incomplete T2"),
+]
+for name, st, pr, rr, want in RERUN:
+    got = check(st, "work", pr, reruns=rr); ok = got.startswith(want); bad += not ok
+    print("%s %-34s %s" % ("ok  " if ok else "FAIL", name, got))
 # every STOP_REASONS entry has a row
 # Totality property: every random state gives exactly one line with a known prefix.
 import random
