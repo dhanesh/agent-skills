@@ -1,0 +1,59 @@
+"""Design prototype (not shipped): finish's protected-tests rule (spec R3), on real git.
+Every test file present at grant_commit is protected. At finish, a diff from grant_commit
+to the run head that deletes or changes any existing line of such a file (git numstat:
+deletions > 0, or the file deleted or renamed) gives `protected-changed <path>`, except
+paths the spec lists in `[changes-tests: ...]`. Pure additions pass (net tests appended to
+an existing file, a new test in a Go `_test.go`). New test files are free."""
+import os, re, subprocess, tempfile
+
+TEST = re.compile(r"(^|/)(test_[^/]*\.py|[^/]*_test\.(py|go|js)|[^/]*\.test\.(js|mjs|cjs|ts)|tests?/.*)$")
+
+def git(d, *a):
+    return subprocess.run(["git", "-C", d, *a], capture_output=True, text=True, check=True).stdout
+
+def check(d, grant_commit, head, allowed=()):
+    at_grant = {p for p in git(d, "ls-tree", "-r", "--name-only", grant_commit).split("\n") if TEST.search(p)}
+    out = []
+    for line in git(d, "diff", "--numstat", "-M", grant_commit, head).splitlines():
+        add, dele, path = line.split("\t", 2)
+        if " => " in path or path not in at_grant and "{" in path:
+            src = re.sub(r"\{(.*?) => .*?\}", r"\1", path).split(" => ")[0]
+        else:
+            src = path
+        if src in at_grant and src not in allowed and (dele != "0" or " => " in path):
+            out.append(src)
+    gone = at_grant - set(git(d, "ls-tree", "-r", "--name-only", head).split("\n"))
+    out += sorted(p for p in gone if p not in allowed and p not in out)
+    return "STOP: human protected-changed %s" % ",".join(sorted(out)) if out else "ok"
+
+def repo():
+    d = tempfile.mkdtemp()
+    git(d, "init", "-q"); git(d, "config", "user.email", "t@t"); git(d, "config", "user.name", "t")
+    with open(os.path.join(d, "test_tally.py"), "w") as f: f.write("def test_a():\n    assert fmt('x') == 'x '\n")
+    with open(os.path.join(d, "tally.py"), "w") as f: f.write("def fmt(s): return s + ' '\n")
+    git(d, "add", "-A"); git(d, "commit", "-qm", "base")
+    return d, git(d, "rev-parse", "HEAD").strip()
+
+def commit(d, edits):
+    for p, t in edits.items():
+        if t is None: os.remove(os.path.join(d, p))
+        else:
+            with open(os.path.join(d, p), "w") as f: f.write(t)
+    git(d, "add", "-A"); git(d, "commit", "-qm", "c")
+    return git(d, "rev-parse", "HEAD").strip()
+
+BASE = "def test_a():\n    assert fmt('x') == 'x '\n"
+CASES = [
+    ("append a test", {"test_tally.py": BASE + "def test_b():\n    assert fmt('') == ' '\n"}, (), "ok"),
+    ("new test file", {"test_json.py": "def test_j(): pass\n"}, (), "ok"),
+    ("edit expectation (review 16 sol/)", {"tally.py": "def fmt(s): return s + '\\t'\n", "test_tally.py": BASE.replace("'x '", "'x\\t'")}, (), "STOP: human protected-changed test_tally.py"),
+    ("same edit, listed in changes-tests", {"test_tally.py": BASE.replace("'x '", "'x\\t'")}, ("test_tally.py",), "ok"),
+    ("delete a test file", {"test_tally.py": None}, (), "STOP: human protected-changed test_tally.py"),
+    ("source-only change", {"tally.py": "def fmt(s):\n    return s + ' '\n"}, (), "ok"),
+]
+bad = 0
+for name, edits, allowed, want in CASES:
+    d, g = repo(); h = commit(d, edits)
+    got = check(d, g, h, allowed); ok = got == want; bad += not ok
+    print("%s %-36s %s" % ("ok  " if ok else "FAIL", name, got))
+print("DRY_RESULT:", "PASS" if not bad else "FAIL %d" % bad)
