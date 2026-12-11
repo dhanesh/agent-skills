@@ -41,7 +41,7 @@ def load(f):
 O = os.path.join(os.path.dirname(os.path.abspath(__file__)), "runner_outputs")
 WANT = {"unittest_ok.txt": "PASS unittest 1", "unittest_skip.txt": "STOP: human verify-loop zero-tests",
         "unittest_fail.txt": "STOP: human verify-loop red", "unittest_zero.txt": "STOP: human verify-loop zero-tests",
-        "node_test.txt": "PASS node:test 1"}
+        "node_test.txt": "PASS node:test 1", "node24_test.txt": "PASS node:test 1"}
 # a rail that hides its exit code (`-python3 -m unittest` in make): real fail output, exit 0
 SYN = {"unittest_then_node_zero": (load(os.path.join(O, "unittest_ok.txt"))[0] + "\n# pass 0\n# fail 0", 0, "STOP: human verify-loop zero-tests"),
        "unittest_then_node_fail": (load(os.path.join(O, "unittest_ok.txt"))[0] + "\n# pass 0\n# fail 1", 0, "STOP: human verify-loop red"),

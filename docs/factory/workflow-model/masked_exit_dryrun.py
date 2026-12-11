@@ -7,7 +7,7 @@ Every invocation needs a collected plant (else plant-not-collected) and a non-ze
 it (else masked-exit). make's own `Error N (ignored)` line is masked-exit at once."""
 import os, re, subprocess, shutil, tempfile, glob
 
-SUMMARY = re.compile(r"^(?:Ran (\d+) tests? in|# tests (\d+)$)", re.M)
+SUMMARY = re.compile(r"^(?:Ran (\d+) tests? in|(?:#|ℹ) tests (\d+)$)", re.M)
 PLANT_PY = "class ZzPlanted(__import__('unittest').TestCase):\n    def test_zz_planted(self):\n        self.fail('planted')\n"
 PLANT_JS = "\nrequire('node:test')('zz planted', () => { throw new Error('planted'); });\n"
 
@@ -24,13 +24,26 @@ def planted(path, text):
     g = re.search(r"^if __name__ == .__main__.:", text, re.M)
     return (text[:g.start()] + PLANT_PY + "\n" + text[g.start():]) if g else text + "\n\n" + PLANT_PY
 
+RUNNER_CMD = re.compile(r"(?:-m unittest|node --test|-m pytest|\bpytest\b|\.py\b)")
+
+def runner_commands(clone, rail):
+    """The runner commands the rail will run: `make -n` for a make rail, else the rail."""
+    if rail[:1] == ["make"]:
+        r = subprocess.run(["make", "-n"] + rail[1:], cwd=clone, capture_output=True, text=True,
+                           timeout=60, stdin=subprocess.DEVNULL)
+        return [l for l in r.stdout.splitlines() if RUNNER_CMD.search(l)]
+    return [" ".join(rail)]
+
 def check(clone, rail):
+    cmds = runner_commands(clone, rail)
     rc0, out0 = run(clone, rail)
-    if re.search(r"Error \d+ \(ignored\)", out0):
-        return "STOP: human verify-loop masked-exit (make ignored an error)"
     base = counts(out0)
     if not base:
         return "STOP: human verify-loop unknown-runner"
+    if len(base) < len(cmds):
+        # a runner command that printed no summary (it crashed, or its dir is missing) and
+        # whose failure the rail hid: no plant can see it, so it is unmapped, never a pass
+        return "STOP: human verify-loop unmapped (%d runner commands, %d summaries)" % (len(cmds), len(base))
     rcs = {}
     files = sorted(glob.glob(os.path.join(clone, "**", "test_*.py"), recursive=True)
                    + glob.glob(os.path.join(clone, "**", "*.test.js"), recursive=True))
@@ -77,7 +90,10 @@ CASES = [
     ("helper sorts first", {"test_aaa_helper.py": PY_T, "test_tally.py": PY_T}, ["python3 -m unittest test_tally"], "ok"),
     ("two runs, second masked", {"test_a.py": PY_T, "test_b.py": PY_T}, ["python3 -m unittest test_a", "python3 -m unittest test_b || true"], "STOP: human verify-loop masked-exit (invocation 2)"),
     ("two runs, both honest", {"test_a.py": PY_T, "test_b.py": PY_T}, ["python3 -m unittest test_a", "python3 -m unittest test_b"], "ok"),
-    ("second suite broken, make -", {"test_a.py": PY_T, "it/test_b.py": PY_T}, ["python3 -m unittest test_a", "-python3 -m unittest discover -s it"], "STOP: human verify-loop masked-exit"),
+    ("second suite broken, make -", {"test_a.py": PY_T, "it/test_b.py": PY_T}, ["python3 -m unittest test_a", "-python3 -m unittest discover -s it"], "STOP: human verify-loop"),
+    ("second crashes, || true", {"test_a.py": PY_T, "it/test_b.py": PY_T.replace("pass", "self.fail('x')")}, ["python3 -m unittest test_a", "python3 -m unittest discover -s it -t . || true"], "STOP: human verify-loop"),
+    ("missing dir, make -", {"test_a.py": PY_T}, ["python3 -m unittest test_a", "-python3 -m unittest discover -s it"], "STOP: human verify-loop unmapped"),
+    ("non-test ignored line", {"test_a.py": PY_T}, ["-rm -r build", "python3 -m unittest test_a"], "ok"),
 ]
 if shutil.which("node"):
     CASES.append(("node:test honest", {"a.test.js": "require('node:test')('x', () => {});\n"}, ["node --test"], "ok"))

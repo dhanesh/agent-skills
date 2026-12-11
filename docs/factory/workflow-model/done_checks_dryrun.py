@@ -28,6 +28,8 @@ def check(st, work_branch, pr=None, grant_live=False):
             return "NEXT: conductor factory-conductor resume (a renewed grant covers the run)"
         return BEFORE_FINISH.get(reason, "NEXT: finish factory-conductor")
     integ = fin.get("integration") or {}
+    if integ.get("skipped") and grant_live and remote_line(st, True).startswith("STOP"):
+        return remote_line(st, True)  # a push_refused from _retry_skipped is not retryable
     if integ.get("skipped") and grant_live:
         return "NEXT: finish factory-conductor --retry-remote (a renewed grant covers it)"
     if integ.get("skipped"):
@@ -169,6 +171,7 @@ cases.append(("retargeted, no body section", mk(["proven"], finished=F(pushed=Tr
 cases.append(("push timed out twice", mk(["proven"], finished=F(), events=[{"event": "push", "returncode": None}, {"event": "push", "returncode": None}]), None, "STOP: human push"))
 cases.append(("gate asked: branch", mk(["proven"], finished=F(), events=[{"event": "gate", "action": "push_branch", "ok": False, "result": "GATE: ASK reason=branch"}]), None, "STOP: human wrong-checkout"))
 RENEW = [
+  ("renewed: skipped, push refused", mk(["proven"], stopped={"reason": "grant_ask"}, finished=F(integration={"passed": False, "skipped": True}), events=[{"event": "push_refused", "reason": "moved"}]), "STOP: human push-refused"),
   ("renewed: grant_ask unfinished", mk(["proven", "pending"], stopped={"reason": "grant_ask"}), "NEXT: conductor factory-conductor resume"),
   ("renewed: integration skipped", mk(["proven"], stopped={"reason": "grant_ask"}, finished=F(integration={"passed": False, "skipped": True})), "NEXT: finish factory-conductor --retry-remote"),
   ("renewed: push gate asked", mk(["proven"], finished=F(), events=[{"event": "gate", "action": "push_branch", "ok": False}]), "NEXT: finish factory-conductor --retry-remote"),
