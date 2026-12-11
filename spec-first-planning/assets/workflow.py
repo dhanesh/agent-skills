@@ -22,8 +22,10 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
+import tempfile
 
 TEMPLATE_VERSION = 1
 
@@ -458,6 +460,7 @@ def check_verify_loop(ctx):
         if n > 0:
             needed.append(stack)
     if not needed:
+        ctx["rails"] = {}
         return True, "no-stack", None
     detected = None
     rails = {}
@@ -490,6 +493,7 @@ def check_verify_loop(ctx):
                 "workflow.py set-rail --stack %s --by <name> -- %s)" % (problem, stack,
                                                                          RAIL_FORMS)
         rails[stack] = argv
+    ctx["rails"] = rails
     head = ctx["head"]
     for stack in needed:
         argv = rails[stack]
@@ -531,9 +535,9 @@ def nested_dependencies(root, paths):
     return False
 
 
-def detached_line(ctx, step, key, job, shown):
-    """Run a workflow_runs job detached (R9); None when it finished with result "ok", else
-    the WAIT or STOP line for `next`."""
+def detached_line(ctx, step, key, job, shown, out=None):
+    """Run a workflow_runs job detached (R9); None when it finished with result "ok" (its
+    whole result goes into `out` when given), else the WAIT or STOP line for `next`."""
     runs = sibling_runs()
     workdir = os.path.join(ctx["root"], ".skill-contract", "workflow", ctx["wf"]["slug"], "runs")
     argv = [sys.executable, os.path.join(HERE, "workflow_runs.py")] + job
@@ -546,8 +550,11 @@ def detached_line(ctx, step, key, job, shown):
     if state == "timeout":
         return "STOP: human %s timeout %s" % (step, words)
     try:
-        result = json.loads(cap["stdout"].strip().splitlines()[-1])["result"]
-    except (ValueError, KeyError, IndexError, AttributeError):
+        doc = json.loads(cap["stdout"].strip().splitlines()[-1])
+        result = doc["result"]
+        if out is not None:
+            out.update(doc)
+    except (ValueError, KeyError, IndexError, AttributeError, TypeError):
         return "STOP: human %s unmapped job exit=%s" % (step, cap.get("exit"))
     if cap.get("exit") != 0:
         return "STOP: human %s unmapped job exit=%s" % (step, cap.get("exit"))
@@ -571,8 +578,132 @@ def sibling_runs():
     return _MODULES["_wf_runs"]
 
 
+# ---------------------------------------------------------------- safety-net (R3)
+
+RANK_AND_REPORT = (("jest", ("jest.config.js", "jest.config.cjs", "jest.config.mjs",
+                             "jest.config.ts", "jest.config.json")),
+                   ("vitest", ("vitest.config.js", "vitest.config.mjs", "vitest.config.ts",
+                               "vitest.config.mts")),
+                   ("mocha", (".mocharc.js", ".mocharc.cjs", ".mocharc.json", ".mocharc.yml",
+                              ".mocharc.yaml")))
+
+
+def stack_module(stack):
+    """test-safety-net's own stack module (is_test_path, discover_units)."""
+    assets = os.path.dirname(sibling("test-safety-net", "stack_%s.py" % stack))
+    if assets not in sys.path:
+        sys.path.insert(0, assets)
+    return sibling_module("test-safety-net", "stack_%s.py" % stack, "_wf_stack_" + stack)
+
+
+def in_scope(path, paths):
+    return any(p == "." or path == p or path.startswith(p.rstrip("/") + "/") for p in paths)
+
+
+def rank_at_head(ctx, stack):
+    """rank_risk.py --stack <stack> on a clean clone of HEAD: (dict, problem)."""
+    runs = sibling_runs()
+    clone = runs.clean_clone(ctx["root"], ctx["head"], "rank-%s-%s" % (stack, ctx["head"][:12]))
+    try:
+        p = run_tool([sys.executable, sibling("test-safety-net", "rank_risk.py"), "--stack",
+                      stack, clone], clone)
+    finally:
+        shutil.rmtree(clone, ignore_errors=True)
+    if p is None:
+        return None, "timeout rank_risk.py"
+    if p.returncode == 2:
+        return None, "ambiguous-stack"
+    try:
+        return json.loads(p.stdout), None
+    except ValueError:
+        return None, "unmapped rank_risk.py exit=%d" % p.returncode
+
+
+def units_in_file(root, rel, stack):
+    """Units the stack's own extractor finds in one file, wherever it lives (a skip by
+    folder name hid real source in review 16)."""
+    mod = stack_module(stack)
+    tmp = tempfile.mkdtemp()
+    try:
+        shutil.copy(os.path.join(root, rel), os.path.join(tmp, os.path.basename(rel)))
+        units, _ = mod.discover_units(tmp, precise=False)
+        return len(units)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def changed_test_files(root, base, head, stack):
+    p = git(root, "diff", "--name-only", "--diff-filter=AMR", base, head)
+    mod = stack_module(stack)
+    return [f for f in p.stdout.split("\n") if f and STACK_EXTS.get(os.path.splitext(f)[1]) == stack
+            and mod.is_test_path(f)]
+
+
+def check_safety_net(ctx):
+    root, wf, head = ctx["root"], ctx["wf"], ctx["head"]
+    obs = wf["observations"]
+    with open(os.path.join(root, wf["spec"]), encoding="utf-8", errors="replace") as f:
+        paths = where_paths(f.read())
+    rails = ctx.get("rails", {})
+    evidence, todo = [], []
+    for stack in sorted(rails):
+        if stack == "node":
+            for runner, names in RANK_AND_REPORT:
+                if any(os.path.exists(os.path.join(root, n)) for n in names):
+                    return False, "rank-and-report", \
+                        "STOP: human safety-net rank-and-report %s" % runner
+        rank, problem = rank_at_head(ctx, stack)
+        if problem:
+            return False, problem, "STOP: human safety-net %s" % problem
+        evidence.append(json.dumps(rank, sort_keys=True))
+        for u in rank["not_netted"]:
+            if in_scope(u["path"], paths) and not u.get("covered_by"):
+                return False, u["id"], "STOP: human safety-net not-netted %s" % u["id"]
+        claimed = {u["path"] for k in ("ranked", "remainder", "not_netted") for u in rank[k]}
+        claimed |= {c.split("::")[0] for c in rank["covered"]}
+        mod = stack_module(stack)
+        for path in paths:
+            if (STACK_EXTS.get(os.path.splitext(path)[1]) == stack and tracked(root, path)
+                    and os.path.isfile(os.path.join(root, path)) and not mod.is_test_path(path)
+                    and path not in claimed and units_in_file(root, path, stack) > 0):
+                return False, path, "STOP: human safety-net unclaimed %s" % path
+        todo += [(stack, u["id"]) for k in ("ranked", "remainder") for u in rank[k]
+                 if in_scope(u["path"], paths)]
+    digest = hashlib.sha256("\n".join(evidence).encode()).hexdigest()
+    last = obs.get("net_last")
+    if todo:
+        if last and last["head"] != head:
+            for stack in sorted({s for s, _ in todo}):
+                if changed_test_files(root, last["head"], head, stack):
+                    unit = next(u for s, u in todo if s == stack)
+                    return False, digest, "STOP: human safety-net %s" % unit
+        obs["net_last"] = {"head": head}
+        obs.setdefault("net_base", head)
+        save(root, wf)
+        return False, digest, ("NEXT: safety-net test-safety-net net %s; commit the net's tests "
+                               "on the work branch where the rail discovers them"
+                               % ", ".join(u for _, u in todo))
+    base = obs.get("net_base")
+    if base:
+        for stack in sorted(rails):
+            files = changed_test_files(root, base, head, stack)
+            if not files:
+                continue
+            out = {}
+            line = detached_line(ctx, "safety-net", ["listing", head, rails[stack]],
+                                 ["job", "listing", root, head, json.dumps(rails[stack])],
+                                 rails[stack], out)
+            if line:
+                return False, digest, line
+            have = set(out.get("files", []))
+            for f in files:
+                if f not in have:
+                    return False, digest, "STOP: human safety-net not-collected %s" % f
+    return True, digest, None
+
+
 CHECKS = {"work-branch": check_work_branch, "spec": check_spec, "lint": check_lint,
-          "verify-loop": check_verify_loop}
+          "verify-loop": check_verify_loop, "safety-net": check_safety_net}
 
 
 # ---------------------------------------------------------------- human records

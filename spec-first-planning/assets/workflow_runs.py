@@ -379,11 +379,27 @@ def job_rail(root, commit, rail):
         shutil.rmtree(clone, ignore_errors=True)
 
 
+def job_listing(root, commit, rail):
+    """The files that hold at least one passing id in the full rail run at the commit."""
+    name = "list-" + hashlib.sha256(json.dumps([commit, rail]).encode()).hexdigest()[:12]
+    clone = clean_clone(root, commit, name)
+    try:
+        passing, problem = listing(clone, rail)
+    finally:
+        shutil.rmtree(clone, ignore_errors=True)
+    if problem:
+        return {"result": problem}
+    return {"result": "ok", "files": sorted({f for f, i in passing})}
+
+
 def main(argv):
     if len(argv) == 5 and argv[0] == "job" and argv[1] == "rail":
         print(json.dumps({"result": job_rail(argv[2], argv[3], json.loads(argv[4]))}))
         return 0
-    print("usage: workflow_runs.py job rail <root> <commit> <argv json>", file=sys.stderr)
+    if len(argv) == 5 and argv[0] == "job" and argv[1] == "listing":
+        print(json.dumps(job_listing(argv[2], argv[3], json.loads(argv[4]))))
+        return 0
+    print("usage: workflow_runs.py job rail|listing <root> <commit> <argv json>", file=sys.stderr)
     return 2
 
 

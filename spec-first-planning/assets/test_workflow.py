@@ -5,6 +5,7 @@ Spec: docs/factory/2026-12-10-workflow-file-spec.md, R1, R2, R3 (step list), R5.
 Stdlib only, offline: each test builds a throwaway git repo."""
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -538,6 +539,112 @@ class VerifyLoopRunTest(RailBase):
         self.commit()
         code, line = self.next()
         self.assertEqual(line, "STOP: human verify-loop masked-exit")
+
+
+TALLY_FG = "def f(x):\n    return x + 1\n\n\ndef g(x):\n    return x * 2\n"
+NET_G = ("import unittest\nimport tally\n\n\nclass G(unittest.TestCase):\n"
+         "    def test_g(self):\n        self.assertEqual(tally.g(2), 4)\n")
+
+
+class SafetyNetTest(RailBase):
+    """R3 safety-net: the spec's units must be netted by committed tests that the rail runs."""
+
+    def setUp(self):
+        super().setUp()
+        self.write("pyproject.toml", "[project]\nname = 'x'\n")
+        self.write("tally.py", TALLY_FG)
+        self.write("test_tally.py", UT_TEST)
+        self.commit()
+
+    def past_verify_loop(self, line):
+        for earlier in ("NEXT: verify-loop", "STOP: human verify-loop", "WAIT:"):
+            self.assertFalse(line.startswith(earlier), line)
+
+    def test_uncovered_unit_gives_the_net_step(self):
+        code, line = self.next()
+        self.assertTrue(line.startswith("NEXT: safety-net test-safety-net "), line)
+        self.assertIn("tally.py::g", line)
+        self.assertIn("commit the net's tests on the work branch", line)
+
+    def test_a_committed_net_the_rail_runs_passes(self):
+        self.next()
+        self.write("test_g.py", NET_G)
+        self.commit()
+        code, line = self.next()
+        self.past_verify_loop(line)
+        self.assertFalse(line.startswith("NEXT: safety-net") or
+                         line.startswith("STOP: human safety-net"), line)
+
+    def test_a_net_the_rail_never_runs_is_not_collected(self):
+        self.next()
+        self.write("tests/test_g.py", NET_G)      # no __init__.py: discover never runs it
+        self.commit()
+        code, line = self.next()
+        self.assertEqual(line, "STOP: human safety-net not-collected tests/test_g.py")
+
+    def test_unit_still_ranked_after_a_test_commit_stops(self):
+        self.next()
+        self.write("test_more.py", UT_TEST.replace("class T", "class More"))
+        self.commit()
+        code, line = self.next()
+        self.assertEqual(line, "STOP: human safety-net tally.py::g")
+
+    def test_untestable_unit_stops(self):
+        self.write("tally.py", TALLY_FG + "\n\nimport socket\n\n\ndef h(a):\n"
+                   "    s = socket.socket()\n    s.connect((a, 80))\n    return s\n")
+        self.commit()
+        code, line = self.next()
+        self.assertEqual(line, "STOP: human safety-net not-netted tally.py::h")
+
+    def test_untestable_unit_with_a_test_passes(self):
+        self.write("tally.py", TALLY + "\n\nimport socket\n\n\ndef h(a):\n"
+                   "    s = socket.socket()\n    s.connect((a, 80))\n    return s\n")
+        self.write("test_h.py", "import unittest\nfrom unittest import mock\nimport tally\n\n\n"
+                   "class H(unittest.TestCase):\n    def test_h(self):\n"
+                   "        with mock.patch('socket.socket'):\n            tally.h('x')\n")
+        self.commit()
+        code, line = self.next()
+        self.past_verify_loop(line)
+        self.assertFalse(line.startswith("NEXT: safety-net") or
+                         line.startswith("STOP: human safety-net"), line)
+
+    def test_every_unit_is_listed_not_only_the_top_ten(self):
+        body = "".join("def u%02d(x):\n    return x + %d\n\n\n" % (i, i) for i in range(12))
+        self.write("tally.py", TALLY + "\n\n" + body)
+        self.commit()
+        code, line = self.next()
+        for i in range(12):
+            self.assertIn("tally.py::u%02d" % i, line)
+
+    def test_units_outside_the_where_paths_are_not_netted_here(self):
+        self.write("tally.py", TALLY)
+        self.write("other.py", "def h(x):\n    return x\n")
+        self.commit()
+        code, line = self.next()
+        self.past_verify_loop(line)
+        self.assertFalse(line.startswith("NEXT: safety-net") or
+                         line.startswith("STOP: human safety-net"), line)
+
+    def test_source_rank_risk_skips_is_unclaimed(self):
+        self.write("tally.py", TALLY)
+        self.write("build/gen.py", "def gen():\n    return 1\n")
+        self.write("docs/x.md", READY_SPEC.replace("WHERE", "[where: tally.py, build/gen.py]"))
+        self.commit()
+        code, line = self.next()
+        self.assertEqual(line, "STOP: human safety-net unclaimed build/gen.py")
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_rank_and_report_stack_stops(self):
+        self.write("tally.py", TALLY)
+        self.write("lib.js", "function add(a, b) { return a + b; }\nmodule.exports = {add};\n")
+        self.write("lib.test.js", "const {test} = require('node:test');\nconst assert = require('node:assert');\n"
+                   "const {add} = require('./lib.js');\ntest('add', () => assert.equal(add(1, 2), 3));\n")
+        self.write("jest.config.js", "module.exports = {};\n")
+        self.write("docs/x.md", READY_SPEC.replace("WHERE", "[where: tally.py, lib.js]"))
+        self.commit()
+        self.assertEqual(self.set_rail("node", "--test", stack="node")[0], 0)
+        code, line = self.next()
+        self.assertEqual(line, "STOP: human safety-net rank-and-report jest")
 
 
 if __name__ == "__main__":
