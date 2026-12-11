@@ -441,6 +441,30 @@ def rail_problem(argv):
     return None
 
 
+class Unready(Exception):
+    """A step read a result of an earlier step that this evaluation never produced."""
+
+
+def rails_of(ctx):
+    """The accepted rails, set only by verify-loop (or, later, its waiver)."""
+    if "rails" not in ctx:
+        raise Unready("verify-loop")
+    return ctx["rails"]
+
+
+def plan_of(ctx):
+    """This feature's plan, set only by the plan step."""
+    if "plan" not in ctx:
+        raise Unready("plan")
+    return ctx["plan"]
+
+
+def remember(ctx, wf):
+    """Save the workflow file unless this evaluation is read-only (the grant path)."""
+    if not ctx.get("readonly"):
+        save(ctx["root"], wf)
+
+
 def recorded_rail(wf, stack):
     recs = [r for r in wf["human_records"] if r["kind"] == "set-rail" and r["stack"] == stack]
     return recs[-1]["argv"] if recs else None
@@ -479,7 +503,7 @@ def check_verify_loop(ctx):
             obs = wf["observations"]
             if not obs.get("installer_hint"):
                 obs["installer_hint"] = True
-                save(root, wf)
+                remember(ctx, wf)
                 return False, "no-rail:" + stack, (
                     "NEXT: verify-loop verifier-installer test rail only: decline the ci "
                     "proposal (this step runs before the grant, so verifier-installer's rule "
@@ -644,7 +668,7 @@ def check_safety_net(ctx):
     obs = wf["observations"]
     with open(os.path.join(root, wf["spec"]), encoding="utf-8", errors="replace") as f:
         paths = where_paths(f.read())
-    rails = ctx.get("rails", {})
+    rails = rails_of(ctx)
     evidence, todo = [], []
     for stack in sorted(rails):
         if stack == "node":
@@ -679,7 +703,7 @@ def check_safety_net(ctx):
                     return False, digest, "STOP: human safety-net %s" % unit
         obs["net_last"] = {"head": head}
         obs.setdefault("net_base", head)
-        save(root, wf)
+        remember(ctx, wf)
         return False, digest, ("NEXT: safety-net test-safety-net net %s; commit the net's tests "
                                "on the work branch where the rail discovers them"
                                % ", ".join(u for _, u in todo))
@@ -856,7 +880,7 @@ def branch_exists(root, branch):
 
 
 def plan_hint(ctx, spec_rel):
-    rails = [planned(a) for _, a in sorted(ctx.get("rails", {}).items())]
+    rails = [planned(a) for _, a in sorted(rails_of(ctx).items())]
     cmds = ["[cmd: %s]" % show(a) for a in rails + [AUDIT_ARGV]]
     return ("NEXT: plan spec-first-planning run spec_to_tasks.py %s --envelope . after the last "
             "requirement of the spec carries these acceptance criteria, one [cmd:] each: %s; "
@@ -883,7 +907,7 @@ def check_plan(ctx):
     if errs:
         return False, evidence, "STOP: human plan check-envelope %s" % errs[0]
     parse = sibling_module("factory-conductor", "conductor.py", "_wf_conductor")._where_paths
-    rails = {k: planned(v) for k, v in ctx.get("rails", {}).items()}
+    rails = {k: planned(v) for k, v in rails_of(ctx).items()}
     commands = []
     for t in payload["tasks"]:
         if not t.get("where") or not parse(t["where"]):
@@ -934,7 +958,7 @@ def check_verify_skill(ctx):
     untracked SKILL.md or script passes on disk and fails every evidence gate), and every
     feature the plan names has a feature file committed at HEAD."""
     root, head = ctx["root"], ctx["head"]
-    payload = ctx["plan"]["payload"]
+    payload = plan_of(ctx)["payload"]
     skill = (payload.get("verification") or {}).get("skill")
     if not isinstance(skill, str) or not skill.strip():
         return False, "no-verification", (
@@ -979,7 +1003,7 @@ def check_gate_plan(ctx):
     """forge.py gate-plan --time on the plan, detached and keyed by commit and plan; the
     output is kept as evidence for the commit."""
     root, head, wf = ctx["root"], ctx["head"], ctx["wf"]
-    plan = ctx["plan"]
+    plan = plan_of(ctx)
     payload = plan["payload"]
     if payload.get("intake_items") or payload.get("ideas"):
         # no human has approved these commands; --time would run them (R3)
@@ -1055,24 +1079,68 @@ def cmd_next(a):
     root = a.root
     wf = load(root, a.feature)
     ident = wf["identity"]
-    head = head_commit(root)
-    ctx = {"root": root, "wf": wf, "branch": current_branch(root),
-           "default": default_branch(root), "head": head}
+    ctx = make_ctx(root, wf)
+    head = ctx["head"]
 
     allowed = {b for b in (ident.get("work_branch"), ident.get("run_branch")) if b}
     if allowed and ctx["branch"] not in allowed:
         return emit_stop("wrong-branch %s" % (ctx["branch"] or "HEAD"))
 
+    bad = tamper_line(wf)
+    if bad:
+        return emit_stop(bad)
+    sid, evidence, line = evaluate(ctx)
+    if sid is None:
+        print("DONE")
+        return 0
+    return finish_line(root, wf, sid, line, head, evidence)
+
+
+def make_ctx(root, wf, readonly=False):
+    """The state every check reads. readonly: write nothing to the workflow file."""
+    return {"root": root, "wf": wf, "branch": current_branch(root),
+            "default": default_branch(root), "head": head_commit(root), "readonly": readonly}
+
+
+def tamper_line(wf):
+    """None when the file's template and steps are what init wrote (no amendment is
+    accepted in this build), else the STOP reason (R7)."""
+    t = wf.get("template") or {}
+    if t.get("name") not in TEMPLATES:
+        return "workflow-tampered unknown template %r" % t.get("name")
+    if t.get("version") != TEMPLATE_VERSION:
+        return "template-changed %s %s" % (t.get("version"), TEMPLATE_VERSION)
+    want = [{"id": s, "skill": k, "gate": True} for s, k in TEMPLATES[t["name"]]]
+    if wf.get("steps") != want:
+        return "workflow-tampered steps differ from %s" % t["name"]
+    if wf.get("amendments"):
+        return "workflow-tampered an amendment that amend would refuse"
+    return None
+
+
+def evaluate(ctx, upto=None):
+    """Run each step's check in order until one is not done, or until the step `upto`
+    (not run). Returns (step, evidence, line) for the first step that is not done, or
+    (None, None, None). The one loop that next and write_grant.py share: a step is never
+    skipped, so a later step can only read results an earlier step produced (Unready
+    otherwise). Writes to the workflow file go through remember(), which a read-only
+    evaluation (ctx["readonly"]) turns off."""
+    wf = ctx["wf"]
+    ident = wf["identity"]
     for step in wf["steps"]:
         sid = step["id"]
+        if sid == upto:
+            break
         check = CHECKS.get(sid)
         if check is None:
-            line, evidence = "STOP: human %s unmapped no checker in this build" % sid, sid
-            return finish_line(root, wf, sid, line, head, evidence)
+            return sid, sid, "STOP: human %s unmapped no checker in this build" % sid
         try:
             ok, evidence, line = check(ctx)
         except Missing as e:
             ok, evidence, line = False, "missing", "STOP: human %s checker-missing %s" % (sid, e)
+        except Unready as e:
+            ok, evidence = False, "unready"
+            line = "STOP: human %s unmapped %s not evaluated" % (sid, e)
         except Exception as e:        # R2: one line always, never a traceback and no line
             ok, evidence = False, "crash"
             line = "STOP: human %s unmapped %s: %s" % (sid, type(e).__name__,
@@ -1080,11 +1148,10 @@ def cmd_next(a):
         if ok:
             if sid == "work-branch" and not ident.get("work_branch"):
                 ident["work_branch"] = ctx["branch"]
-                save(root, wf)
+                remember(ctx, wf)
             continue
-        return finish_line(root, wf, sid, line, head, evidence)
-    print("DONE")
-    return 0
+        return sid, evidence, line
+    return None, None, None
 
 
 def finish_line(root, wf, sid, line, head, evidence):

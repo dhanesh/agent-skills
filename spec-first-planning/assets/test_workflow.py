@@ -1107,5 +1107,74 @@ class GatePlanTest(VerifySkillTest):
         self.assertIn("approve-commands", line)
 
 
+class LoopTest(RailBase):
+    """The one step loop (next and write_grant.py): the step list comes from the template
+    (R7), a read-only evaluation writes nothing, and a result of a step that never ran is
+    one STOP line, not an empty default."""
+
+    def edit_wf(self, change):
+        wf = self.wf()
+        change(wf)
+        with open(self.wf_path(), "w") as f:
+            json.dump(wf, f)
+
+    def test_a_deleted_step_is_tampering(self):
+        self.edit_wf(lambda wf: wf["steps"].pop(3))
+        code, line = self.next()
+        self.assertEqual((code, line), (3, "STOP: workflow-tampered steps differ from "
+                                           "feature-unattended"))
+
+    def test_a_gate_turned_off_is_tampering(self):
+        self.edit_wf(lambda wf: wf["steps"][5].update(gate=False))
+        code, line = self.next()
+        self.assertTrue(line.startswith("STOP: workflow-tampered "), line)
+
+    def test_an_amendment_record_is_tampering(self):
+        self.edit_wf(lambda wf: wf["amendments"].append({"action": "skip", "step": "lint"}))
+        code, line = self.next()
+        self.assertTrue(line.startswith("STOP: workflow-tampered "), line)
+
+    def test_another_template_version_is_template_changed(self):
+        self.edit_wf(lambda wf: wf["template"].update(version=0))
+        code, line = self.next()
+        self.assertEqual(line, "STOP: template-changed 0 1")
+
+    def module(self):
+        sys.path.insert(0, HERE)
+        import workflow
+        return workflow
+
+    def test_a_readonly_evaluation_writes_nothing(self):
+        w = self.module()
+        with open(self.wf_path(), "rb") as f:
+            before = f.read()
+        lines = []
+        for _ in range(2):
+            ctx = w.make_ctx(self.root, w.load(self.root, "x"), readonly=True)
+            lines.append(w.evaluate(ctx)[2])
+        with open(self.wf_path(), "rb") as f:
+            self.assertEqual(f.read(), before)
+        for line in lines:          # the installer hint is not used up by a read-only call
+            self.assertTrue(line.startswith("NEXT: verify-loop verifier-installer "), line)
+
+    def test_a_result_that_no_step_produced_is_one_stop(self):
+        w = self.module()
+        saved = dict(w.CHECKS)
+        try:
+            w.CHECKS["verify-loop"] = lambda ctx: (True, "stub", None)   # sets no rails
+            ctx = w.make_ctx(self.root, w.load(self.root, "x"), readonly=True)
+            self.assertEqual(w.evaluate(ctx), ("safety-net", "unready",
+                                               "STOP: human safety-net unmapped verify-loop "
+                                               "not evaluated"))
+        finally:
+            w.CHECKS.clear()
+            w.CHECKS.update(saved)
+
+    def test_upto_does_not_run_that_step(self):
+        w = self.module()
+        ctx = w.make_ctx(self.root, w.load(self.root, "x"), readonly=True)
+        self.assertEqual(w.evaluate(ctx, upto="verify-loop"), (None, None, None))
+
+
 if __name__ == "__main__":
     unittest.main()
