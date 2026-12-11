@@ -153,14 +153,21 @@ class DetachedTest(unittest.TestCase):
         code = ("import sys; sys.path.insert(0, %r); import workflow_runs as W; "
                 "W.poll(%r, ['c1'], %r, %r, 999, 60)" % (HERE, self.w, rail, self.cwd))
         p = subprocess.Popen([PY, "-c", code], start_new_session=True)
-        time.sleep(0.6)
+        P = W.run_paths(self.w, ["c1"])
+        end = time.monotonic() + 10
+        while not os.path.exists(P["run"]) and time.monotonic() < end:
+            time.sleep(0.02)                 # kill the caller only once it started the run
+        time.sleep(0.1)
         os.killpg(p.pid, signal.SIGKILL)
         p.wait()
+        with open(P["run"]) as f:
+            started_by_caller = f.read()
         state, _ = W.poll(self.w, ["c1"], rail, self.cwd, 0.1, 60)
         self.assertEqual(state, "wait")
-        time.sleep(1.8)
-        state, cap = W.poll(self.w, ["c1"], rail, self.cwd, 0.1, 60)
+        state, cap = W.poll(self.w, ["c1"], rail, self.cwd, 15, 60)
         self.assertEqual((state, cap["exit"]), ("done", 0))
+        self.assertFalse(os.path.exists(P["lost"]), "the caller's run survived its kill")
+        self.assertTrue(started_by_caller)
 
     def test_capture_holds_output_and_exit(self):
         rail = [PY, "-c", "import sys; print('hi'); sys.stderr.write('err'); sys.exit(3)"]
@@ -280,8 +287,7 @@ class DetachedTest(unittest.TestCase):
     def test_hung_run_hits_the_timeout(self):
         hang = [PY, "-c", "import time; time.sleep(30)"]
         W.poll(self.w, ["c1"], hang, self.cwd, 0.2, 1)
-        time.sleep(1.8)
-        self.assertEqual(W.poll(self.w, ["c1"], hang, self.cwd, 0.2, 1)[0], "timeout")
+        self.assertEqual(W.poll(self.w, ["c1"], hang, self.cwd, 15, 1)[0], "timeout")
 
 
 if __name__ == "__main__":
