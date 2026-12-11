@@ -19,7 +19,7 @@ def _file(test):
 class Result(unittest.TextTestResult):
     def _rec(self, test, outcome):
         # ids only: an edit that disables or shadows an old test is judged statically on the
-        # protected file's parsed code (protected_tests_dryrun.ast_kept), not by a runtime
+        # protected file's parsed code (old_tests_dryrun.py (old tests run against new code)), not by a runtime
         # source hash, which misses helpers and setUp and breaks on decorators (diff review 51)
         line = None
         recs.append({"id": test.id(), "file": _file(test), "outcome": outcome, "line": line})

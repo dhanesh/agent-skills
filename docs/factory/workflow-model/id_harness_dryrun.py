@@ -75,7 +75,7 @@ def listing(clone, rail):
         if len(s) != 1 or s[0] != h_count or h_ok != (rc == 0):
             return None, None, "unmapped (harness %s/%s, rail %s exit %d)" % (h_count, h_ok, s, rc)
         # ids only; shadowing and disabling edits are judged on the protected file's parsed
-        # code at finish (protected_tests_dryrun.ast_kept)
+        # code at finish (old_tests_dryrun.py (old tests run against new code))
         passing = collections.Counter((f, i, ln) for f, i, o, ln in recs if o == "pass" and i is not None)
         return passing, {f for f, i, o, ln in recs if i is not None}, None
 
