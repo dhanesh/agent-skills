@@ -11,12 +11,31 @@ TEST = re.compile(r"(^|/)(test_[^/]*\.py|[^/]*_test\.(py|go|js)|[^/]*\.test\.(js
 def git(d, *a):
     return subprocess.run(["git", "-C", d, *a], capture_output=True, text=True, check=True).stdout
 
-def named(path, where):
-    """A [where:] entry names a file or a folder: match whole path segments, never a
-    substring (`cli` names `cli/args.py`, not `client.py`)."""
-    return any(path == w.rstrip("/") or path.startswith(w.rstrip("/") + "/") for w in where)
+import importlib.util
+_spec = importlib.util.spec_from_file_location("conductor", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "factory-conductor", "assets", "conductor.py"))
+_conductor = importlib.util.module_from_spec(_spec); _spec.loader.exec_module(_conductor)
 
-def check(d, grant_commit, head, allowed=(), where=("tally.py", "test_tally.py", "cli")):
+def where_paths(where):
+    """One parser: the conductor's `_where_paths` (backticks, `:symbol`, globs cut to their
+    directory), then `./` and backslashes normalised. `.` (a root glob such as `*.py`)
+    is refused at the plan step (`where-root`), so it never reaches finish."""
+    out = []
+    for w in where:
+        for p in _conductor._where_paths(w.replace("\\", "/")):
+            p = os.path.normpath(p).replace(os.sep, "/")
+            if p == ".":
+                raise ValueError("where-root")
+            out.append(p)
+    return out
+
+def named(path, where, skill_dir=None):
+    """A [where:] entry names a file or a folder by whole path segments (`cli` names
+    `cli/args.py`, not `client.py`); the plan's `verification.skill` folder is exempt, an
+    exact plan field, because maintain mode edits its features/."""
+    ws = where_paths(where) + ([skill_dir] if skill_dir else [])
+    return any(path == w or path.startswith(w + "/") for w in ws)
+
+def check(d, grant_commit, head, allowed=(), where=("./tally.py:fmt", "`test_tally.py`", "cli/*")):
     """Two layers, both exact git facts: (1) any file tracked at grant_commit that loses or
     changes a line, or is deleted or renamed, must be named by a task's [where:] or by
     [changes-tests:] (this catches snapshot and golden files with no name list); (2) a
@@ -35,10 +54,10 @@ def check(d, grant_commit, head, allowed=(), where=("tally.py", "test_tally.py",
         changed = dele != "0" or " => " in path
         if changed and src in at_grant and src not in allowed:
             out.append(src)
-        elif changed and src in loose and src not in allowed and not named(src, where):
+        elif changed and src in loose and src not in allowed and not named(src, where, ".claude/skills/v"):
             out.append(src)
     gone = tracked - set(git(d, "ls-tree", "-r", "--name-only", head).split("\n"))
-    gone = {p for p in gone if p in at_grant or not named(p, where)}
+    gone = {p for p in gone if p in at_grant or not named(p, where, ".claude/skills/v")}
     out += sorted(p for p in gone if p not in allowed and p not in out)
     return "STOP: human protected-changed %s" % ",".join(sorted(out)) if out else "ok"
 
@@ -51,6 +70,8 @@ def repo():
     os.makedirs(os.path.join(d, "cli"))
     with open(os.path.join(d, "cli", "args.py"), "w") as f: f.write("X = 1\n")
     with open(os.path.join(d, "client.py"), "w") as f: f.write("Y = 1\n")
+    os.makedirs(os.path.join(d, ".claude/skills/v/features"))
+    with open(os.path.join(d, ".claude/skills/v/features/f.md"), "w") as f: f.write("x\n")
     git(d, "add", "-A"); git(d, "commit", "-qm", "base")
     return d, git(d, "rev-parse", "HEAD").strip()
 
@@ -73,6 +94,8 @@ CASES = [
     ("test file in where, still needs changes-tests", {"test_tally.py": BASE.replace("'x '", "'y '")}, (), "STOP: human protected-changed test_tally.py"),
     ("folder where names cli/ (rev18 #6)", {"cli/args.py": "X = 2\n"}, (), "ok"),
     ("client.py is not under cli/", {"client.py": "Y = 2\n"}, (), "STOP: human protected-changed client.py"),
+    ("where forms: ./, :symbol, backticks, glob", {"tally.py": "def fmt(s): return s\n", "cli/args.py": "X = 3\n"}, (), "ok"),
+    ("verify skill features/ edit (rev19 #7)", {".claude/skills/v/features/f.md": "edited\n"}, (), "ok"),
     ("source-only change", {"tally.py": "def fmt(s):\n    return s + ' '\n"}, (), "ok"),
 ]
 bad = 0

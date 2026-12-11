@@ -1,0 +1,163 @@
+{
+  "_type": "https://in-toto.io/Statement/v1",
+  "predicate": {
+    "assertions": [
+      {
+        "assertedBy": {
+          "skill": "spec-first-planning"
+        },
+        "command": [
+          "{python}",
+          "{skill_dir:spec-first-planning}/assets/spec_lint.py",
+          "spec.md"
+        ],
+        "result": {
+          "outcome": "passed"
+        },
+        "subject": [
+          {
+            "digest": {
+              "sha256": "c25b749111d4aeedcb2df059dd9f1b190cf8dff96d51f1494626b4084b9bdafc"
+            },
+            "name": "spec.md"
+          }
+        ],
+        "test": "spec-lint"
+      },
+      {
+        "assertedBy": {
+          "skill": "spec-first-planning"
+        },
+        "command": [
+          "{python}",
+          "{skill_dir:spec-first-planning}/assets/spec_to_tasks.py",
+          "spec.md"
+        ],
+        "result": {
+          "outcome": "passed"
+        },
+        "subject": [
+          {
+            "digest": {
+              "sha256": "c25b749111d4aeedcb2df059dd9f1b190cf8dff96d51f1494626b4084b9bdafc"
+            },
+            "name": "spec.md"
+          }
+        ],
+        "test": "coverage-total"
+      }
+    ],
+    "generatedAtTime": "2026-12-11T09:46:48Z",
+    "id": "task-plan-v1-20261211T094648Z-03a0f4",
+    "payload": {
+      "constraints": [
+        {
+          "id": "B1",
+          "text": "the text output without `--json` stays the same.",
+          "type": "invariant"
+        },
+        {
+          "id": "T1",
+          "text": "stdlib only.",
+          "type": "boundary"
+        }
+      ],
+      "coverage": {
+        "R1": [
+          "T1"
+        ],
+        "R2": [
+          "T2"
+        ]
+      },
+      "required_truths": [
+        {
+          "check": "python3 -m unittest discover",
+          "confidence": 0.8,
+          "id": "RT1",
+          "maps_to": [
+            "T1"
+          ],
+          "parent": "OUTCOME",
+          "reqs": [
+            1
+          ],
+          "status": "SPECIFICATION_READY",
+          "text": "`--json` prints a JSON list of item and count pairs in the text order"
+        },
+        {
+          "check": "python3 -m unittest discover",
+          "confidence": 0.9,
+          "id": "RT2",
+          "maps_to": [
+            "B1"
+          ],
+          "parent": "RT1",
+          "reqs": [
+            2
+          ],
+          "status": "SPECIFICATION_READY",
+          "text": "the old tests still pass unchanged"
+        }
+      ],
+      "spec": "spec.md",
+      "tasks": [
+        {
+          "id": "T1",
+          "requirement_ids": [
+            "R1"
+          ],
+          "title": "`tally --json` must print the counts as a JSON list of objects with `item` and `count`, in the same order as the text output",
+          "verify": [
+            {
+              "command": [
+                "{python}",
+                "-m",
+                "unittest",
+                "discover"
+              ],
+              "text": "a new test feeds `a\\nb\\na\\n` and expects `[{\"item\": \"a\", \"count\": 2}, {\"item\": \"b\", \"count\": 1}]`."
+            }
+          ],
+          "where": "tally.py, test_tally.py"
+        },
+        {
+          "id": "T2",
+          "requirement_ids": [
+            "R2"
+          ],
+          "title": "the text output without `--json` must stay byte for byte the same",
+          "verify": [
+            {
+              "command": [
+                "{python}",
+                "-m",
+                "unittest",
+                "discover"
+              ],
+              "text": "the existing tests in `test_tally.py` pass unchanged."
+            }
+          ],
+          "where": "tally.py"
+        }
+      ],
+      "title": "JSON output flag for tally",
+      "uncovered": []
+    },
+    "skillContract": "1",
+    "wasAttributedTo": {
+      "skill": "spec-first-planning",
+      "version": "2.18.0"
+    },
+    "wasRevisionOf": null
+  },
+  "predicateType": "https://github.com/dhanesh/agent-skills/skill-contract/task-plan/v1",
+  "subject": [
+    {
+      "digest": {
+        "sha256": "c25b749111d4aeedcb2df059dd9f1b190cf8dff96d51f1494626b4084b9bdafc"
+      },
+      "name": "spec.md"
+    }
+  ]
+}
