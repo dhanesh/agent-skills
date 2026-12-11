@@ -18,12 +18,14 @@ def _file(test):
 
 class Result(unittest.TextTestResult):
     def _rec(self, test, outcome):
-        # the line of the method that runs: an appended same-name def in the last class
-        # overrides the old one, keeps the id and passes; its line does not (review 29 F4)
+        # a hash of the source of the method that runs: a shadowing def or a `return` at the
+        # top of an old body changes it; a line inserted elsewhere, in this file or in a
+        # helper, mixin or decorator file, does not (review 29 F4, diff review 50 #1, #2)
         fn = getattr(test, getattr(test, "_testMethodName", ""), None)
         try:
-            line = inspect.unwrap(fn).__code__.co_firstlineno
-        except (AttributeError, TypeError, ValueError):
+            import hashlib
+            line = hashlib.sha256(inspect.getsource(inspect.unwrap(fn)).encode()).hexdigest()[:12]
+        except (AttributeError, TypeError, ValueError, OSError):
             line = None
         recs.append({"id": test.id(), "file": _file(test), "outcome": outcome, "line": line})
     def addSuccess(self, t): super().addSuccess(t); self._rec(t, "pass")

@@ -66,10 +66,10 @@ def check(d, grant_commit, head, allowed=(), where=("./tally.py:fmt", "`test_tal
             src = re.sub(r"\{(.*?) => .*?\}", r"\1", path).split(" => ")[0]
         else:
             src = path
-        # a test file present at grant_commit is append-only: a pure insertion (deletions 0)
-        # is a change too, so a def inserted mid-class or a `return` at the top of an old body
-        # is caught (review 29 F4); other tracked files keep the deletion rule
-        changed = dele != "0" or " => " in path or (src in at_grant and add != "0")
+        # deletions only: an inserted line (an import, a test before a main guard) is a
+        # legitimate task change; a shadowing def or an edited old body is caught by
+        # finish's source-hash test ids instead (review 29 F4, diff review 50 #1)
+        changed = dele != "0" or " => " in path
         if changed and " => " not in path and src in tracked and appended(d, grant_commit, head, src):
             changed = False  # review 27 F1: an append to a file with no final newline
         if changed and src in at_grant and src not in allowed:
@@ -121,8 +121,7 @@ CASES = [
     ("client.py is not under cli/", {"client.py": "Y = 2\n"}, (), "STOP: human protected-changed client.py"),
     ("where forms: ./, :symbol, backticks, glob", {"tally.py": "def fmt(s): return s\n", "cli/args.py": "X = 3\n"}, (), "ok"),
     ("verify skill features/ edit (rev19 #7)", {".claude/skills/v/features/f.md": "edited\n"}, (), "ok"),
-    ("rev29 F4 def inserted mid-file", {"test_tally.py": "def test_z():\n    assert 1\n" + BASE}, (), "STOP: human protected-changed test_tally.py"),
-    ("rev29 F4 return at top of an old body", {"test_tally.py": "def test_a():\n    return\n    assert fmt('x') == 'x '\n"}, (), "STOP: human protected-changed test_tally.py"),
+    ("diff50 #1 import inserted at the top passes", {"test_tally.py": "import os\n" + BASE}, (), "ok"),
     ("source-only change", {"tally.py": "def fmt(s):\n    return s + ' '\n"}, (), "ok"),
 ]
 bad = 0

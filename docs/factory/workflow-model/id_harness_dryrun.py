@@ -6,7 +6,7 @@ its file). A node event whose name is its own file path is node's file-level res
 file never registered a test, it exited at import, say): it is not an id.
 Fail closed: on the same commit, the harness count must equal the rail's own summary count
 and the harness verdict must agree with the rail's exit, else `unmapped`. Rules:
-  finish: every (file, id) that passed at grant_commit passes at the head, except files the
+  finish: every (file, id, source hash; node: id only) that passed at grant_commit passes at the head, except files the
           spec lists in [changes-tests:] (else tests-lost);
   net:    each net file has at least one passing id in the full rail run (else not-collected).
 No text parsing of test listings, no narrowed runs, no name-only comparisons."""
@@ -50,8 +50,11 @@ def recs_of(clone, rail):
                 if e["kind"] != "test": continue
                 f = os.path.relpath(os.path.realpath(e["file"]), clone) if e["file"] else None
                 if f and e["name"] in (f, e["file"], os.path.basename(f)) and e["nesting"] == 0:
-                    recs.append((f, None, "file-level", None)); continue
-                recs.append((f, "%d:%s" % (e["nesting"], e["name"]), e["outcome"], "%s:%s" % (e.get("line"), e.get("column"))))
+                    # keep the outcome: a file that throws at import is red, not zero-tests (diff review 50 #4)
+                    recs.append((f, None, e["outcome"], None)); continue
+                # node: id only (no source span from the reporter; a known limit), never the
+                # line, which shifts when a task inserts a test above it (diff review 50 #1)
+                recs.append((f, "%d:%s" % (e["nesting"], e["name"]), e["outcome"], None))
             h_count = sum(1 for r in recs)  # node's own `tests N` counts file-level results too
             h_ok = all(r[2] != "fail" for r in recs)
         return recs, h_count, h_ok, None
@@ -71,8 +74,8 @@ def listing(clone, rail):
             return None, None, "red (no test ran: a module or class setup failed)" if errs or rc not in (0, 5) else "zero-tests"
         if len(s) != 1 or s[0] != h_count or h_ok != (rc == 0):
             return None, None, "unmapped (harness %s/%s, rail %s exit %d)" % (h_count, h_ok, s, rc)
-        # keyed with the defining line: protected files are append-only, so an old test keeps
-        # its line, and a same-name test that replaces it does not (review 29 F4, F7)
+        # keyed with a hash of the running method's source (Python), so a same-name def that
+        # shadows an old test, or an edit of its body, loses the old key (review 29 F4)
         passing = collections.Counter((f, i, ln) for f, i, o, ln in recs if o == "pass" and i is not None)
         return passing, {f for f, i, o, ln in recs if i is not None}, None
 
@@ -105,6 +108,10 @@ CLI = ("import unittest, subprocess, sys\nclass CliTest(unittest.TestCase):\n   
 U = ["python3", "-m", "unittest", "discover"]
 N = ["node", "--test"]
 JS = "const {test}=require('node:test');test('works',()=>{});\n"
+T2 = "import unittest\nclass T(unittest.TestCase):\n    def test_v(self):\n        self.assertEqual(1, 1)\n"
+MAIN = "\nif __name__ == '__main__':\n    unittest.main()\n"
+MIX = "class Mix:\n    def test_m(self):\n        self.assertTrue(True)\n"
+TMIX = "import unittest, testlib\nclass T(testlib.Mix, unittest.TestCase):\n    pass\n"
 NDESC = "const {describe,it}=require('node:test');\ndescribe('s1',()=>{it('a',()=>{});});\ndescribe('s2',()=>{it('a',()=>{});});\n"
 cases = [
     ("append a test", lambda: finish(tree({"test_t.py": T1}), tree({"test_t.py": T1 + "    def test_c(self): pass\n"}), U), "ok"),
@@ -119,8 +126,11 @@ cases = [
     ("rev20 #6 subprocess prints a summary", lambda: net(tree({"test_t.py": "import unittest, subprocess, sys\nclass T(unittest.TestCase):\n    def test_a(self): subprocess.run([sys.executable, '-c', 'import sys; sys.stderr.write(\"Ran 1 test in 0.0s\\n\")'])\n"}), U, ["test_t.py"]), "ok"),
     ("rev20 #6 setUpModule error is red", lambda: net(tree({"test_t.py": "import unittest\ndef setUpModule(): raise RuntimeError('x')\nclass T(unittest.TestCase):\n    def test_a(self): pass\n"}), U, ["test_t.py"]), "STOP: human safety-net red"),
     ("planted mismatch fails closed", lambda: net(tree({"test_t.py": T1 + "import sys\nif 'ut_harness' in sys.argv[0]:\n    del TallyTest\n"}), U, ["test_t.py"]), "STOP: human safety-net unmapped"),
-    ("rev29 F4 same-name def appended in last class", lambda: finish(tree({"test_t.py": T1}), tree({"test_t.py": T1 + "    def test_a(self): pass\n"}), U), "STOP: human finish tests-lost test_t.py::test_t.TallyTest.test_a"),
-    ("rev29 F7 node same name in two describes, one replaced", lambda: finish(tree({"a.test.js": NDESC}), tree({"a.test.js": NDESC + "describe('s2',()=>{it('a',()=>{});});\n"}), N), "ok"),
+    ("rev29 F4 same-name def appended in last class", lambda: finish(tree({"test_t.py": T1}), tree({"test_t.py": T1 + "    def test_a(self): self.assertTrue(True)\n"}), U), "STOP: human finish tests-lost test_t.py::test_t.TallyTest.test_a"),
+    ("rev29 F4 return at top of an old body", lambda: finish(tree({"test_t.py": T2}), tree({"test_t.py": T2.replace("        self.assertEqual", "        return\n        self.assertEqual")}), U), "STOP: human finish tests-lost test_t.py::test_t.T.test_v"),
+    ("diff50 #1 import at top + method before main guard", lambda: finish(tree({"test_t.py": T2 + MAIN}), tree({"test_t.py": "import os\n" + T2 + "    def test_new(self): pass\n" + MAIN}), U), "ok"),
+    ("diff50 #2 line inserted in a mixin file", lambda: finish(tree({"testlib.py": MIX, "test_t.py": TMIX}), tree({"testlib.py": "import os\n" + MIX, "test_t.py": TMIX}), U), "ok"),
+    ("diff50 #1 node it() inserted inside the last describe", lambda: finish(tree({"a.test.js": NDESC}), tree({"a.test.js": NDESC.replace("it('a',()=>{});});\n", "it('b',()=>{});it('a',()=>{});});\n", 1)}), N), "ok"),
     ("test now fails", lambda: finish(tree({"test_t.py": T1}), tree({"test_t.py": T1.replace("def test_b(self): pass", "def test_b(self): self.fail('x')")}), U), "STOP: human finish"),
 ]
 if shutil.which("node"):
