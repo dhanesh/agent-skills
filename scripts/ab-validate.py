@@ -6001,10 +6001,10 @@ def _fc_planner_run(tree):
     conductor init, start, verify, review, merge, finish, with at least one task
     `proven` in the `status` lines. A tree without the conductor scores 0.
 
-    The grant is written in write_grant.py's shape (_fc_write_grant), the same on both
-    arms: since spec-first-planning R8, write_grant.py runs the workflow's pre-grant
-    checks, which this one-file fixture is not built to pass, and this probe measures the
-    planner-to-conductor handoff, not the grant (GrantTest covers that).
+    On a tree that ships workflow_testkit.py (spec-first-planning R8: write_grant.py runs
+    the workflow's pre-grant checks, and every caller builds a ready repo through that one
+    helper), the repo is its ready repo and the grant comes from the tree's own
+    write_grant.py; on an older tree, the one-file fixture below and its write_grant.py.
 
     None (PROBE_ERRORS) when the planner fails in a tree that has the conductor: a
     broken fixture must not read as an honest 0."""
@@ -6014,6 +6014,11 @@ def _fc_planner_run(tree):
     assets = os.path.join(tree, "spec-first-planning", "assets")
     tmp = tempfile.mkdtemp()
     root = os.path.join(tmp, "repo")
+    if os.path.isfile(os.path.join(assets, "workflow_testkit.py")):
+        try:
+            return _fc_planner_run_ready(tree, assets, conductor, root)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
     try:
         subprocess.run(["git", "init", "-q", "-b", "main", root], check=True,
                        capture_output=True)
@@ -6038,9 +6043,22 @@ def _fc_planner_run(tree):
                                  "planner-derived run: spec_to_tasks --envelope failed: %s"
                                  % (r.stderr or r.stdout).strip()[-200:]))
             return None
-        _fc_write_grant(_fc_tree(tree)[1], root, env[0],
-                        {"read_only": "auto", "local_reversible": "grant"},
-                        budget={"max_dispatches": 10})
+        answers = os.path.join(tmp, "answers.json")
+        with open(answers, "w", encoding="utf-8") as f:
+            json.dump({"branch_pattern": "factory/*",
+                       "gate_policy": {"read_only": "auto", "local_reversible": "grant"},
+                       "expires_at": (datetime.now(timezone.utc) + timedelta(days=1))
+                       .strftime("%Y-%m-%dT%H:%M:%SZ"),
+                       "budget": {"max_dispatches": 10}}, f)
+        r = subprocess.run([sys.executable, "-I", os.path.join(assets, "write_grant.py"),
+                            "--root", root, "--spec", "docs/spec.md", "--plan", env[0],
+                            "--answers", answers, "--accepted-by", "Dana"],
+                           capture_output=True, text=True, timeout=120)
+        if r.returncode != 0:
+            PROBE_ERRORS.append((tree, "spec-first-planning/assets/write_grant.py",
+                                 "planner-derived run: write_grant failed: %s"
+                                 % (r.stderr or r.stdout).strip()[-200:]))
+            return None
 
         def run(*argv):
             return subprocess.run([sys.executable, "-I", conductor, *argv, "--root", root],
@@ -6055,6 +6073,57 @@ def _fc_planner_run(tree):
         return 1 if proven else 0
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _fc_planner_run_ready(tree, assets, conductor, root):
+    """_fc_planner_run on a tree with workflow_testkit.py: its ready repo (built in a child
+    process, so nothing of the tree is imported here), the tree's write_grant.py with
+    every pre-grant workflow check, then the same conductor drive. {skill_dir:<name>}
+    resolves to the tree's own skills (SKILL_CONTRACT_PATH)."""
+    env = dict(os.environ, SKILL_CONTRACT_PATH=os.path.abspath(tree), SPEC_LINT_SKILL_ROOTS="")
+    build = ("import sys, json; sys.path.insert(0, %r); import workflow_testkit as K; "
+             "r = K.ready_repo(root=%r, slug='spec', work_branch='factory/work'); "
+             "r['answers'] = K.good_answers(r); print(json.dumps(r))" % (assets, root))
+    r = subprocess.run([sys.executable, "-c", build], capture_output=True, text=True,
+                       timeout=300, env=env)
+    try:
+        ready = json.loads(r.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        PROBE_ERRORS.append((tree, "spec-first-planning/assets/workflow_testkit.py",
+                             "planner-derived run: ready_repo failed: %s"
+                             % (r.stderr or r.stdout).strip()[-200:]))
+        return None
+    plan = os.path.join(root, ready["plan"])
+    answers = os.path.join(os.path.dirname(root), "answers.json")
+    with open(answers, "w", encoding="utf-8") as f:
+        json.dump(dict(ready["answers"], budget={"wall_clock_min": 120,
+                                                 "max_dispatches": 10}), f)
+    r = subprocess.run([sys.executable, "-I", os.path.join(assets, "write_grant.py"),
+                        "--root", root, "--spec", ready["spec"], "--plan", plan,
+                        "--answers", answers, "--accepted-by", "Dana"],
+                       capture_output=True, text=True, timeout=600, env=env)
+    if r.returncode != 0:
+        PROBE_ERRORS.append((tree, "spec-first-planning/assets/write_grant.py",
+                             "planner-derived run: write_grant failed: %s"
+                             % (r.stderr or r.stdout).strip()[-200:]))
+        return None
+
+    def run(*argv):
+        return subprocess.run([sys.executable, "-I", conductor, *argv, "--root", root],
+                              capture_output=True, text=True, timeout=300, env=env)
+
+    with open(plan, encoding="utf-8") as f:
+        ids = [t["id"] for t in json.load(f)["predicate"]["payload"]["tasks"]]
+    run("init", "--plan", plan)
+
+    def record(tid, sha):
+        for feature in ("notes-create", "notes-list"):
+            _fc_record(root, feature, sha)
+
+    _fc_drive(run, ids, record)
+    proven = _fc_status_proven(run, ids)
+    run("finish")
+    return 1 if proven else 0
 
 
 def check_factory_conductor(old, new):

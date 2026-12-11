@@ -103,27 +103,20 @@ def ready_spec(slug="x", cmds=(RAIL_CMD, AUDIT_CMD)):
     return text.replace("verify-export", "verify-notes").replace("export-download", "notes-create")
 
 
-def ready_repo(root=None, slug="x", work_branch="feat", env=None, edit_spec=None,
-               files=None, feature_cells=None, spec_rel=None):
-    """Build the repo; return {"root", "spec", "plan", "work_branch", "slug"}.
-    edit_spec(text) -> text changes the spec; files {rel: text} are committed with it;
-    feature_cells (a list) adds a '- cells:' line to the notes-create feature;
-    spec_rel puts the spec at that path (for an intake spec in its ignored folder)."""
-    root = root or tempfile.mkdtemp(prefix="wf-ready-")
-    os.makedirs(root, exist_ok=True)
-    env = env or dict(os.environ, SPEC_LINT_SKILL_ROOTS="")
-    git(root, "init", "-q", "-b", "main")
-    git(root, "config", "user.email", "t@example.invalid")
-    git(root, "config", "user.name", "t")
-    write(root, "README.md", "ready repo\n")
-    git(root, "add", "-A")
-    git(root, "commit", "-qm", "base")
-    git(root, "switch", "-qc", work_branch)
-    spec = spec_rel or "docs/%s.md" % slug
-    text = ready_spec(slug)
-    write(root, spec, edit_spec(text) if edit_spec else text)
-    for rel, body in (files or {}).items():
-        write(root, rel, body)
+def pin_skills():
+    """Point SKILL_CONTRACT_PATH at the skills beside this one (unless the caller set it), so
+    the workflow and factory-conductor resolve {skill_dir:<name>} to these copies and never
+    to whatever happens to be installed on this machine. Returns the environment."""
+    os.environ.setdefault("SKILL_CONTRACT_PATH", SKILLS)
+    return os.environ
+
+
+def ready_product(root, feature_cells=None, message="feature"):
+    """Commit the ready product on the current branch of the git repo at root: tally.py and
+    its unittest rail, the notes-app with its committed verify skill (verify-notes), and a
+    security baseline. Whatever is already staged or untracked goes into the same commit.
+    feature_cells (a list) adds a '- cells:' line to the notes-create feature."""
+    pin_skills()
     write(root, "tally.py", TALLY)
     write(root, "test_tally.py", UT_TEST)
     write(root, "pyproject.toml", "[project]\nname = 'x'\n")
@@ -141,12 +134,18 @@ def ready_repo(root=None, slug="x", work_branch="feat", env=None, edit_spec=None
             f.write(text)
     git(root, "add", "-A")
     git(root, "add", "-f", ".claude")
-    git(root, "commit", "-qm", "feature")
+    git(root, "commit", "-qm", message)
     subprocess.run([sys.executable, AUDIT, root, "--fail-on", "never", "--write-baseline",
                     os.path.join(root, ".security", "posture-baseline.json")],
                    check=True, capture_output=True)
     git(root, "add", ".security/posture-baseline.json")
     git(root, "commit", "-qm", "baseline")
+
+
+def init_and_derive(root, spec, env=None):
+    """workflow.py init for the spec, then spec_to_tasks.py --envelope; returns the plan
+    path relative to root."""
+    env = env or dict(os.environ, SPEC_LINT_SKILL_ROOTS="")
     subprocess.run([sys.executable, os.path.join(HERE, "workflow.py"), "init", "--mode",
                     "unattended", "--template", "feature-unattended", "--spec", spec,
                     "--root", root], check=True, capture_output=True, env=env)
@@ -154,8 +153,31 @@ def ready_repo(root=None, slug="x", work_branch="feat", env=None, edit_spec=None
                         "--envelope", "."], cwd=root, check=True, capture_output=True,
                        text=True, env=env)
     plan = [l for l in p.stdout.splitlines() if l.startswith("ENVELOPE: ")][-1][10:]
-    return {"root": root, "spec": spec,
-            "plan": os.path.relpath(os.path.realpath(plan), os.path.realpath(root)),
+    return os.path.relpath(os.path.realpath(os.path.join(root, plan)), os.path.realpath(root))
+
+
+def ready_repo(root=None, slug="x", work_branch="feat", env=None, edit_spec=None,
+               files=None, feature_cells=None, spec_rel=None):
+    """Build the repo; return {"root", "spec", "plan", "work_branch", "slug"}.
+    edit_spec(text) -> text changes the spec; files {rel: text} are committed with it;
+    feature_cells (a list) adds a '- cells:' line to the notes-create feature;
+    spec_rel puts the spec at that path (for an intake spec in its ignored folder)."""
+    root = root or tempfile.mkdtemp(prefix="wf-ready-")
+    os.makedirs(root, exist_ok=True)
+    git(root, "init", "-q", "-b", "main")
+    git(root, "config", "user.email", "t@example.invalid")
+    git(root, "config", "user.name", "t")
+    write(root, "README.md", "ready repo\n")
+    git(root, "add", "-A")
+    git(root, "commit", "-qm", "base")
+    git(root, "switch", "-qc", work_branch)
+    spec = spec_rel or "docs/%s.md" % slug
+    text = ready_spec(slug)
+    write(root, spec, edit_spec(text) if edit_spec else text)
+    for rel, body in (files or {}).items():
+        write(root, rel, body)
+    ready_product(root, feature_cells=feature_cells)
+    return {"root": root, "spec": spec, "plan": init_and_derive(root, spec, env),
             "work_branch": work_branch, "slug": slug}
 
 

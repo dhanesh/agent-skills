@@ -753,7 +753,7 @@ def check_security_baseline(ctx):
     cannot hide a finding, and a git-ignored one adds no key) must give exactly the keys
     of the committed baseline, and no high finding."""
     root, head = ctx["root"], ctx["head"]
-    tool = sibling("security-posture-audit", "audit_posture.py")
+    tool = conductor_tool("security-posture-audit", "assets/audit_posture.py", root)
     runs = sibling_runs()
     name = "audit-" + head[:12]
     clones = os.path.join(root, ".skill-contract", "clones")
@@ -1069,6 +1069,19 @@ def check_gate_plan(ctx):
             "%s --root . --time` in the spec or the verify skill's feature map, re-derive the "
             "plan, then run workflow.py next" % plan["path"])
     return True, "gate:" + digest, None
+
+
+def conductor_tool(skill, rel, root):
+    """The path of a tool that a plan command names as {skill_dir:<skill>}, found the way
+    factory-conductor's verify finds it (contract_check.skill_index from the repo, no
+    sibling root): the baseline checked here must be the audit conductor re-runs, and a
+    sibling copy can differ from the installed one. Missing when no root holds it."""
+    cc = sibling_module("spec-first-planning", "contract_check.py", "_wf_contract_check")
+    d = cc.skill_index(cwd=root).get(skill)
+    path = os.path.join(d, rel) if d else None
+    if not path or not os.path.isfile(path):
+        raise Missing("%s/%s (as conductor resolves {skill_dir:%s})" % (skill, rel, skill))
+    return path
 
 
 # ---------------------------------------------------------------- grant (R3, R8, R2)

@@ -27,7 +27,9 @@ def git(root, *args):
                           text=True).stdout.strip()
 
 
-ENV = dict(os.environ, SPEC_LINT_SKILL_ROOTS="", WORKFLOW_WAIT_S="60")  # no installed-copy staleness in tests
+ENV = dict(os.environ, SPEC_LINT_SKILL_ROOTS="", WORKFLOW_WAIT_S="60",
+           SKILL_CONTRACT_PATH=os.environ.get("SKILL_CONTRACT_PATH")
+           or os.path.dirname(os.path.dirname(HERE)))  # no installed-copy staleness in tests
 
 
 def run(root, *args, env=None):
@@ -1362,6 +1364,17 @@ class GrantTest(unittest.TestCase):
             f.write("\n<!-- edited after the grant -->\n")
         code, line = self.next()
         self.assertTrue(line.startswith("STOP: human grant ask stale "), line)
+
+    def test_the_audit_is_found_the_way_conductor_finds_it(self):
+        # no SKILL_CONTRACT_PATH and an empty HOME: conductor could not resolve
+        # {skill_dir:security-posture-audit}, so the baseline step cannot pass either,
+        # even though a sibling copy sits next to workflow.py
+        home = tempfile.mkdtemp()
+        env = dict(ENV, SKILL_CONTRACT_PATH="", HOME=home)
+        p = subprocess.run([sys.executable, TOOL, "next", "--root", self.root, "--feature", "x"],
+                           capture_output=True, text=True, env=env)
+        self.assertTrue(p.stdout.startswith("STOP: human security-baseline checker-missing "
+                                            "security-posture-audit"), p.stdout)
 
     def test_a_failing_step_refuses_and_writes_nothing(self):
         git(self.root, "rm", "-q", ".security/posture-baseline.json")
