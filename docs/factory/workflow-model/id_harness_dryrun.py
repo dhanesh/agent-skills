@@ -25,20 +25,21 @@ def run(clone, argv):
     r = subprocess.run(argv, cwd=clone, capture_output=True, text=True, timeout=600, stdin=subprocess.DEVNULL)
     return r.returncode, r.stdout + r.stderr
 
-def listing(clone, rail):
+def recs_of(clone, rail):
+    """(records [(file, id, outcome, line)], harness count, harness ok, problem or None),
+    from the runner's API, never from its printed text."""
     clone = os.path.realpath(clone)
-    """(Counter of passing (file, id), set of files with any id, problem or None)."""
     fd, out = tempfile.mkstemp(suffix=".json"); os.close(fd)
     try:
         if rail[1:3] == ["-m", "unittest"]:
             rc_h, _ = run(clone, [rail[0], os.path.join(HERE, "harness", "ut_harness.py"), out] + rail[3:])
             data = json.load(open(out)) if os.path.getsize(out) else None
-            if data is None: return None, None, "unmapped (harness crashed)"
-            recs = [(r["file"], r["id"], r["outcome"]) for r in data["recs"]]
+            if data is None: return None, None, None, "unmapped (harness crashed)"
+            recs = [(r["file"], r["id"], r["outcome"], r.get("line")) for r in data["recs"]]
             h_count, h_ok = data["ran"], data["ok"]
         else:
             if any(a.startswith("--test-reporter") for a in rail):
-                return None, None, "compound-rail (the rail sets its own reporter)"
+                return None, None, None, "compound-rail (the rail sets its own reporter)"
             # reporter flags go straight after `--test`: node reads arguments after the first
             # file pattern as script arguments, not options
             rc_h, _ = run(clone, rail[:2] + ["--test-reporter=" + os.path.join(HERE, "harness", "node_reporter.mjs"),
@@ -49,21 +50,31 @@ def listing(clone, rail):
                 if e["kind"] != "test": continue
                 f = os.path.relpath(os.path.realpath(e["file"]), clone) if e["file"] else None
                 if f and e["name"] in (f, e["file"], os.path.basename(f)) and e["nesting"] == 0:
-                    recs.append((f, None, "file-level")); continue
-                recs.append((f, "%d:%s" % (e["nesting"], e["name"]), e["outcome"]))
+                    recs.append((f, None, "file-level", None)); continue
+                recs.append((f, "%d:%s" % (e["nesting"], e["name"]), e["outcome"], "%s:%s" % (e.get("line"), e.get("column"))))
             h_count = sum(1 for r in recs)  # node's own `tests N` counts file-level results too
             h_ok = all(r[2] != "fail" for r in recs)
+        return recs, h_count, h_ok, None
+    finally:
+        os.remove(out)
+
+
+def listing(clone, rail):
+    """(Counter of passing (file, id, line), set of files with any id, problem or None)."""
+    recs, h_count, h_ok, p = recs_of(clone, rail)
+    if p: return None, None, p
+    if True:
         rc, text = run(clone, rail)
         s = rail_summary(text)
         if s == [0] and h_count == 0:
-            errs = any(o in ("error", "fail") for _, _, o in recs)  # setUpModule/setUpClass errors are recorded
+            errs = any(r[2] in ("error", "fail") for r in recs)  # setUpModule/setUpClass errors are recorded
             return None, None, "red (no test ran: a module or class setup failed)" if errs or rc not in (0, 5) else "zero-tests"
         if len(s) != 1 or s[0] != h_count or h_ok != (rc == 0):
             return None, None, "unmapped (harness %s/%s, rail %s exit %d)" % (h_count, h_ok, s, rc)
-        passing = collections.Counter((f, i) for f, i, o in recs if o == "pass" and i is not None)
-        return passing, {f for f, i, o in recs if i is not None}, None
-    finally:
-        os.remove(out)
+        # keyed with the defining line: protected files are append-only, so an old test keeps
+        # its line, and a same-name test that replaces it does not (review 29 F4, F7)
+        passing = collections.Counter((f, i, ln) for f, i, o, ln in recs if o == "pass" and i is not None)
+        return passing, {f for f, i, o, ln in recs if i is not None}, None
 
 def finish(g_tree, h_tree, rail, changes_tests=()):
     g, _, p = listing(g_tree, rail)
@@ -71,13 +82,13 @@ def finish(g_tree, h_tree, rail, changes_tests=()):
     h, _, p = listing(h_tree, rail)
     if p: return "STOP: human finish " + p
     g = collections.Counter({k: v for k, v in g.items() if k[0] not in changes_tests})
-    lost = sorted("%s::%s" % k for k in (g - h).elements())
+    lost = sorted("%s::%s@%s" % k for k in (g - h).elements())
     return "STOP: human finish tests-lost " + ",".join(lost) if lost else "ok"
 
 def net(tree, rail, files):
     h, _, p = listing(tree, rail)
     if p: return "STOP: human safety-net " + p
-    have = {f for f, i in h}
+    have = {k[0] for k in h}
     miss = [f for f in files if f not in have]
     return "STOP: human safety-net not-collected " + ",".join(miss) if miss else "ok"
 
@@ -94,6 +105,7 @@ CLI = ("import unittest, subprocess, sys\nclass CliTest(unittest.TestCase):\n   
 U = ["python3", "-m", "unittest", "discover"]
 N = ["node", "--test"]
 JS = "const {test}=require('node:test');test('works',()=>{});\n"
+NDESC = "const {describe,it}=require('node:test');\ndescribe('s1',()=>{it('a',()=>{});});\ndescribe('s2',()=>{it('a',()=>{});});\n"
 cases = [
     ("append a test", lambda: finish(tree({"test_t.py": T1}), tree({"test_t.py": T1 + "    def test_c(self): pass\n"}), U), "ok"),
     ("dup class hides old", lambda: finish(tree({"test_t.py": T1}), tree({"test_t.py": T1 + "class TallyTest(unittest.TestCase):\n    def test_z(self): pass\n"}), U), "STOP: human finish tests-lost"),
@@ -107,6 +119,8 @@ cases = [
     ("rev20 #6 subprocess prints a summary", lambda: net(tree({"test_t.py": "import unittest, subprocess, sys\nclass T(unittest.TestCase):\n    def test_a(self): subprocess.run([sys.executable, '-c', 'import sys; sys.stderr.write(\"Ran 1 test in 0.0s\\n\")'])\n"}), U, ["test_t.py"]), "ok"),
     ("rev20 #6 setUpModule error is red", lambda: net(tree({"test_t.py": "import unittest\ndef setUpModule(): raise RuntimeError('x')\nclass T(unittest.TestCase):\n    def test_a(self): pass\n"}), U, ["test_t.py"]), "STOP: human safety-net red"),
     ("planted mismatch fails closed", lambda: net(tree({"test_t.py": T1 + "import sys\nif 'ut_harness' in sys.argv[0]:\n    del TallyTest\n"}), U, ["test_t.py"]), "STOP: human safety-net unmapped"),
+    ("rev29 F4 same-name def appended in last class", lambda: finish(tree({"test_t.py": T1}), tree({"test_t.py": T1 + "    def test_a(self): pass\n"}), U), "STOP: human finish tests-lost test_t.py::test_t.TallyTest.test_a"),
+    ("rev29 F7 node same name in two describes, one replaced", lambda: finish(tree({"a.test.js": NDESC}), tree({"a.test.js": NDESC + "describe('s2',()=>{it('a',()=>{});});\n"}), N), "ok"),
     ("test now fails", lambda: finish(tree({"test_t.py": T1}), tree({"test_t.py": T1.replace("def test_b(self): pass", "def test_b(self): self.fail('x')")}), U), "STOP: human finish"),
 ]
 if shutil.which("node"):

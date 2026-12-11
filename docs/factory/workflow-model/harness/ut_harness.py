@@ -18,7 +18,14 @@ def _file(test):
 
 class Result(unittest.TextTestResult):
     def _rec(self, test, outcome):
-        recs.append({"id": test.id(), "file": _file(test), "outcome": outcome})
+        # the line of the method that runs: an appended same-name def in the last class
+        # overrides the old one, keeps the id and passes; its line does not (review 29 F4)
+        fn = getattr(test, getattr(test, "_testMethodName", ""), None)
+        try:
+            line = inspect.unwrap(fn).__code__.co_firstlineno
+        except (AttributeError, TypeError, ValueError):
+            line = None
+        recs.append({"id": test.id(), "file": _file(test), "outcome": outcome, "line": line})
     def addSuccess(self, t): super().addSuccess(t); self._rec(t, "pass")
     def addFailure(self, t, e): super().addFailure(t, e); self._rec(t, "fail")
     def addError(self, t, e): super().addError(t, e); self._rec(t, "error")

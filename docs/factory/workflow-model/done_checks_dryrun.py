@@ -40,7 +40,7 @@ def check(st, work_branch, pr=None, grant_live=False, reruns=None, work_pr=None,
         if reason not in BEFORE_FINISH:
             todo = [t for t in nocommit if t not in reruns]
             if todo:
-                return "NEXT: conductor workflow.py rerun %s (no-commits re-run before finish)" % todo[0]
+                return "WAIT: conductor rerun %s pid=<n>" % todo[0]   # detached (R9), never a NEXT the agent acts on (review 29 F5)
             failed = [t for t in nocommit if reruns.get(t) is False]
             if failed:
                 return "STOP: human integration-incomplete %s (re-run failed; restart-run)" % " ".join(failed)
@@ -240,7 +240,7 @@ NS = {"reason": "no_ready_tasks"}
 FIN = {"integration": {"passed": True, "head": H}, "pushed": True, "pr": True}
 OK_PR = {"state": "MERGED", "baseRefName": "main", "headRefOid": H, "body": "conductor body\n" + SECTION}
 RERUN = [
-    ("t1g: stopped, re-run pending", nc(NS), None, None, "NEXT: conductor workflow.py rerun T2"),
+    ("t1g: stopped, re-run pending", nc(NS), None, None, "WAIT: conductor rerun T2"),
     ("t1g: re-run passed -> finish", nc(NS), None, {"T2": True}, "NEXT: finish"),
     ("t1g: re-run failed, before push", nc(NS), None, {"T2": False}, "STOP: human integration-incomplete T2"),
     ("t1g: finished, merged -> DONE", nc(NS, FIN), OK_PR, {"T2": True}, "DONE"),
@@ -250,8 +250,8 @@ def keyed(st, rr, head=None):
     head = head or ((st.finished or {}).get("integration") or {}).get("head") or "h"
     return {(st.run_id, t, head): v for t, v in (rr or {}).items()}
 RERUN += [
-    ("restart: old run's False ignored", nc(NS), None, "OLDRUN", "NEXT: conductor workflow.py rerun T2"),
-    ("new head: old True ignored", nc(NS), None, "OLDHEAD", "NEXT: conductor workflow.py rerun T2"),
+    ("restart: old run's False ignored", nc(NS), None, "OLDRUN", "WAIT: conductor rerun T2"),
+    ("new head: old True ignored", nc(NS), None, "OLDHEAD", "WAIT: conductor rerun T2"),
 ]
 for name, st, pr, rr, want in RERUN:
     if rr == "OLDRUN":

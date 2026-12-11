@@ -6,7 +6,7 @@ export default async function* (source) {
     if (ev.type === 'test:pass' || ev.type === 'test:fail') {
       const d = ev.data;
       yield JSON.stringify({outcome: d.skip || d.todo ? 'skip' : (ev.type === 'test:pass' ? 'pass' : 'fail'),  // node does not fail a run on a todo
-        name: d.name, file: d.file ?? null, nesting: d.nesting, kind: d.details?.type ?? null}) + '\n';
+        name: d.name, file: d.file ?? null, nesting: d.nesting, line: d.line ?? null, column: d.column ?? null, kind: d.details?.type ?? null}) + '\n';
     }
   }
 }

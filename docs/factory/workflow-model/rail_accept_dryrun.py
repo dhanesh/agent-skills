@@ -8,6 +8,7 @@ a direct rail with `workflow.py set-rail`. For an accepted rail: exit 0, exactly
 line with a count above 0, and one planted failure must raise the count by one and give a
 non-zero exit (a confirmation, not a search)."""
 import os, re, subprocess, shutil, tempfile, glob
+import id_harness_dryrun as H   # the runner-API records (its own cases run on import)
 
 PY = ("python3", "python", "py")
 SUMMARY = re.compile(r"^(?:Ran (\d+) tests? in|(?:#|ℹ) tests (\d+)$)", re.M)
@@ -97,10 +98,17 @@ def check(clone, argv):
     base = counts(out0)
     if len(base) != 1:
         return "STOP: human verify-loop unmapped (%d summary lines)" % len(base)
-    if ran(out0) <= 0:
-        # no test ran but a module or class setup failed: red, whatever the exit (3.12 exits 5)
-        return "STOP: human verify-loop red" if re.search(r"FAILED \((?:failures|errors)=", out0) else "STOP: human verify-loop zero-tests"
-    if rc0 != 0:
+    # the verdict comes from the runner's API, never from printed text (review 29 F2): a
+    # `skipped=` from a setUpClass SkipTest, a setUpModule SkipTest or a subprocess's output
+    # is not a test that did not run, and a subprocess's `FAILED (` is not a failure here
+    recs, _, _, p = H.recs_of(clone, argv)
+    if p:
+        return "STOP: human verify-loop " + p
+    ran_n = sum(1 for r in recs if r[1] is not None and r[2] in ("pass", "fail", "error", "xfail"))
+    red = any(r[2] in ("fail", "error") for r in recs)
+    if ran_n <= 0 and not red:
+        return "STOP: human verify-loop zero-tests"
+    if red or rc0 != 0:
         return "STOP: human verify-loop red"
     for path in plant_files(clone, kind):
         with open(path) as f: orig = f.read()
@@ -114,10 +122,19 @@ def check(clone, argv):
     return "STOP: human verify-loop plant-not-collected"
 
 PY_T = "import unittest\nclass T(unittest.TestCase):\n    def test_a(self): pass\n"
+SKIPCLS = "import unittest\nclass S(unittest.TestCase):\n    @classmethod\n    def setUpClass(cls): raise unittest.SkipTest('no db')\n    def test_s(self): pass\n"
+def SUBOUT(text):
+    code = "import sys; sys.stderr.write(%r)" % text
+    return ("import unittest, subprocess, sys\nclass C(unittest.TestCase):\n    def test_c(self):\n"
+            "        subprocess.run([sys.executable, '-c', %r])\n" % code)
 JS_T = "const {test} = require('node:test');\ntest('x', () => {});\n"
 MJS_T = "import {test} from 'node:test';\ntest('x', () => {});\n"
 U = ["python3", "-m", "unittest"]
 CASES = [
+    ("rev29 F2 setUpClass SkipTest beside a real test", {"test_a.py": PY_T, "test_s.py": SKIPCLS}, U + ["discover"], "ok"),
+    ("rev29 F2 setUpModule SkipTest beside a real test", {"test_a.py": PY_T, "test_m.py": "import unittest\ndef setUpModule(): raise unittest.SkipTest('x')\n" + PY_T.replace("class T", "class M")}, U + ["discover"], "ok"),
+    ("rev29 F2 subprocess prints OK (skipped=1)", {"test_c.py": SUBOUT("OK (skipped=1)\n")}, U + ["discover"], "ok"),
+    ("rev29 F2 subprocess prints FAILED (failures=1)", {"test_c.py": SUBOUT("FAILED (failures=1)\n")}, U + ["discover"], "ok"),
     ("t1g flat discover", {"test_tally.py": PY_T}, U + ["discover"], "ok"),
     ("package discover", {"tests/__init__.py": "", "tests/test_x.py": PY_T}, U + ["discover"], "ok"),
     ("named module", {"test_tally.py": PY_T, "test_aaa.py": PY_T}, U + ["test_tally"], "ok"),
