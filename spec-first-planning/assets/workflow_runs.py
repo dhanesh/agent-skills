@@ -1,0 +1,391 @@
+"""Detached runs and the rail job for workflow.py (spec R3, R9, R11).
+
+Every command `next` runs that executes repo code runs here, in a detached process in its
+own session, so a shell tool that kills `next` does not kill the run. The run is keyed by
+the tool version, the commit and the argv; the run file, made with O_EXCL, is the lock, so
+two racing `next` calls share one run. Liveness is the heartbeat's mtime on the monotonic
+clock, never the pid (a pid is reused after a reboot) and never the wall clock (a wake from
+sleep or a clock step must not kill a live run). A lost run is started once more; a second
+loss is `run-lost`.
+
+The rail job (`workflow_runs.py job rail <root> <commit> <argv json>`) clones the commit
+under <root>/.skill-contract/clones/, runs the rail, lists test ids from the runner's own
+API (workflow_harness/), reconciles them with the rail's summary, and plants one failure
+to confirm the shape. It prints one JSON line: {"result": "ok"} or {"result": <reason>}.
+
+Standard library only; Python 3.10 or newer. Prototypes: docs/factory/workflow-model/
+detached_run_dryrun.py, rail_accept_dryrun.py and id_harness_dryrun.py."""
+import collections
+import glob
+import hashlib
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+HARNESS = os.path.join(HERE, "workflow_harness")
+TOOL_VERSION = "workflow-runs-1"
+STALE_S = 10.0
+RUN_TIMEOUT = 600          # R11: one command
+JOB_TIMEOUT = 3 * RUN_TIMEOUT + 120
+
+RUNNER = r'''
+import json, os, subprocess, sys, threading, time
+cap, hb, timeout, cwd, argv = sys.argv[1], sys.argv[2], float(sys.argv[3]), sys.argv[5], sys.argv[6:]
+stop = threading.Event()
+def beat():
+    while not stop.is_set():
+        open(hb, "w").close(); os.utime(hb, None); stop.wait(1.0)
+threading.Thread(target=beat, daemon=True).start()
+t = time.time()
+try:
+    p = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, timeout=timeout,
+                       stdin=subprocess.DEVNULL)
+    rec = {"argv": argv, "exit": p.returncode, "stdout": p.stdout[-20000:],
+           "stderr": p.stderr[-20000:], "secs": round(time.time() - t, 2)}
+except subprocess.TimeoutExpired:
+    rec = {"argv": argv, "exit": None, "timeout": True}
+with open(cap + ".tmp", "w") as f:
+    f.write(json.dumps(rec)); f.flush(); os.fsync(f.fileno())
+os.replace(cap + ".tmp", cap)
+stop.set()
+'''
+
+
+# ---------------------------------------------------------------- detached runs (R9)
+
+def run_paths(workdir, key_parts):
+    k = hashlib.sha256(json.dumps([TOOL_VERSION] + list(key_parts)).encode()).hexdigest()[:16]
+    d = {n: os.path.join(workdir, "%s.%s" % (k, n)) for n in ("cap", "run", "hb", "lost", "seen")}
+    d["key"] = "wfrun-" + k
+    return d
+
+
+def _start(P, argv, cwd, timeout):
+    try:
+        fd = os.open(P["run"], os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except FileExistsError:
+        return False
+    open(P["hb"], "w").close()
+    p = subprocess.Popen([sys.executable, "-c", RUNNER, P["cap"], P["hb"], str(timeout),
+                          P["key"], cwd, *argv],
+                         start_new_session=True, stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    os.write(fd, str(p.pid).encode())
+    os.close(fd)
+    return True
+
+
+def _stop_old(P):
+    """Kill the old runner's process group, but only when that pid's command line still
+    carries this run's key (a reused pid is someone else)."""
+    try:
+        with open(P["run"]) as f:
+            pid = int(f.read() or 0)
+    except (OSError, ValueError):
+        return
+    r = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True)
+    if pid > 1 and P["key"] in r.stdout:
+        try:
+            os.killpg(pid, signal.SIGKILL)
+        except OSError:
+            pass
+
+
+_BOOT = []
+
+
+def boot_id():
+    """Read once per process."""
+    if not _BOOT:
+        _BOOT.append(_read_boot_id())
+    return _BOOT[0]
+
+
+def _read_boot_id():
+    """This boot's identity: Linux boot_id read as a file, macOS kern.bootsessionuuid by the
+    absolute path /usr/sbin/sysctl, so a call under cron's short PATH reads the same id."""
+    try:
+        with open("/proc/sys/kernel/random/boot_id") as f:
+            v = f.read().strip()
+            if v:
+                return v
+    except OSError:
+        pass
+    try:
+        r = subprocess.run(["/usr/sbin/sysctl", "-n", "kern.bootsessionuuid"],
+                           capture_output=True, text=True)
+        if r.returncode == 0 and r.stdout.strip():
+            return r.stdout.strip()
+    except OSError:
+        pass
+    return None
+
+
+def _stale(P, mtime):
+    """Stale only when the same heartbeat mtime is still there STALE_S of monotonic time after
+    it was first seen; a stamp from another boot, or ahead of the clock, is stale at once; an
+    unknown boot id on either side is not a mismatch."""
+    now, boot = time.monotonic(), boot_id()
+    try:
+        with open(P["seen"]) as f:
+            seen_mtime, seen_at, seen_boot = json.load(f)
+    except (OSError, ValueError, TypeError):
+        seen_mtime, seen_at, seen_boot = None, None, boot
+    if seen_at is not None and ((seen_boot and boot and seen_boot != boot) or seen_at > now):
+        return True
+    if seen_mtime != mtime or seen_at is None:
+        with open(P["seen"], "w") as f:
+            json.dump([mtime, now, boot], f)
+        return False
+    return now - seen_at > STALE_S
+
+
+def _read_cap(P):
+    try:
+        with open(P["cap"]) as f:
+            rec = json.load(f)
+        return rec if "exit" in rec or rec.get("timeout") else None
+    except (OSError, ValueError):
+        return None
+
+
+def poll(workdir, key_parts, argv, cwd, wait_s, timeout):
+    """Start the run if needed, wait at most wait_s, and return one of
+    ("done", capture), ("timeout", capture), ("wait", pid) or ("lost", None)."""
+    os.makedirs(workdir, exist_ok=True)
+    P = run_paths(workdir, key_parts)
+    end = time.monotonic() + wait_s
+    while True:
+        if os.path.exists(P["cap"]):
+            rec = _read_cap(P)
+            if rec is not None:
+                return ("timeout" if rec.get("timeout") else "done"), rec
+            lost = True                      # an empty or unreadable capture is a lost run
+        elif not os.path.exists(P["run"]):
+            _start(P, argv, cwd, timeout)
+            lost = False
+        else:
+            beat = P["hb"] if os.path.exists(P["hb"]) else P["run"]
+            try:
+                lost = _stale(P, os.path.getmtime(beat))
+            except OSError:
+                lost = False                 # the runner is replacing its files right now
+        if lost:
+            if os.path.exists(P["lost"]):
+                return "lost", None
+            open(P["lost"], "w").close()
+            _stop_old(P)
+            for n in ("run", "cap", "hb", "seen"):
+                if os.path.exists(P[n]):
+                    os.remove(P[n])
+            continue
+        if time.monotonic() >= end:
+            try:
+                with open(P["run"]) as f:
+                    return "wait", f.read().strip() or "none"
+            except OSError:
+                return "wait", "none"
+        time.sleep(0.05)
+
+
+def forget(workdir, key_parts):
+    """Remove a run's files (clear-progress, after the human found why it died)."""
+    P = run_paths(workdir, key_parts)
+    for n in ("run", "cap", "hb", "seen", "lost"):
+        if os.path.exists(P[n]):
+            os.remove(P[n])
+
+
+# ---------------------------------------------------------------- the rail job
+
+SUMMARY = re.compile(r"^(?:Ran (\d+) tests? in|(?:#|ℹ) tests (\d+)$)", re.M)
+PLANT_PY = ("class ZzWorkflowPlanted(__import__('unittest').TestCase):\n"
+            "    def test_zz_workflow_planted(self):\n        self.fail('planted')\n")
+PLANT_JS = ("\nprocess.getBuiltinModule('node:test').test('zz workflow planted', () => "
+            "{ throw new Error('planted'); });\n")
+NODE_PATTERNS = ["**/*.test.js", "**/*.test.mjs", "**/*.test.cjs", "**/*_test.js",
+                 "**/*-test.js", "**/test.js", "test/**/*.js"]
+
+
+def rail_summary(text):
+    """The rail's own summary count: the LAST match (a test that runs a runner in a
+    subprocess prints an earlier one), as a one-item list, or []."""
+    return [int(a or b) for a, b in SUMMARY.findall(text)[-1:]]
+
+
+def _run(cwd, argv):
+    try:
+        r = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, timeout=RUN_TIMEOUT,
+                           stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        return None, ""
+    return r.returncode, r.stdout + r.stderr
+
+
+def kind_of(rail):
+    return "unittest" if rail[1:3] == ["-m", "unittest"] else "node"
+
+
+def records(clone, rail):
+    """(records [(file, id, outcome)], harness count, harness ok, problem or None), from the
+    runner's API, never from its printed text."""
+    clone = os.path.realpath(clone)
+    fd, out = tempfile.mkstemp(suffix=".json")
+    os.close(fd)
+    try:
+        if kind_of(rail) == "unittest":
+            rc, _ = _run(clone, [rail[0], os.path.join(HARNESS, "ut_harness.py"), out] + rail[3:])
+            if rc is None:
+                return None, None, None, "timeout"
+            if not os.path.getsize(out):
+                return None, None, None, "unmapped harness crashed"
+            with open(out) as f:
+                data = json.load(f)
+            recs = [(r["file"], r["id"], r["outcome"]) for r in data["recs"]]
+            return recs, data["ran"], data["ok"], None
+        if any(a.startswith("--test-reporter") for a in rail):
+            return None, None, None, "rail-flag --test-reporter"
+        # reporter flags go straight after `--test`: node reads arguments after the first
+        # file pattern as script arguments, not options
+        rc, _ = _run(clone, rail[:2] + [
+            "--test-reporter=" + os.path.join(HARNESS, "node_reporter.mjs"),
+            "--test-reporter-destination=" + out] + rail[2:])
+        if rc is None:
+            return None, None, None, "timeout"
+        recs = []
+        with open(out) as f:
+            events = [json.loads(line) for line in f if line.strip()]
+        for e in events:
+            if e.get("kind") != "test":
+                continue
+            f_ = os.path.relpath(os.path.realpath(e["file"]), clone) if e.get("file") else None
+            if f_ and e["name"] in (f_, e["file"], os.path.basename(f_)) and e["nesting"] == 0:
+                # node's file-level result for a file that registered no test: not an id, but
+                # its outcome counts (a file that throws at import is red)
+                recs.append((f_, None, e["outcome"]))
+                continue
+            recs.append((f_, "%d:%s" % (e["nesting"], e["name"]), e["outcome"]))
+        return recs, len(recs), all(r[2] != "fail" for r in recs), None
+    finally:
+        os.remove(out)
+
+
+def listing(clone, rail):
+    """(Counter of passing (file, id), problem or None), reconciled with the rail's own run
+    on the same tree: count and verdict must agree, else `unmapped`."""
+    recs, h_count, h_ok, problem = records(clone, rail)
+    if problem:
+        return None, problem
+    rc, text = _run(clone, rail)
+    if rc is None:
+        return None, "timeout"
+    s = rail_summary(text)
+    ran = sum(1 for f, i, o in recs if i is not None and o in ("pass", "fail", "error", "xfail"))
+    red = any(o in ("fail", "error") for f, i, o in recs)
+    if ran == 0 and not red:
+        return None, "zero-tests"
+    if red and ran == 0:
+        return None, "red"
+    if len(s) != 1 or s[0] != h_count or h_ok != (rc == 0):
+        return None, "unmapped harness %s/%s rail %s exit %s" % (h_count, h_ok, s, rc)
+    if red or rc != 0:
+        return None, "red"
+    return collections.Counter((f, i) for f, i, o in recs if o == "pass" and i is not None), None
+
+
+def plant_candidates(clone, kind):
+    pats = ["**/test*.py"] if kind == "unittest" else NODE_PATTERNS
+    seen = []
+    for p in pats:
+        for f in sorted(glob.glob(os.path.join(clone, p), recursive=True)):
+            rel = os.path.relpath(f, clone)
+            if "node_modules" not in rel.split(os.sep) and rel not in seen:
+                seen.append(rel)
+    return seen
+
+
+def planted(path, text):
+    # Before a `__main__` guard, as the spec says. Under discover a class after the guard is
+    # collected too, so no rail run can tell the two apart (an equivalent mutant); the rule
+    # keeps the planted file valid when the guard is the file's last statement.
+    if not path.endswith(".py"):
+        return text + PLANT_JS
+    g = re.search(r"^if __name__ == .__main__.:", text, re.M)
+    if g:
+        return text[:g.start()] + PLANT_PY + "\n" + text[g.start():]
+    return text + "\n\n" + PLANT_PY
+
+
+def rail_check(clone, rail):
+    """"ok" or the verify-loop reason, for an accepted rail in a clean tree."""
+    passing, problem = listing(clone, rail)
+    if problem:
+        return problem
+    rc0, out0 = _run(clone, rail)
+    if rc0 is None:
+        return "timeout"
+    base = rail_summary(out0)
+    if len(base) != 1:
+        return "unmapped no summary line"
+    credited = {f for f, i in passing}
+    target = next((f for f in plant_candidates(clone, kind_of(rail)) if f in credited), None)
+    if target is None:
+        return "plant-not-collected"
+    path = os.path.join(clone, target)
+    with open(path) as f:
+        orig = f.read()
+    with open(path, "w") as f:
+        f.write(planted(path, orig))
+    try:
+        rc1, out1 = _run(clone, rail)
+    finally:
+        with open(path, "w") as f:
+            f.write(orig)
+    if rc1 is None:
+        return "timeout"
+    if rail_summary(out1) != [base[0] + 1]:
+        return "plant-not-collected"
+    return "ok" if rc1 != 0 else "masked-exit"
+
+
+def clean_clone(root, commit, name):
+    """A clean clone of the commit under <root>/.skill-contract/clones/, where the conductor
+    also clones, so a node project resolves its node_modules from the root."""
+    base = os.path.join(root, ".skill-contract", "clones")
+    os.makedirs(base, exist_ok=True)
+    dest = os.path.join(base, name)
+    if os.path.exists(dest):
+        shutil.rmtree(dest)
+    subprocess.run(["git", "clone", "-q", "--no-checkout", root, dest], check=True,
+                   capture_output=True)
+    subprocess.run(["git", "-C", dest, "checkout", "-q", "--detach", commit], check=True,
+                   capture_output=True)
+    return dest
+
+
+def job_rail(root, commit, rail):
+    name = "rail-" + hashlib.sha256(json.dumps([commit, rail]).encode()).hexdigest()[:12]
+    clone = clean_clone(root, commit, name)
+    try:
+        return rail_check(clone, rail)
+    finally:
+        shutil.rmtree(clone, ignore_errors=True)
+
+
+def main(argv):
+    if len(argv) == 5 and argv[0] == "job" and argv[1] == "rail":
+        print(json.dumps({"result": job_rail(argv[2], argv[3], json.loads(argv[4]))}))
+        return 0
+    print("usage: workflow_runs.py job rail <root> <commit> <argv json>", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

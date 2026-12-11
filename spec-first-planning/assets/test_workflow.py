@@ -23,12 +23,12 @@ def git(root, *args):
                           text=True).stdout.strip()
 
 
-ENV = dict(os.environ, SPEC_LINT_SKILL_ROOTS="")  # no installed-copy staleness in tests
+ENV = dict(os.environ, SPEC_LINT_SKILL_ROOTS="", WORKFLOW_WAIT_S="60")  # no installed-copy staleness in tests
 
 
-def run(root, *args):
+def run(root, *args, env=None):
     p = subprocess.run([sys.executable, TOOL, args[0], "--root", root, *args[1:]],
-                       capture_output=True, text=True, env=ENV)
+                       capture_output=True, text=True, env=env or ENV)
     return p.returncode, p.stdout, p.stderr
 
 
@@ -141,6 +141,39 @@ class NextFrameTest(Repo):
         git(self.root, "checkout", "-q", "--detach")
         code, line = self.next()
         self.assertTrue(line.startswith("NEXT: work-branch "), line)
+
+    def shallow(self, branch):
+        git(self.root, "branch", "-q", "topic")
+        git(self.root, "commit", "-q", "--allow-empty", "-m", "two")
+        clone = tempfile.mkdtemp()
+        subprocess.run(["git", "clone", "-q", "--depth", "1", "--branch", branch,
+                        "file://" + self.root, clone], check=True)
+        return clone
+
+    def test_depth_one_clone_of_the_default_branch_works(self):
+        clone = self.shallow("main")
+        git(clone, "switch", "-qc", "feat")
+        run(clone, "init", "--mode", "unattended", "--template", "feature-unattended",
+            "--spec", "docs/x.md")
+        code, out, _ = run(clone, "next", "--feature", "x")
+        self.assertNotIn("shallow-clone", out)
+
+    def test_full_clone_with_no_default_branch_is_not_shallow(self):
+        git(self.root, "branch", "-q", "-m", "main", "dev")
+        git(self.root, "switch", "-qc", "feat")
+        self.init()
+        code, line = self.next()
+        self.assertNotIn("shallow-clone", line)
+
+    def test_shallow_clone_stops_with_the_fix(self):
+        clone = self.shallow("topic")
+        git(clone, "switch", "-qc", "feat")
+        code, _, _ = run(clone, "init", "--mode", "unattended", "--template",
+                         "feature-unattended", "--spec", "docs/x.md")
+        self.assertEqual(code, 0)
+        code, out, _ = run(clone, "next", "--feature", "x")
+        self.assertTrue(out.startswith("STOP: human work-branch shallow-clone"), out)
+        self.assertIn("git fetch --unshallow origin", out)
 
     def test_missing_spec_gives_spec_step(self):
         self.init()
@@ -292,10 +325,7 @@ TALLY = "def f(x):\n    return x + 1\n"
 UT_TEST = "import unittest\nimport tally\n\n\nclass T(unittest.TestCase):\n    def test_f(self):\n        self.assertEqual(tally.f(1), 2)\n"
 
 
-class VerifyLoopRailTest(Repo):
-    """R3 verify-loop, the part before any rail runs: which stacks need a rail, which rail
-    is accepted, and the human set-rail record."""
-
+class RailBase(Repo):
     def setUp(self):
         super().setUp()
         self.init()
@@ -321,6 +351,12 @@ class VerifyLoopRailTest(Repo):
     def wf(self):
         with open(self.wf_path()) as f:
             return json.load(f)
+
+
+
+class VerifyLoopRailTest(RailBase):
+    """R3 verify-loop, the part before any rail runs: which stacks need a rail, which rail
+    is accepted, and the human set-rail record."""
 
     def test_no_rail_first_gives_installer_then_stops(self):
         code, line = self.next()
@@ -415,6 +451,93 @@ class VerifyLoopRailTest(Repo):
         self.assertFalse(line.startswith("STOP: human verify-loop compound-rail"), line)
         self.assertFalse(line.startswith("NEXT: verify-loop verifier-installer"), line)
         self.assertFalse(line.startswith("STOP: human verify-loop no-rail"), line)
+
+
+class VerifyLoopRunTest(RailBase):
+    """R3 verify-loop with an accepted rail: the detached clean-clone run (R9)."""
+
+    def setUp(self):
+        super().setUp()
+        self.write("pyproject.toml", "[project]\nname = 'x'\n")
+        self.write("test_tally.py", UT_TEST)
+        self.commit()
+
+    def test_green_rail_passes_the_step(self):
+        code, line = self.next()
+        self.assertFalse(line.startswith("NEXT: verify-loop") or
+                         line.startswith("STOP: human verify-loop") or
+                         line.startswith("WAIT:"), line)
+
+    def test_a_ci_file_on_the_branch_fails_the_step(self):
+        self.write(".github/workflows/ci.yml", "on: push\n")
+        self.commit()
+        code, line = self.next()
+        self.assertTrue(line.startswith("NEXT: verify-loop verifier-installer "), line)
+        self.assertIn(".github/workflows/ci.yml", line)
+        self.assertIn("separate human-merged PR", line)
+        git(self.root, "rm", "-q", ".github/workflows/ci.yml")
+        self.commit()
+        code, line = self.next()
+        self.assertFalse(line.startswith("NEXT: verify-loop"), line)
+
+    def test_a_ci_file_on_the_default_branch_does_not_count(self):
+        git(self.root, "switch", "-q", "main")
+        self.write(".github/workflows/ci.yml", "on: push\n")
+        self.commit()
+        git(self.root, "switch", "-q", "feat")
+        git(self.root, "merge", "-q", "--no-edit", "main")
+        code, line = self.next()
+        self.assertFalse(line.startswith("NEXT: verify-loop"), line)
+
+    def test_nested_node_modules_stops(self):
+        self.write("docs/x.md", READY_SPEC.replace("WHERE", "[where: tally.py, packages/api/a.js]"))
+        os.makedirs(os.path.join(self.root, "packages", "api", "node_modules"))
+        self.commit()
+        code, line = self.next()
+        self.assertEqual(line, "STOP: human verify-loop nested-dependencies")
+
+    def test_red_rail_stops(self):
+        self.write("tally.py", "def f(x):\n    return x\n")
+        self.commit()
+        code, line = self.next()
+        self.assertEqual(line, "STOP: human verify-loop red")
+        self.assertEqual(code, 3)
+
+    def test_a_new_commit_is_a_new_run(self):
+        self.write("tally.py", "def f(x):\n    return x\n")
+        self.commit()
+        self.assertEqual(self.next()[1], "STOP: human verify-loop red")
+        self.write("tally.py", TALLY)
+        self.commit()
+        code, line = self.next()
+        self.assertNotEqual(line, "STOP: human verify-loop red")
+
+    def test_uncommitted_fix_does_not_count(self):
+        self.write("tally.py", "def f(x):\n    return x\n")
+        self.commit()
+        self.write("tally.py", TALLY)          # fixed only in the working tree
+        code, line = self.next()
+        self.assertEqual(line, "STOP: human verify-loop red")
+
+    def test_long_run_prints_wait_and_a_later_call_reads_it(self):
+        env = dict(ENV, WORKFLOW_WAIT_S="0")
+        code, out, _ = run(self.root, "next", "--feature", "x", env=env)
+        self.assertEqual(code, 0)
+        self.assertRegex(out.strip(), r"^WAIT: verify-loop python3 -m unittest discover pid=\d+$")
+        code, line = self.next()
+        self.assertFalse(line.startswith("WAIT:"), line)
+        self.assertFalse(line.startswith("STOP: human verify-loop red"), line)
+
+    def test_wait_is_not_no_progress(self):
+        env = dict(ENV, WORKFLOW_WAIT_S="0")
+        outs = [run(self.root, "next", "--feature", "x", env=env)[1] for _ in range(3)]
+        self.assertTrue(all(o.startswith("WAIT:") or "no-progress" not in o for o in outs), outs)
+
+    def test_masked_exit_stops(self):
+        self.write("test_tally.py", UT_TEST + "import atexit, os\natexit.register(lambda: os._exit(0))\n")
+        self.commit()
+        code, line = self.next()
+        self.assertEqual(line, "STOP: human verify-loop masked-exit")
 
 
 if __name__ == "__main__":

@@ -199,8 +199,26 @@ def sha256_file(path):
     return h.hexdigest()
 
 
+def shallow_without_default(root):
+    """A shallow clone that holds no ref named like a default branch (a single-branch clone
+    of a feature branch): the CI-file rule would count every file and every unattended push
+    would ask. A depth-1 clone of the default branch keeps origin/<default> and works."""
+    if git(root, "rev-parse", "--is-shallow-repository", check=False).stdout.strip() != "true":
+        return False
+    for ref in ("refs/remotes/origin/HEAD", "refs/remotes/origin/main", "refs/heads/main",
+                "refs/remotes/origin/master", "refs/heads/master"):
+        if git(root, "rev-parse", "--verify", "--quiet", ref, check=False).returncode == 0:
+            return False
+    return True
+
+
 def check_work_branch(ctx):
     br, default = ctx["branch"], ctx["default"]
+    if shallow_without_default(ctx["root"]):
+        return False, "shallow", (
+            "STOP: human work-branch shallow-clone (remedy: git remote set-branches --add "
+            "origin %s, then git fetch --unshallow origin: in a shallow clone the CI-file "
+            "check cannot find where the branch leaves the default branch)" % (default or "main"))
     if br is None:
         return False, "detached", ("NEXT: work-branch spec-first-planning HEAD is detached: "
                                    "switch to a work branch (git switch -c factory/work)")
@@ -430,6 +448,8 @@ def check_verify_loop(ctx):
     root, wf = ctx["root"], ctx["wf"]
     with open(os.path.join(root, wf["spec"]), encoding="utf-8", errors="replace") as f:
         paths = where_paths(f.read())
+    if nested_dependencies(root, paths):
+        return False, "nested", "STOP: human verify-loop nested-dependencies"
     needed = []
     for stack in stacks_of(root, paths):
         n, problem = units_discovered(root, stack)
@@ -470,9 +490,85 @@ def check_verify_loop(ctx):
                 "workflow.py set-rail --stack %s --by <name> -- %s)" % (problem, stack,
                                                                          RAIL_FORMS)
         rails[stack] = argv
-    # the clean-clone run, the id listing and the plant come next (slice 3c)
-    return False, "rails:" + json.dumps(rails, sort_keys=True), \
-        "STOP: human verify-loop unmapped rail run not built"
+    head = ctx["head"]
+    for stack in needed:
+        argv = rails[stack]
+        line = detached_line(ctx, "verify-loop", ["rail", head, argv],
+                             ["job", "rail", root, head, json.dumps(argv)], argv)
+        if line:
+            return False, "rail:%s:%s" % (head, " ".join(argv)), line
+    return check_ci_files(ctx)
+
+
+def check_ci_files(ctx):
+    """The step fails while a path the branch's commits change relative to the default
+    branch is CI configuration: a CI file on the run's branch makes every unattended push
+    ask (ci-config), so it goes in a separate human-merged PR. The same functions check-grant
+    uses (contract_check.changed_since_default and is_ci_config), unchanged in stage 1."""
+    cc = sibling_module("spec-first-planning", "contract_check.py", "_wf_contract_check")
+    changed = cc.changed_since_default(ctx["root"], cc.detect_default_branches(ctx["root"]))
+    if changed is None:
+        return False, "ci:unknown", "STOP: human verify-loop unmapped ci diff unknown"
+    ci = sorted(p for p in changed if cc.is_ci_config(p))
+    if ci:
+        return False, "ci:" + ",".join(ci), (
+            "NEXT: verify-loop verifier-installer test rail only: remove %s from the work "
+            "branch and put CI changes in a separate human-merged PR (a CI file on the run's "
+            "branch makes every unattended push ask)" % ", ".join(ci))
+    return True, "ci:none", None
+
+
+def nested_dependencies(root, paths):
+    """True when a [where:] path sits under a folder below the root that holds its own
+    untracked node_modules: a clone under the root resolves only the root's node_modules."""
+    for path in paths:
+        parts = path.split("/")
+        for i in range(1, len(parts)):
+            folder = os.path.join(root, *parts[:i])
+            nm = os.path.join(folder, "node_modules")
+            if os.path.isdir(nm) and not tracked(root, os.path.relpath(nm, root)):
+                return True
+    return False
+
+
+def detached_line(ctx, step, key, job, shown):
+    """Run a workflow_runs job detached (R9); None when it finished with result "ok", else
+    the WAIT or STOP line for `next`."""
+    runs = sibling_runs()
+    workdir = os.path.join(ctx["root"], ".skill-contract", "workflow", ctx["wf"]["slug"], "runs")
+    argv = [sys.executable, os.path.join(HERE, "workflow_runs.py")] + job
+    state, cap = runs.poll(workdir, key, argv, ctx["root"], wait_seconds(), runs.JOB_TIMEOUT)
+    words = " ".join(shown)
+    if state == "wait":
+        return "WAIT: %s %s pid=%s" % (step, words, cap)
+    if state == "lost":
+        return "STOP: human %s run-lost" % step
+    if state == "timeout":
+        return "STOP: human %s timeout %s" % (step, words)
+    try:
+        result = json.loads(cap["stdout"].strip().splitlines()[-1])["result"]
+    except (ValueError, KeyError, IndexError, AttributeError):
+        return "STOP: human %s unmapped job exit=%s" % (step, cap.get("exit"))
+    if cap.get("exit") != 0:
+        return "STOP: human %s unmapped job exit=%s" % (step, cap.get("exit"))
+    return None if result == "ok" else "STOP: human %s %s" % (step, result)
+
+
+def wait_seconds():
+    try:
+        return float(os.environ.get("WORKFLOW_WAIT_S", "60"))
+    except ValueError:
+        return 60.0
+
+
+def sibling_runs():
+    if "_wf_runs" not in _MODULES:
+        spec = importlib.util.spec_from_file_location("_wf_runs",
+                                                      os.path.join(HERE, "workflow_runs.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _MODULES["_wf_runs"] = mod
+    return _MODULES["_wf_runs"]
 
 
 CHECKS = {"work-branch": check_work_branch, "spec": check_spec, "lint": check_lint,
@@ -517,9 +613,9 @@ def cmd_next(a):
     root = a.root
     wf = load(root, a.feature)
     ident = wf["identity"]
-    ctx = {"root": root, "wf": wf, "branch": current_branch(root),
-           "default": default_branch(root)}
     head = head_commit(root)
+    ctx = {"root": root, "wf": wf, "branch": current_branch(root),
+           "default": default_branch(root), "head": head}
 
     allowed = {b for b in (ident.get("work_branch"), ident.get("run_branch")) if b}
     if allowed and ctx["branch"] not in allowed:
