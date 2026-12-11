@@ -1483,6 +1483,7 @@ def main(argv=None):
                   "one captured at reentry install", file=sys.stderr)
     workflow.record_grant(root, slug, block=block)
     print("GRANT: %s" % path)
+    print("NEXT: run workflow.py next", file=sys.stderr)   # stdout unchanged (R9)
     return 0
 
 

@@ -4879,7 +4879,35 @@ def _pending_remote(st):
     return [k for k, done in (("push", fin.get("pushed")), ("pr", fin.get("pr"))) if not done]
 
 
+_FINISH_SAID = []
+
+
+def _say_finish(path):
+    """Print FINISH: <path> on stdout and remember it for the workflow hint."""
+    print("FINISH: %s" % path)
+    _FINISH_SAID.append(path)
+
+
+def _workflow_exists(root):
+    """True when spec-first-planning's workflow file exists for some feature."""
+    d = os.path.join(root, ".skill-contract", "workflow")
+    try:
+        return any(os.path.isfile(os.path.join(d, n, "workflow.json")) for n in os.listdir(d))
+    except OSError:
+        return False
+
+
 def cmd_finish(args):
+    """`finish` (see _cmd_finish). Under a workflow file, a FINISH: line is followed by
+    `NEXT: run workflow.py next` on stderr; stdout is unchanged."""
+    del _FINISH_SAID[:]
+    rc = _cmd_finish(args)
+    if _FINISH_SAID and _workflow_exists(args.root):
+        sys.stderr.write("NEXT: run workflow.py next\n")
+    return rc
+
+
+def _cmd_finish(args):
     """Write the run-result/v1 envelope (FINISH: <path>), then push the run branch and open
     the PR, each only when its gate is COVERED.
 
@@ -4937,7 +4965,7 @@ def cmd_finish(args):
     rc, payload, env_rel, stop_reason = _judge_and_write(st, plan_doc)
     if rc is not None:
         return rc
-    print("FINISH: %s" % st.finished["envelope"])
+    _say_finish(st.finished["envelope"])
     if stop_reason:
         # The envelope is honest evidence and is written; a merged result that is red, or
         # that could not be re-verified because the grant asked, is never pushed and no PR
@@ -5043,7 +5071,7 @@ def _finish_again(st, args, push_cmd, pr_cmd):
     stop_reason = _integration_stop(integration) if isinstance(integration, dict) else None
     if isinstance(integration, dict):
         _print_integration(integration)  # the recorded result: integration never re-runs
-    print("FINISH: %s" % path)
+    _say_finish(path)
     if stop_reason == "grant_ask" and args.retry_remote:
         return _retry_skipped(st, path, push_cmd, pr_cmd)
     if stop_reason:
@@ -5118,7 +5146,7 @@ def _retry_skipped(st, path, push_cmd, pr_cmd):
                                                          superseded=path)
     if rc is not None:
         return rc
-    print("FINISH: %s" % st.finished["envelope"])
+    _say_finish(st.finished["envelope"])
     if stop_reason:
         print("STOP: %s" % stop_reason)
         return 3

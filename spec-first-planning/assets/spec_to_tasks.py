@@ -790,6 +790,10 @@ def main(argv):
             print("ERROR: cannot write the envelope: %s" % exc, file=sys.stderr)
             return 2
         print("ENVELOPE: %s" % path, file=sys.stderr if as_json else sys.stdout)
+        slug = os.path.splitext(os.path.basename(args[0]))[0]
+        if os.path.isfile(os.path.join(envelope_root, ".skill-contract", "workflow", slug,
+                                       "workflow.json")):
+            print("NEXT: run workflow.py next", file=sys.stderr)   # stdout unchanged
     return 0
 
 

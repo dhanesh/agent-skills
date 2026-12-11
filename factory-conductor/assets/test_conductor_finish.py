@@ -243,6 +243,28 @@ class FinishTests(unittest.TestCase):
         # the ASK is logged; the stop that ended the run stays the one on record
         self.assertEqual(C.State.load(self.st_path).stopped["reason"], "no_ready_tasks")
 
+    def _finish_err(self):
+        argv = ["finish", "--root", self.root]
+        with mock.patch.dict(os.environ, {"PATH": self.bin + os.pathsep + os.environ["PATH"]}):
+            return self.out(argv, err=True)
+
+    def test_under_a_workflow_file_finish_hints_next_on_stderr(self):
+        # spec-first-planning workflow-file R9: stdout unchanged, the hint on stderr
+        self.run_plan(policy={"read_only": "auto", "local_reversible": "grant"})
+        d = os.path.join(self.root, ".skill-contract", "workflow", "x")
+        os.makedirs(d)
+        with open(os.path.join(d, "workflow.json"), "w") as f:
+            f.write("{}")
+        rc, out, err = self._finish_err()
+        self.assertIn("NEXT: run workflow.py next", err.splitlines())
+        self.assertNotIn("NEXT: run workflow.py next", out)
+        self.assertTrue(self.envelope(out)[0])
+
+    def test_without_a_workflow_file_finish_prints_no_hint(self):
+        self.run_plan(policy={"read_only": "auto", "local_reversible": "grant"})
+        rc, out, err = self._finish_err()
+        self.assertNotIn("workflow.py", err + out)
+
     def test_push_covered_but_open_pr_not_pushes_and_skips_the_pr(self):
         self.run_plan(policy={"read_only": "auto", "local_reversible": "grant",
                               "push_branch": "grant"})

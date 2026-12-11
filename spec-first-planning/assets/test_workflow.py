@@ -1301,6 +1301,17 @@ class GrantTest(unittest.TestCase):
         d = os.path.join(self.root, ".skill-contract", "workflow", "x", "runs")
         return sorted(n for n in os.listdir(d) if n.endswith(".run")) if os.path.isdir(d) else []
 
+    def test_spec_to_tasks_hints_next_on_stderr_only_under_a_workflow(self):
+        argv = [sys.executable, os.path.join(HERE, "spec_to_tasks.py"), self.r["spec"],
+                "--envelope", "."]
+        p = subprocess.run(argv, cwd=self.root, capture_output=True, text=True, env=ENV)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("NEXT: run workflow.py next", p.stderr.splitlines())
+        self.assertTrue(p.stdout.strip().splitlines()[-1].startswith("ENVELOPE: "))
+        shutil.rmtree(os.path.join(self.root, ".skill-contract", "workflow"))
+        p = subprocess.run(argv, cwd=self.root, capture_output=True, text=True, env=ENV)
+        self.assertNotIn("workflow.py", p.stderr + p.stdout)
+
     def test_no_grant_gives_the_grant_step_and_never_no_progress(self):
         for _ in range(3):
             code, line = self.next()
@@ -1311,6 +1322,8 @@ class GrantTest(unittest.TestCase):
     def test_a_ready_repo_gets_a_grant_with_a_workflow_block(self):
         code, out, err = self.grant()
         self.assertEqual(code, 0, out + err)
+        self.assertIn("NEXT: run workflow.py next", err.splitlines())    # R9 hint
+        self.assertNotIn("workflow.py next", out)
         self.assertTrue(out.strip().splitlines()[-1].startswith("GRANT: "), out)
         with open(out.strip().splitlines()[-1][7:]) as f:
             block = json.load(f)["predicate"]["payload"]["workflow"]
