@@ -918,13 +918,65 @@ def check_plan(ctx):
     if exists:
         return False, evidence, "STOP: human plan run-branch-exists"
     ctx["plan"] = {"path": os.path.relpath(path, root), "id": env["predicate"].get("id"),
-                   "run_branch": branch}
+                   "run_branch": branch, "payload": payload}
     return True, evidence, None
+
+
+# ---------------------------------------------------------------- verify-skill (R3)
+
+COMMIT_SKILL = ("then commit the whole verify skill on the work branch, not only features/, with "
+                "`git add -f` under .claude/ (the bench's isolate.py excludes /.claude/ in "
+                ".git/info/exclude), and run workflow.py next")
+
+
+def check_verify_skill(ctx):
+    """forge.py lint passes on the plan's verify skill in a clean clone of HEAD (an
+    untracked SKILL.md or script passes on disk and fails every evidence gate), and every
+    feature the plan names has a feature file committed at HEAD."""
+    root, head = ctx["root"], ctx["head"]
+    payload = ctx["plan"]["payload"]
+    skill = (payload.get("verification") or {}).get("skill")
+    if not isinstance(skill, str) or not skill.strip():
+        return False, "no-verification", (
+            "NEXT: verify-skill verification-skill-forge forge a verify skill, name it in the "
+            "spec's ## Verification as `Verify skill: <path>`, re-run spec_to_tasks.py, "
+            + COMMIT_SKILL)
+    skill = skill.strip().strip("`").rstrip("/")
+    forge = sibling("verification-skill-forge", "forge.py")
+    clone = sibling_runs().clean_clone(root, head, "vskill-" + head[:12])
+    try:
+        sdir = os.path.join(clone, skill)
+        if not os.path.isfile(os.path.join(sdir, "SKILL.md")):
+            return False, "missing:" + skill, (
+                "NEXT: verify-skill verification-skill-forge forge mode: forge %s for this app, "
+                % skill + COMMIT_SKILL)
+        p = run_tool([sys.executable, forge, "lint", sdir], clone)
+        if p is None:
+            return False, "timeout", "STOP: human verify-skill timeout forge.py lint"
+        out = p.stdout.strip().splitlines()
+        evidence = hashlib.sha256(p.stdout.encode()).hexdigest()
+        if not out or out[-1] != "LINT_RESULT: PASS":
+            if out and out[-1].startswith("LINT_RESULT: FAIL") and p.returncode == 1:
+                return False, evidence, (
+                    "NEXT: verify-skill verification-skill-forge maintain mode: fix every FAIL "
+                    "line of forge.py lint %s, " % skill + COMMIT_SKILL)
+            return False, evidence, "STOP: human verify-skill unmapped forge.py lint exit=%d" % (
+                p.returncode)
+        features = sorted({f for t in payload["tasks"] for f in t.get("features") or []})
+        for f in features:
+            if not os.path.isfile(os.path.join(sdir, "features", f + ".md")):
+                return False, evidence + ":" + f, (
+                    "NEXT: verify-skill verification-skill-forge maintain mode: map feature %s "
+                    "in %s/features/, " % (f, skill) + COMMIT_SKILL)
+        return True, evidence, None
+    finally:
+        shutil.rmtree(clone, ignore_errors=True)
 
 
 CHECKS = {"work-branch": check_work_branch, "spec": check_spec, "lint": check_lint,
           "verify-loop": check_verify_loop, "safety-net": check_safety_net,
-          "security-baseline": check_security_baseline, "plan": check_plan}
+          "security-baseline": check_security_baseline, "plan": check_plan,
+          "verify-skill": check_verify_skill}
 
 
 # ---------------------------------------------------------------- human records

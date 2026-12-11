@@ -754,7 +754,8 @@ class PlanBase(RailBase):
                         "--write-baseline", os.path.join(self.root, ".security",
                                                          "posture-baseline.json")],
                        check=True, capture_output=True)
-        self.commit()
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-q", "--allow-empty", "-m", "baseline")
 
     def spec(self, *cmds, where="[where: tally.py]", title="x"):
         crit = "".join("- R1: check %d passes, expect exit 0. [cmd: %s]\n" % (i + 1, c)
@@ -949,6 +950,100 @@ class CrashGuardTest(SafetyNetTest.__mro__[1]):
         self.commit()
         code, line = self.next()
         self.assertTrue(line.startswith("STOP: human safety-net unmapped TypeError"), line)
+
+
+NOTES = os.path.join(SKILLS, "verification-skill-forge", "eval", "fixtures", "notes-app")
+
+
+class VerifySkillTest(PlanBase):
+    """R3 verify-skill: forge.py lint passes on the committed skill in a clean clone of HEAD,
+    and every feature the plan names has a committed feature file."""
+
+    def setUp(self):
+        super().setUp()
+        shutil.copy(os.path.join(NOTES, "app.py"), os.path.join(self.root, "app.py"))
+        self.commit()
+        self.baseline()
+
+    def add_skill(self, commit=True):
+        shutil.copytree(os.path.join(NOTES, ".claude"), os.path.join(self.root, ".claude"))
+        if commit:
+            git(self.root, "add", "-f", ".claude")
+            self.commit()
+            self.baseline()
+
+    def spec(self, *cmds, feature="notes-create", **kw):
+        super().spec(*cmds, **kw)
+        path = os.path.join(self.root, "docs/x.md")
+        with open(path) as f:
+            text = f.read()
+        text = text.replace("verify-export", "verify-notes").replace("export-download", feature)
+        with open(path, "w") as f:
+            f.write(text)
+        self.commit()
+
+    def planned(self, feature="notes-create"):
+        self.spec(RAIL_CMD, AUDIT_CMD, feature=feature)
+        self.derive()
+
+    def past_verify_skill(self, line):
+        self.past_plan(line)
+        self.assertFalse(line.startswith("NEXT: verify-skill") or
+                         line.startswith("STOP: human verify-skill"), line)
+
+    def test_a_missing_skill_gives_forge_mode(self):
+        self.planned()
+        code, line = self.next()
+        self.assertTrue(line.startswith("NEXT: verify-skill verification-skill-forge forge "), line)
+        self.assertIn(".claude/skills/verify-notes", line)
+        self.assertIn("git add -f", line)
+        self.assertIn("not only features/", line)
+
+    def test_a_committed_skill_that_lints_passes(self):
+        self.add_skill()
+        self.planned()
+        code, line = self.next()
+        self.past_verify_skill(line)
+
+    def test_an_untracked_skill_does_not_count(self):
+        with open(os.path.join(self.root, ".git", "info", "exclude"), "a") as f:
+            f.write("/.claude/\n")                  # as the bench's isolate.py does
+        self.add_skill(commit=False)
+        self.planned()
+        code, line = self.next()
+        self.assertTrue(line.startswith("NEXT: verify-skill verification-skill-forge forge "), line)
+
+    def test_a_skill_that_fails_lint_gives_the_fix(self):
+        self.add_skill()
+        git(self.root, "rm", "-q", ".claude/skills/verify-notes/features/README.md")
+        self.commit()
+        self.baseline()
+        self.planned()
+        code, line = self.next()
+        self.assertTrue(line.startswith("NEXT: verify-skill verification-skill-forge maintain "), line)
+        self.assertIn("forge.py lint", line)
+
+    def test_an_unmapped_feature_gives_maintain_mode(self):
+        self.add_skill()
+        self.planned(feature="notes-edit")
+        code, line = self.next()
+        self.assertTrue(line.startswith("NEXT: verify-skill verification-skill-forge maintain "), line)
+        self.assertIn("notes-edit", line)
+
+    def test_a_plan_without_verification_gives_the_step(self):
+        self.add_skill()
+        self.planned()
+        folder = os.path.join(self.root, ".skill-contract", "envelopes")
+        path = os.path.join(folder, os.listdir(folder)[0])
+        with open(path) as f:
+            env = json.load(f)
+        del env["predicate"]["payload"]["verification"]
+        env["predicate"]["payload"].pop("critical", None)
+        with open(path, "w") as f:
+            json.dump(env, f)
+        code, line = self.next()
+        self.assertTrue(line.startswith("NEXT: verify-skill verification-skill-forge "), line)
+        self.assertIn("## Verification", line)
 
 
 if __name__ == "__main__":
