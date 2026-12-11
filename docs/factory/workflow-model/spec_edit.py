@@ -20,9 +20,13 @@ class Editor:
         self.touched.append((old, new))
 
     def related(self):
-        m = re.search(r"^## Acceptance criteria\n(.*?)(?=^## )", self.s, re.M | re.S)
-        crit = m.group(1) if m else ""
-        clauses = [c.strip() for line in crit.split("\n") for c in line.split(";") if c.strip()]
+        # criteria and requirement bodies both (diff review 44 #7: a stale rule sentence in
+        # the Requirements section was missed when only criteria were scanned)
+        crit = ""
+        for sec in ("Requirements", "Acceptance criteria"):
+            m = re.search(r"^## %s\n(.*?)(?=^## )" % sec, self.s, re.M | re.S)
+            crit += (m.group(1) if m else "") + "\n"
+        clauses = [c.strip() for line in crit.split("\n") for c in re.split(r";|(?<=\.) ", line) if c.strip()]
         out = []
         for old, new in self.touched:
             toks = {t for t in re.findall(r"`([^`]{3,})`", old)} - {"next", "STOP", "NEXT"}

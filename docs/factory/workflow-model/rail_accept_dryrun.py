@@ -77,7 +77,7 @@ def rail_flag(kind, argv):
             t = rest[i]
             if t in UT_PLAIN:
                 i += 1
-            elif t in UT_DISCOVER_VALUE and i + 1 < len(rest):
+            elif t in UT_DISCOVER_VALUE and i + 1 < len(rest) and not rest[i + 1].startswith("-"):
                 i += 2
             elif t.startswith("-"):
                 return t
@@ -134,6 +134,7 @@ CASES = [
     ("node shard (rev28, grammar)", {"a.test.js": JS_T}, ["node", "--test", "--test-shard=1/2"], "STOP: human verify-loop rail-flag --test-shard=1/2"),
     ("unittest discover -s . -v accepted", {"test_tally.py": PY_T}, U + ["discover", "-s", ".", "-v"], "ok"),
     ("node reporter flag (grammar)", {"a.test.js": JS_T}, ["node", "--test", "--test-reporter=spec"], "STOP: human verify-loop rail-flag --test-reporter=spec"),
+    ("discover -s -k: a value may not be a flag (diff44 #4)", {"test_tally.py": PY_T}, U + ["discover", "-s", "-k", "x"], "STOP: human verify-loop rail-flag -s"),
     ("versioned interpreter (rev22 #3)", {"test_tally.py": PY_T}, ["python3.15"] + U[1:] + ["discover"], "STOP: human verify-loop compound-rail"),
     ("subprocess prints a summary", {"test_tally.py": "import unittest, subprocess, sys\nclass T(unittest.TestCase):\n    def test_a(self): subprocess.run([sys.executable, '-c', 'import sys; sys.stderr.write(\"Ran 1 test in 0.0s\\n\")'])\n"}, U + ["discover"], "ok"),
     ("setUpModule error", {"test_tally.py": "import unittest\ndef setUpModule(): raise RuntimeError('x')\n" + PY_T.split("\n", 1)[1]}, U + ["discover"], "STOP: human verify-loop red"),

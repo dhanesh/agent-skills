@@ -8,7 +8,7 @@ import conductor as C, conductor_testkit as K
 BEFORE_FINISH = {"grant_ask": "STOP: human grant",
                  "budget_unmetered": "NEXT: conductor factory-conductor usage"}
 
-def check(st, work_branch, pr=None, grant_live=False, reruns=None, work_pr=None):
+def check(st, work_branch, pr=None, grant_live=False, reruns=None, work_pr=None, run_head="h"):
     """Return the one line `next` prints from the conductor step onward."""
     if not st.verification:
         return "STOP: evidence-gate-off"
@@ -18,7 +18,9 @@ def check(st, work_branch, pr=None, grant_live=False, reruns=None, work_pr=None)
     # spec R3: a task parked no-commits is re-run on the run branch head at the conductor
     # step once the run stops, before NEXT: finish; its result is stored in the workflow
     # file as an observation (not a capture), so a tool update later does not lose it
-    reruns = reruns or {}
+    # diff review 44 #2: a result counts only for this run, this task and this run-branch
+    # head, so a restart (a new run id) or a new head re-runs the task
+    reruns = {k[1]: v for k, v in (reruns or {}).items() if k[0] == st.run_id and k[2] == run_head}
     nocommit = [t for t in st.order if st.tasks[t]["status"] == "parked" and st.tasks[t].get("park_reason") == "no-commits"]
     parked = [t for t in st.order if st.tasks[t]["status"] in ("parked", "blocked") and not (t in nocommit and reruns.get(t) is True)]
     open_ = [t for t in st.order if st.tasks[t]["status"] not in C.FINAL]
@@ -70,9 +72,12 @@ def check(st, work_branch, pr=None, grant_live=False, reruns=None, work_pr=None)
         # `gh pr view <work branch>` and judges it like the run PR, except that its head must
         # contain the integration head (`git merge-base --is-ancestor`), not equal it
         w = work_pr or {}
-        if w.get("state") == "MERGED" and w.get("baseRefName") == "main" and w.get("contains_integration"):
+        # diff review 44 #1: the off-default PR's mergeCommit.oid must be an ancestor of the
+        # remedy PR's head (a squash or a rebase rewrites the integration head away;
+        # offdefault_git_dryrun.py shows it on real git)
+        if w.get("state") == "MERGED" and w.get("baseRefName") == "main" and w.get("contains_merge_commit"):
             return "DONE"
-        if w.get("state") == "OPEN" and w.get("baseRefName") == "main" and w.get("contains_integration"):
+        if w.get("state") == "OPEN" and w.get("baseRefName") == "main" and w.get("contains_merge_commit"):
             return "STOP: human merge (the work-branch PR)"
         return "STOP: human merged-off-default (open a PR from %s to main)" % pr.get("baseRefName")
     if pr.get("state") == "CLOSED":
@@ -187,9 +192,9 @@ cases.append(("merged into the work branch (rev28 F6)", mk(["proven"], finished=
               {"state": "MERGED", "baseRefName": "work", "headRefOid": H, "body": "x"}, "STOP: human merged-off-default"))
 OFF = {"state": "MERGED", "baseRefName": "work", "headRefOid": H, "body": "x"}
 for name, wpr, want in [
-        ("off-default, remedy PR open", {"state": "OPEN", "baseRefName": "main", "contains_integration": True}, "STOP: human merge (the work-branch PR)"),
-        ("off-default, remedy PR merged", {"state": "MERGED", "baseRefName": "main", "contains_integration": True}, "DONE"),
-        ("off-default, remedy PR lacks the head", {"state": "MERGED", "baseRefName": "main", "contains_integration": False}, "STOP: human merged-off-default")]:
+        ("off-default, remedy PR open", {"state": "OPEN", "baseRefName": "main", "contains_merge_commit": True}, "STOP: human merge (the work-branch PR)"),
+        ("off-default, remedy PR merged", {"state": "MERGED", "baseRefName": "main", "contains_merge_commit": True}, "DONE"),
+        ("off-default, remedy PR lacks the head", {"state": "MERGED", "baseRefName": "main", "contains_merge_commit": False}, "STOP: human merged-off-default")]:
     got = check(mk(["proven"], finished=F(pushed=True, pr=True)), "work", OFF, work_pr=wpr)
     print("%s %-38s %s" % ("ok  " if got.startswith(want) else "FAIL", name, got))
     assert got.startswith(want), name
@@ -237,7 +242,19 @@ RERUN = [
     ("t1g: finished, merged -> DONE", nc(NS, FIN), OK_PR, {"T2": True}, "DONE"),
     ("t1g: finished, no re-run record", nc(NS, FIN), OK_PR, None, "STOP: human integration-incomplete T2"),
 ]
+def keyed(st, rr, head="h"):
+    return {(st.run_id, t, head): v for t, v in (rr or {}).items()}
+RERUN += [
+    ("restart: old run's False ignored", nc(NS), None, "OLDRUN", "NEXT: conductor workflow.py rerun T2"),
+    ("new head: old True ignored", nc(NS), None, "OLDHEAD", "NEXT: conductor workflow.py rerun T2"),
+]
 for name, st, pr, rr, want in RERUN:
+    if rr == "OLDRUN":
+        rr = {("an-earlier-run", "T2", "h"): False}
+    elif rr == "OLDHEAD":
+        rr = keyed(st, {"T2": True}, head="an-earlier-head")
+    else:
+        rr = keyed(st, rr)
     got = check(st, "work", pr, reruns=rr); ok = got.startswith(want); bad += not ok
     print("%s %-34s %s" % ("ok  " if ok else "FAIL", name, got))
 # every STOP_REASONS entry has a row
