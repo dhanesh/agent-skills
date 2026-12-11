@@ -144,7 +144,29 @@ class TestBuildGrantOntology(UseGrantBase):
                                     "Dana", ontology="docs/ontology.md")
 
 
-class TestCliOntology(UseGrantBase):
+class ReadyUseBase(unittest.TestCase):
+    """A ready repo (workflow_testkit) whose spec imports PlanKind with USE: every
+    pre-grant workflow step passes, so the CLI can write a grant (spec R8)."""
+
+    def setUp(self):
+        import shutil
+        import tempfile
+        import workflow_testkit as K
+        r = K.ready_repo(slug="spec", edit_spec=with_use,
+                         feature_cells=["PlanKind.plain x static"])
+        self.root = r["root"]
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.plan_rel = r["plan"]
+        self.durable = write_durable(self.root)      # untracked: --ontology names it
+        self.answers_path = os.path.join(tempfile.mkdtemp(), "answers.json")
+        with open(self.answers_path, "w", encoding="utf-8") as f:
+            json.dump(K.good_answers(r), f)
+
+    cli = UseGrantBase.cli
+    grants = UseGrantBase.grants
+
+
+class TestCliOntology(ReadyUseBase):
     def test_refused_without_flag(self):
         rc, out, _ = self.cli()
         self.assertEqual(rc, 1, out)
@@ -158,7 +180,7 @@ class TestCliOntology(UseGrantBase):
         self.assertEqual(rc, 0, out)
         last = out.strip().splitlines()[-1]
         self.assertTrue(last.startswith("GRANT: "), out)
-        rep = contract_check.check_grant(self.root, "local_reversible", branch="factory/x")
+        rep = contract_check.check_grant(self.root, "local_reversible", branch="factory/spec")
         self.assertEqual(rep["status"], "COVERED", rep)
 
     def test_unreadable_flag_is_refused_and_writes_nothing(self):

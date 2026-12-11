@@ -364,6 +364,26 @@ not need the flag.
 
 ## answers.json
 
+**The workflow checks.** Before it writes the grant, `write_grant.py` runs every step
+of the feature's workflow before the grant (`workflow.py`: work-branch, spec, lint,
+verify-loop, safety-net, security-baseline, plan, verify-skill, gate-plan). It runs each
+check again, every time. No flag or variable skips them. While a step is not done, it
+prints `REFUSED: workflow step <step> is not done: <the step's line>` and writes
+nothing. When the feature has no workflow file, it makes one. It also refuses answers
+that would stop a later step:
+
+- `gate_policy` must give `push_branch` and `open_pr` the value `grant`.
+- `gate_policy` must give `local_reversible` the value `grant` or `auto`.
+- `branch_pattern` must match the work branch and the run branch `factory/<plan-slug>`.
+  On the work branch `factory/work`, the one glob `factory/*` matches both.
+- `budget.wall_clock_min` must be a positive whole number.
+
+Run `write_grant.py ... --check-answers` (no `--accepted-by` needed) before you show the
+grant summary. It applies every refusal, the workflow checks included, and writes nothing.
+It prints `CHECK_ANSWERS: PASS` when the grant would be written. The grant carries a
+`workflow` block (the slug, the grant commit, the work branch, the plan and the rails),
+and `workflow.py next` reads it, so the steps before the grant do not run again.
+
 `write_grant.py` accepts exactly these 9 keys and refuses any other:
 `branch_pattern`, `gate_policy` and `expires_at` are required, and `budget`,
 `stop_on`, `defaults`, `system_one`, `reentry` and `release_defaults` are optional. A

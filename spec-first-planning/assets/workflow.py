@@ -26,6 +26,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import uuid
 
 TEMPLATE_VERSION = 1
 
@@ -146,32 +147,38 @@ def ensure_excluded(root):
     return True
 
 
-def cmd_init(a):
-    if a.mode == "attended":
+def new_workflow(root, spec, mode, template):
+    """Write a new workflow file; return (wf, excluded). Refused on a bad request."""
+    if mode == "attended":
         raise Refused("attended mode arrives with the feature-attended template (R29)")
-    if a.template not in TEMPLATES:
-        raise Refused("unknown template %r (known: %s)" % (a.template, ", ".join(TEMPLATES)))
-    spec = a.spec
+    if template not in TEMPLATES:
+        raise Refused("unknown template %r (known: %s)" % (template, ", ".join(TEMPLATES)))
     if os.path.isabs(spec) or spec.startswith("..") or not spec.endswith(".md"):
         raise Refused("--spec must be a .md path relative to the root")
     slug = slug_of(spec)
-    if os.path.exists(wf_path(a.root, slug)):
+    if os.path.exists(wf_path(root, slug)):
         raise Refused("the slug %r is taken: a workflow for it exists" % slug)
-    excluded = ensure_excluded(a.root)
+    excluded = ensure_excluded(root)
     wf = {
         "version": 1,
         "slug": slug,
         "spec": spec,
-        "mode": a.mode,
-        "template": {"name": a.template, "version": TEMPLATE_VERSION},
-        "steps": [{"id": s, "skill": k, "gate": True} for s, k in TEMPLATES[a.template]],
+        "mode": mode,
+        "template": {"name": template, "version": TEMPLATE_VERSION},
+        "steps": [{"id": s, "skill": k, "gate": True} for s, k in TEMPLATES[template]],
         "amendments": [],
         "identity": {"work_branch": None, "run_branch": None, "plan_envelope": None,
                      "run_id": None},
         "human_records": [],
         "observations": {"last": None},
     }
-    save(a.root, wf)
+    save(root, wf)
+    return wf, excluded
+
+
+def cmd_init(a):
+    wf, excluded = new_workflow(a.root, a.spec, a.mode, a.template)
+    slug = wf["slug"]
     if excluded:
         print("NOTE: excluded .skill-contract/")
     print("INIT: %s %s" % (slug, os.path.relpath(wf_path(a.root, slug), a.root)))
@@ -262,7 +269,11 @@ def check_lint(ctx):
     rel = ctx["wf"]["spec"]
     path = os.path.join(ctx["root"], rel)
     evidence = sha256_file(path)
-    argv = [sys.executable, os.path.join(HERE, "spec_lint.py"), "--unattended", rel]
+    argv = [sys.executable, os.path.join(HERE, "spec_lint.py"), "--unattended"]
+    ontology = ctx.get("ontology") or "docs/ontology.md"
+    if ctx.get("ontology") or os.path.isfile(os.path.join(ctx["root"], ontology)):
+        argv += ["--ontology", ontology]      # a spec that imports terms lints only with it
+    argv.append(rel)
     try:
         p = subprocess.run(argv, cwd=ctx["root"], capture_output=True, text=True,
                            timeout=LINT_TIMEOUT)
@@ -565,7 +576,13 @@ def detached_line(ctx, step, key, job, shown, out=None):
     runs = sibling_runs()
     workdir = os.path.join(ctx["root"], ".skill-contract", "workflow", ctx["wf"]["slug"], "runs")
     argv = [sys.executable, os.path.join(HERE, "workflow_runs.py")] + job
-    state, cap = runs.poll(workdir, key, argv, ctx["root"], wait_seconds(), runs.JOB_TIMEOUT)
+    wait = wait_seconds()
+    if ctx.get("fresh"):
+        # the grant path: a new run every call (capture reuse is held for the owner), and
+        # it waits for the end, because a refusal must name a finished result
+        key = list(key) + ["fresh", uuid.uuid4().hex]
+        wait = runs.JOB_TIMEOUT
+    state, cap = runs.poll(workdir, key, argv, ctx["root"], wait, runs.JOB_TIMEOUT)
     words = " ".join(shown)
     if state == "wait":
         return "WAIT: %s %s pid=%s" % (step, words, cap)
@@ -931,9 +948,7 @@ def check_plan(ctx):
                         % (t["id"], step.get("text", "")[:80], show(rail)))
     if any(r not in commands for r in rails.values()) or AUDIT_ARGV not in commands:
         return False, evidence, plan_hint(ctx, spec_rel)
-    branch = "factory/%s" % re.sub(r"[^a-z0-9]+", "-", (payload.get("title") or "").lower()).strip("-")
-    if branch == "factory/":
-        branch = "factory/plan"
+    branch = run_branch_of(payload)     # conductor's own _slug: the branch init creates
     if branch in earlier_run_branches(root):
         return False, evidence, "NEXT: plan spec-first-planning retitle the spec"
     exists, problem = branch_exists(root, branch)
@@ -966,6 +981,14 @@ def check_verify_skill(ctx):
             "spec's ## Verification as `Verify skill: <path>`, re-run spec_to_tasks.py, "
             + COMMIT_SKILL)
     skill = skill.strip().strip("`").rstrip("/")
+    parts = skill.replace("\\", "/").split("/")
+    if os.path.isabs(skill) or ".." in parts or (len(skill) > 1 and skill[1] == ":"):
+        # os.path.join would drop the clean clone and lint the working tree, or a folder
+        # outside the repo
+        return False, "verification-path", (
+            "NEXT: verify-skill spec-first-planning name the verify skill in the spec's "
+            "## Verification by a path inside the repo (no absolute path, no ..), then "
+            "re-run spec_to_tasks.py")
     forge = sibling("verification-skill-forge", "forge.py")
     clone = sibling_runs().clean_clone(root, head, "vskill-" + head[:12])
     try:
@@ -1048,10 +1071,167 @@ def check_gate_plan(ctx):
     return True, "gate:" + digest, None
 
 
+# ---------------------------------------------------------------- grant (R3, R8, R2)
+
+GRANT_KIND = "https://github.com/dhanesh/agent-skills/skill-contract/autonomy-grant/v1"
+
+
+def run_branch_of(payload):
+    slug = sibling_module("factory-conductor", "conductor.py", "_wf_conductor")._slug(
+        payload.get("title"))
+    return "factory/%s" % slug
+
+
+def workflow_answer_problem(answers, work_branch, run_branch):
+    """None, or why these grant answers would fail the grant step or block a later step."""
+    cc = sibling_module("spec-first-planning", "contract_check.py", "_wf_contract_check")
+    gp = answers.get("gate_policy") if isinstance(answers.get("gate_policy"), dict) else {}
+    for cls in ("push_branch", "open_pr"):
+        if gp.get(cls) != "grant":
+            return ("gate_policy must give %s the value grant: the push step and finish "
+                    "need it, and check-grant treats a missing class as ask" % cls)
+    if gp.get("local_reversible") not in ("grant", "auto"):
+        return "gate_policy must give local_reversible grant or auto: conductor init needs it"
+    pattern = (answers.get("scope") or {}).get("branch_pattern", answers.get("branch_pattern"))
+    for branch in (work_branch, run_branch):
+        if not branch or not cc.branch_matches(pattern, branch):
+            return ("branch_pattern must match the work branch and the run branch; it does "
+                    "not match %s" % branch)
+    budget = answers.get("budget") if isinstance(answers.get("budget"), dict) else {}
+    wc = budget.get("wall_clock_min")
+    if not (isinstance(wc, int) and not isinstance(wc, bool) and wc > 0):
+        return "budget.wall_clock_min must be a positive whole number of minutes"
+    return None
+
+
+def find_workflow_grant(root, slug):
+    """(path, envelope) of the newest grant whose payload carries this feature's workflow
+    block, whatever its later revisions say (R2); (None, None) when there is none."""
+    folder = os.path.join(root, ".skill-contract", "envelopes")
+    best = None
+    for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+        if not name.startswith("autonomy-grant"):
+            continue
+        try:
+            with open(os.path.join(folder, name), encoding="utf-8") as f:
+                env = json.load(f)
+            p = env["predicate"]["payload"]
+            if env.get("predicateType") != GRANT_KIND or "derived_from" in p:
+                continue
+            if (p.get("workflow") or {}).get("slug") != slug:
+                continue
+            key = (env["predicate"].get("generatedAtTime", ""), name)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue
+        if best is None or key > best[0]:
+            best = (key, os.path.join(folder, name), env)
+    return (best[1], best[2]) if best else (None, None)
+
+
+def check_grant(ctx):
+    """Reached only while no workflow grant exists: the human's yes is next."""
+    wf = ctx["wf"]
+    plan = plan_of(ctx)
+    refused = wf["observations"].get("grant_refused")
+    if refused and refused.get("head") == ctx["head"]:
+        return False, "refused", "STOP: human grant %s" % refused["reason"]
+    spec = wf["spec"]
+    return False, "grant:" + plan["path"], (
+        "NEXT: grant spec-first-planning run write_grant.py --root . --check-answers --spec %s "
+        "--plan %s --answers <answers.json> and fix every REFUSED line; show the human the "
+        "grant summary; after their explicit yes run write_grant.py --root . --spec %s --plan "
+        "%s --answers <answers.json> --accepted-by <their name>" % (spec, plan["path"], spec,
+                                                                 plan["path"]))
+
+
+def granted_ctx(ctx, path, env):
+    """Fill the results of the pre-grant steps from the grant's workflow block (R2), or
+    return the STOP line when the grant cannot stand for them."""
+    root = ctx["root"]
+    p = env["predicate"]["payload"]
+    block = p["workflow"]
+    try:
+        with open(os.path.join(root, block["plan"]["path"]), encoding="utf-8") as f:
+            plan_env = json.load(f)
+        ctx["plan"] = dict(block["plan"], payload=plan_env["predicate"]["payload"])
+        ctx["rails"] = dict(block["rails"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return "STOP: human grant unmapped the grant's plan cannot be read"
+    problem = workflow_answer_problem(dict(p, branch_pattern=p.get("scope", {}).get(
+        "branch_pattern")), block.get("work_branch"), block["plan"].get("run_branch"))
+    if problem:
+        return "STOP: human grant %s" % problem
+    # the grant still has to cover this plan now: not revoked, expired or stale, and it
+    # pins the plan (a grant that stopped covering is not a done grant step)
+    cc = sibling_module("spec-first-planning", "contract_check.py", "_wf_contract_check")
+    # contract_check picks the grant head for this plan itself (newest live grant that
+    # pins it), the same choice conductor init makes, so the reason is deterministic
+    rep = cc.check_grant(root, "local_reversible", subject=block["plan"]["path"])
+    if rep.get("status") != "COVERED":
+        return "STOP: human grant %s %s %s" % (
+            str(rep.get("status")).lower(), rep.get("reason"), os.path.basename(path))
+    return None
+
+
+def grant_gate(root, spec_rel, plan_rel, answers, ontology=None):
+    """write_grant.py's workflow checks (R8): (None, block) when every pre-grant step passes
+    and the answers would not block a later step, else (refusal, record). Runs every check
+    fresh and read-only. record is True when next should show the refusal."""
+    slug = slug_of(spec_rel)
+    if not os.path.exists(wf_path(root, slug)):
+        new_workflow(root, spec_rel, "unattended", "feature-unattended")
+    wf = load(root, slug)
+    if wf["spec"] != spec_rel:
+        return "workflow %s is for %s, not %s" % (slug, wf["spec"], spec_rel), True
+    bad = tamper_line(wf)
+    if bad:
+        return "workflow %s" % bad, True
+    ctx = make_ctx(root, wf, readonly=True)
+    ctx["fresh"] = True
+    ctx["ontology"] = ontology
+    try:
+        with open(os.path.join(root, plan_rel), encoding="utf-8") as f:
+            given = json.load(f)["predicate"]["payload"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return "cannot read --plan %s" % plan_rel, True
+    problem = workflow_answer_problem(answers, ctx["branch"], run_branch_of(given))
+    if problem:
+        return problem, False
+    sid, evidence, line = evaluate(ctx, upto="grant")
+    if sid:
+        return "workflow step %s is not done: %s" % (sid, line), False
+    plan = plan_of(ctx)
+    if os.path.realpath(os.path.join(root, plan["path"])) != os.path.realpath(
+            os.path.join(root, plan_rel)):
+        return ("--plan %s is not this feature's plan %s (the newest plan of the current "
+                "spec text)" % (plan_rel, plan["path"])), True
+    block = {"slug": slug, "template": wf["template"], "grant_commit": ctx["head"],
+             "work_branch": ctx["branch"],
+             "plan": {"id": plan["id"], "path": plan["path"], "run_branch": plan["run_branch"]},
+             "rails": rails_of(ctx), "human_records": wf["human_records"]}
+    return None, block
+
+
+def record_grant(root, slug, refusal=None, block=None):
+    """write_grant.py's writes to the workflow file: the refusal next shows, or the
+    identity the grant fixes."""
+    if not os.path.isfile(wf_path(root, slug)):
+        return                     # refused before any workflow existed: nothing to show
+    wf = load(root, slug)
+    if refusal:
+        wf["observations"]["grant_refused"] = {"reason": refusal, "head": head_commit(root)}
+    else:
+        wf["observations"].pop("grant_refused", None)
+        wf["identity"]["work_branch"] = block["work_branch"]
+        wf["identity"]["plan_envelope"] = block["plan"]["id"]
+    save(root, wf)
+
+
 CHECKS = {"work-branch": check_work_branch, "spec": check_spec, "lint": check_lint,
           "verify-loop": check_verify_loop, "safety-net": check_safety_net,
           "security-baseline": check_security_baseline, "plan": check_plan,
-          "verify-skill": check_verify_skill, "gate-plan": check_gate_plan}
+          "verify-skill": check_verify_skill, "gate-plan": check_gate_plan,
+          "grant": check_grant}
 
 
 # ---------------------------------------------------------------- human records
@@ -1136,7 +1316,14 @@ def cmd_next(a):
     bad = tamper_line(wf)
     if bad:
         return emit_stop(bad)
-    sid, evidence, line = evaluate(ctx)
+    after = None
+    gpath, genv = find_workflow_grant(root, wf["slug"])
+    if gpath:
+        stop = granted_ctx(ctx, gpath, genv)
+        if stop:
+            return finish_line(root, wf, "grant", stop, head, "grant")
+        after = "grant"
+    sid, evidence, line = evaluate(ctx, after=after)
     if sid is None:
         print("DONE")
         return 0
@@ -1165,7 +1352,7 @@ def tamper_line(wf):
     return None
 
 
-def evaluate(ctx, upto=None):
+def evaluate(ctx, upto=None, after=None):
     """Run each step's check in order until one is not done, or until the step `upto`
     (not run). Returns (step, evidence, line) for the first step that is not done, or
     (None, None, None). The one loop that next and write_grant.py share: a step is never
@@ -1174,8 +1361,12 @@ def evaluate(ctx, upto=None):
     evaluation (ctx["readonly"]) turns off."""
     wf = ctx["wf"]
     ident = wf["identity"]
+    started = after is None
     for step in wf["steps"]:
         sid = step["id"]
+        if not started:
+            started = sid == after        # results up to `after` came from the grant (R2)
+            continue
         if sid == upto:
             break
         check = CHECKS.get(sid)

@@ -5997,12 +5997,17 @@ Recommended: OPT-A — satisfies every RT at the lowest complexity.
 
 def _fc_planner_run(tree):
     """1 when a plan the tree's own planner derives is proven end to end by the tree's
-    conductor, else 0: a real spec -> spec_to_tasks.py --envelope -> write_grant.py ->
+    conductor, else 0: a real spec -> spec_to_tasks.py --envelope -> a grant ->
     conductor init, start, verify, review, merge, finish, with at least one task
     `proven` in the `status` lines. A tree without the conductor scores 0.
 
-    None (PROBE_ERRORS) when the planner or write_grant itself fails in a tree that has
-    the conductor: a broken fixture must not read as an honest 0."""
+    The grant is written in write_grant.py's shape (_fc_write_grant), the same on both
+    arms: since spec-first-planning R8, write_grant.py runs the workflow's pre-grant
+    checks, which this one-file fixture is not built to pass, and this probe measures the
+    planner-to-conductor handoff, not the grant (GrantTest covers that).
+
+    None (PROBE_ERRORS) when the planner fails in a tree that has the conductor: a
+    broken fixture must not read as an honest 0."""
     conductor = os.path.join(tree, "factory-conductor", "assets", "conductor.py")
     if not os.path.isfile(conductor):
         return 0
@@ -6033,22 +6038,9 @@ def _fc_planner_run(tree):
                                  "planner-derived run: spec_to_tasks --envelope failed: %s"
                                  % (r.stderr or r.stdout).strip()[-200:]))
             return None
-        answers = os.path.join(tmp, "answers.json")
-        with open(answers, "w", encoding="utf-8") as f:
-            json.dump({"branch_pattern": "factory/*",
-                       "gate_policy": {"read_only": "auto", "local_reversible": "grant"},
-                       "expires_at": (datetime.now(timezone.utc) + timedelta(days=1))
-                       .strftime("%Y-%m-%dT%H:%M:%SZ"),
-                       "budget": {"max_dispatches": 10}}, f)
-        r = subprocess.run([sys.executable, "-I", os.path.join(assets, "write_grant.py"),
-                            "--root", root, "--spec", "docs/spec.md", "--plan", env[0],
-                            "--answers", answers, "--accepted-by", "Dana"],
-                           capture_output=True, text=True, timeout=120)
-        if r.returncode != 0:
-            PROBE_ERRORS.append((tree, "spec-first-planning/assets/write_grant.py",
-                                 "planner-derived run: write_grant failed: %s"
-                                 % (r.stderr or r.stdout).strip()[-200:]))
-            return None
+        _fc_write_grant(_fc_tree(tree)[1], root, env[0],
+                        {"read_only": "auto", "local_reversible": "grant"},
+                        budget={"max_dispatches": 10})
 
         def run(*argv):
             return subprocess.run([sys.executable, "-I", conductor, *argv, "--root", root],
@@ -12810,16 +12802,32 @@ text = text.replace("\n## Requirements\n",
 text = text.replace("[parallel-safe]", "[parallel-safe] [covers: PlanKind.plain x static]", 1)
 HERE = sys.path[0]
 root = tempfile.mkdtemp(prefix="ab-oc-grant-")
-os.makedirs(os.path.join(root, "docs"))
-with open(os.path.join(root, "docs", "spec.md"), "w", encoding="utf-8") as f:
-    f.write(text)
-with open(os.path.join(root, "docs", "ontology.md"), "w", encoding="utf-8") as f:
-    f.write(DURABLE)
-import spec_to_tasks
-plan = spec_to_tasks.write_task_plan_envelope(spec_to_tasks.derive_plan(text),
-                                              os.path.join(root, "docs", "spec.md"), root)
-answers = dict(FIX["answers"], expires_at=(datetime.now(timezone.utc) + timedelta(days=1))
-               .replace(microsecond=0).strftime("%%Y-%%m-%%dT%%H:%%M:%%SZ"))
+try:
+    import workflow_testkit       # spec-first-planning R8: a grant needs a ready repo
+except ImportError:
+    workflow_testkit = None
+if workflow_testkit:
+    # the same USE edit and durable file, on a repo where every pre-grant step passes
+    def use(t):
+        t = t.replace("\n## Requirements\n",
+                      "\n## Ontology\n- USE PlanKind: plain over static\n\n## Requirements\n", 1)
+        return t.replace("[parallel-safe]", "[parallel-safe] [covers: PlanKind.plain x static]", 1)
+    ready = workflow_testkit.ready_repo(root=root, slug="spec", edit_spec=use,
+                                        files={"docs/ontology.md": DURABLE},
+                                        feature_cells=["PlanKind.plain x static"])
+    plan = os.path.join(root, ready["plan"])
+    answers = workflow_testkit.good_answers(ready)
+else:
+    os.makedirs(os.path.join(root, "docs"))
+    with open(os.path.join(root, "docs", "spec.md"), "w", encoding="utf-8") as f:
+        f.write(text)
+    with open(os.path.join(root, "docs", "ontology.md"), "w", encoding="utf-8") as f:
+        f.write(DURABLE)
+    import spec_to_tasks
+    plan = spec_to_tasks.write_task_plan_envelope(spec_to_tasks.derive_plan(text),
+                                                  os.path.join(root, "docs", "spec.md"), root)
+    answers = dict(FIX["answers"], expires_at=(datetime.now(timezone.utc) + timedelta(days=1))
+                   .replace(microsecond=0).strftime("%%Y-%%m-%%dT%%H:%%M:%%SZ"))
 ans = os.path.join(root, "answers.json")
 with open(ans, "w", encoding="utf-8") as f:
     json.dump(answers, f)

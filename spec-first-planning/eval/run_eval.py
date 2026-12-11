@@ -265,16 +265,17 @@ def lint(text, *flags):
                               capture_output=True, text=True, timeout=60).returncode
 
 
-def write_grant(repo, policy=None, answers=None):
-    subprocess.run([sys.executable, "-I", os.path.join(ASSETS, "spec_to_tasks.py"),
-                    os.path.join(repo, "docs", "spec.md"), "--envelope", repo],
-                   capture_output=True, text=True, timeout=60, check=True)
-    plan = [os.path.join(dp, f) for dp, _, fs in os.walk(os.path.join(repo, ".skill-contract"))
-            for f in fs if f.startswith("task-plan-")][0]
-    ans = os.path.join(repo, "answers.json")
+def write_grant(repo, policy=None, answers=None, plan=None):
+    if plan is None:
+        subprocess.run([sys.executable, "-I", os.path.join(ASSETS, "spec_to_tasks.py"),
+                        os.path.join(repo, "docs", "spec.md"), "--envelope", repo],
+                       capture_output=True, text=True, timeout=60, check=True)
+        plan = [os.path.join(dp, f) for dp, _, fs in os.walk(os.path.join(repo, ".skill-contract"))
+                for f in fs if f.startswith("task-plan-")][0]
+    ans = os.path.join(tempfile.mkdtemp(prefix="sfp-ans-"), "answers.json")
     if answers is None:
         answers = {"branch_pattern": "*", "gate_policy": policy,
-                   "expires_at": _in_one_day()}
+                   "expires_at": _in_one_day(), "budget": {"wall_clock_min": 120}}
     with open(ans, "w", encoding="utf-8") as f:
         json.dump(answers, f)
     return subprocess.run([sys.executable, "-I", os.path.join(ASSETS, "write_grant.py"),
@@ -287,6 +288,23 @@ def check_grant(repo, action="local_reversible"):
     return subprocess.run([sys.executable, "-I", os.path.join(ASSETS, "contract_check.py"),
                            "check-grant", "--root", repo, "--action", action],
                           capture_output=True, text=True, timeout=60)
+
+
+WORKFLOW_SIBLINGS = ("factory-conductor", "security-posture-audit", "test-safety-net",
+                     "verification-skill-forge", "verifier-installer")
+
+
+def ready_repo():
+    """A repo where every pre-grant workflow step passes (workflow_testkit), on the work
+    branch factory/work, so a grant can be written (R8). Returns (root, plan path)."""
+    sys.path.insert(0, ASSETS)
+    try:
+        import workflow_testkit
+    finally:
+        sys.path.remove(ASSETS)
+    r = workflow_testkit.ready_repo(slug="spec", work_branch="factory/work",
+                                    env=dict(os.environ, SPEC_LINT_SKILL_ROOTS=""))
+    return r["root"], os.path.join(r["root"], r["plan"])
 
 
 def fresh_repo():
@@ -430,11 +448,11 @@ def grant_arm():
     finally:
         shutil.rmtree(repo, ignore_errors=True)
 
-    for policy, want in (({"merge": "auto"}, 1), ({"merge": "grant"}, 1),
-                         ({"local_reversible": "grant"}, 0)):
-        repo = fresh_repo()
+    full = {"local_reversible": "grant", "push_branch": "grant", "open_pr": "grant"}
+    for policy, want in (({"merge": "auto"}, 1), ({"merge": "grant"}, 1), (full, 0)):
+        repo, plan = ready_repo() if want == 0 else (fresh_repo(), None)
         try:
-            r = write_grant(repo, policy)
+            r = write_grant(repo, policy, plan=plan)
             check("write_grant %s -> exit %d" % (policy, want), r.returncode == want,
                   (r.stdout + r.stderr).strip()[-120:])
             if want == 0:
@@ -451,6 +469,31 @@ def grant_arm():
                       rv.returncode == 0 and c.returncode == 3, (rv.stdout + c.stdout).strip())
         finally:
             shutil.rmtree(repo, ignore_errors=True)
+
+    # R8: write_grant runs the workflow's pre-grant checks and refuses while one fails,
+    # and refuses answers that would block a later step; neither writes a grant.
+    repo, plan = ready_repo()
+    try:
+        subprocess.run(["git", "-C", repo, "rm", "-q", ".security/posture-baseline.json"],
+                       check=True, capture_output=True)
+        subprocess.run(["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@t",
+                        "commit", "-qm", "drop baseline"], check=True, capture_output=True)
+        r = write_grant(repo, full, plan=plan)
+        envs = os.path.join(repo, ".skill-contract", "envelopes")
+        check("NEGATIVE: write_grant refuses while a workflow step fails (no baseline)",
+              r.returncode == 1 and r.stdout.startswith(
+                  "REFUSED: workflow step security-baseline is not done")
+              and not [n for n in os.listdir(envs) if n.startswith("autonomy-grant")],
+              r.stdout.strip()[-160:])
+    finally:
+        shutil.rmtree(repo, ignore_errors=True)
+    repo, plan = ready_repo()
+    try:
+        r = write_grant(repo, {"local_reversible": "grant", "open_pr": "grant"}, plan=plan)
+        check("NEGATIVE: write_grant refuses answers that leave push_branch at ask",
+              r.returncode == 1 and "push_branch" in r.stdout, r.stdout.strip()[-160:])
+    finally:
+        shutil.rmtree(repo, ignore_errors=True)
 
     base = {"branch_pattern": "factory/*", "gate_policy": {"local_reversible": "grant"}}
     for label, answers in (
@@ -518,9 +561,9 @@ def grant_arm():
                           "stop_on", "defaults", "system_one", "reentry", "release_defaults"]),
           "keys=%s" % keys)
     if isinstance(example, dict):
-        repo = fresh_repo()
+        repo, plan = ready_repo()
         try:
-            r = write_grant(repo, answers=dict(example, expires_at=_in_one_day()))
+            r = write_grant(repo, answers=dict(example, expires_at=_in_one_day()), plan=plan)
             check("write_grant accepts unattended.md's answers.json example",
                   r.returncode == 0, (r.stdout + r.stderr).strip()[-120:])
             check("write_grant echoes the example's reentry block as a REENTRY: line",
@@ -1080,10 +1123,19 @@ def main():
     tmp = tempfile.mkdtemp(prefix="sfp-eval-")
     env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
     try:
-        dst = os.path.join(tmp, "skill")
+        dst = os.path.join(tmp, "spec-first-planning")
         shutil.copytree(
             SKILL, dst, ignore=shutil.ignore_patterns("__pycache__", "*.pyc")
         )
+        # write_grant.py runs the workflow's pre-grant checks (R8) with these siblings,
+        # installed side by side; forge keeps eval/ for the testkit's notes-app fixture.
+        for name in WORKFLOW_SIBLINGS:
+            src = os.path.join(os.path.dirname(SKILL), name)
+            if os.path.isdir(src):
+                skip = ("__pycache__", "*.pyc") + (
+                    () if name == "verification-skill-forge" else ("eval",))
+                shutil.copytree(src, os.path.join(tmp, name),
+                                ignore=shutil.ignore_patterns(*skip))
         lint_py = os.path.join(dst, "assets", "spec_lint.py")
         tasks_py = os.path.join(dst, "assets", "spec_to_tasks.py")
         global ASSETS

@@ -1,0 +1,171 @@
+#!/usr/bin/env python3
+"""A ready repo for tests that write a workflow grant (spec R8).
+
+write_grant.py runs every pre-grant workflow check and refuses the grant while one
+fails, and there is no flag or variable that skips them. So every test, eval or A/B row
+that expects `GRANT:` from write_grant.py builds its repo here: a work branch, a spec that
+lints under --unattended, a Python product with a unittest rail and a test that nets it, a
+committed security baseline, a committed verify skill (verification-skill-forge's
+notes-app fixture) and a plan envelope that runs the rail and the baseline audit.
+
+    from workflow_testkit import ready_repo, good_answers
+    r = ready_repo()            # {"root", "spec", "plan", "work_branch", "slug"}
+    answers = good_answers(r)   # passes the workflow answer checks too
+
+Stdlib only; offline. Needs the sibling skills security-posture-audit and
+verification-skill-forge next to this one, as an install puts them.
+"""
+import datetime
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SKILLS = os.path.dirname(os.path.dirname(HERE))
+NOTES = os.path.join(SKILLS, "verification-skill-forge", "eval", "fixtures", "notes-app")
+AUDIT = os.path.join(SKILLS, "security-posture-audit", "assets", "audit_posture.py")
+
+READY_SPEC = """# Spec: x
+
+## Problem
+Users cannot export rows.
+
+## Users
+- analysts
+
+## Goals
+- export works
+
+## Non-goals
+- PDF
+
+## Constraints
+- B1 [invariant]: No row is lost.
+- T1 [boundary]: Export finishes within 10 s for 10000 rows.
+
+## Required truths
+- RT1 [SPECIFICATION_READY]: Every row reaches the file. (parent: OUTCOME; maps_to: B1; reqs: R1; confidence: 0.8; check: python3 -m unittest)
+- RT2 [SPECIFICATION_READY]: The writer streams. (parent: RT1; maps_to: T1; reqs: R1; confidence: 0.6; check: python3 -m unittest)
+
+## Requirements
+- R1: The export must include every row. [feature: export-download] [proof: the downloaded CSV lists every seeded row] [parallel-safe] WHERE
+
+## Acceptance criteria
+- R1: run the unit tests, expect exit 0. [cmd: {python} -m unittest]
+
+## Open questions
+
+## Verification
+Verify skill: `.claude/skills/verify-export`
+
+## Tensions
+- TN1 [trade_off]: Streaming vs. atomic write. (between: B1, T1; status: resolved; strategy: Partition)
+
+## Solution options
+- OPT-A: Stream rows to a temp file, rename at end. (complexity: Low; reversibility: TWO_WAY; satisfies: RT1, RT2)
+- OPT-B: Build in memory, then write. (complexity: Medium; reversibility: TWO_WAY; satisfies: RT1)
+Recommended: OPT-A — satisfies every RT at the lowest complexity.
+
+## Iterations
+- I1: constrained, tensioned, anchored; chose OPT-A.
+
+## Decisions
+- D1: May the export add a dependency? -> no (source: sweep)
+"""
+
+RAIL_CMD = "{python} -m unittest discover"
+AUDIT_CMD = ("{python} {skill_dir:security-posture-audit}/assets/audit_posture.py . "
+             "--baseline .security/posture-baseline.json --fail-on high")
+TALLY = "def f(x):\n    return x + 1\n"
+UT_TEST = ("import unittest\nimport tally\n\n\nclass T(unittest.TestCase):\n"
+           "    def test_f(self):\n        self.assertEqual(tally.f(1), 2)\n")
+
+
+def git(root, *args):
+    return subprocess.run(["git", "-C", root, *args], check=True, capture_output=True,
+                          text=True).stdout.strip()
+
+
+def write(root, rel, text):
+    path = os.path.join(root, rel)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+
+
+def ready_spec(slug="x", cmds=(RAIL_CMD, AUDIT_CMD)):
+    crit = "".join("- R1: check %d passes, expect exit 0. [cmd: %s]\n" % (i + 1, c)
+                   for i, c in enumerate(cmds))
+    text = READY_SPEC.replace("WHERE", "[where: tally.py]").replace("# Spec: x", "# Spec: " + slug)
+    text = text.replace("- R1: run the unit tests, expect exit 0. [cmd: {python} -m unittest]\n", crit)
+    return text.replace("verify-export", "verify-notes").replace("export-download", "notes-create")
+
+
+def ready_repo(root=None, slug="x", work_branch="feat", env=None, edit_spec=None,
+               files=None, feature_cells=None, spec_rel=None):
+    """Build the repo; return {"root", "spec", "plan", "work_branch", "slug"}.
+    edit_spec(text) -> text changes the spec; files {rel: text} are committed with it;
+    feature_cells (a list) adds a '- cells:' line to the notes-create feature;
+    spec_rel puts the spec at that path (for an intake spec in its ignored folder)."""
+    root = root or tempfile.mkdtemp(prefix="wf-ready-")
+    os.makedirs(root, exist_ok=True)
+    env = env or dict(os.environ, SPEC_LINT_SKILL_ROOTS="")
+    git(root, "init", "-q", "-b", "main")
+    git(root, "config", "user.email", "t@example.invalid")
+    git(root, "config", "user.name", "t")
+    write(root, "README.md", "ready repo\n")
+    git(root, "add", "-A")
+    git(root, "commit", "-qm", "base")
+    git(root, "switch", "-qc", work_branch)
+    spec = spec_rel or "docs/%s.md" % slug
+    text = ready_spec(slug)
+    write(root, spec, edit_spec(text) if edit_spec else text)
+    for rel, body in (files or {}).items():
+        write(root, rel, body)
+    write(root, "tally.py", TALLY)
+    write(root, "test_tally.py", UT_TEST)
+    write(root, "pyproject.toml", "[project]\nname = 'x'\n")
+    write(root, "SECURITY.md", "Report issues privately.\n")
+    shutil.copy(os.path.join(NOTES, "app.py"), os.path.join(root, "app.py"))
+    shutil.copytree(os.path.join(NOTES, ".claude"), os.path.join(root, ".claude"))
+    if feature_cells:
+        feat = os.path.join(root, ".claude", "skills", "verify-notes", "features",
+                            "notes-create.md")
+        with open(feat, encoding="utf-8") as f:
+            text = f.read()
+        text = text.replace("- constraints: notes:B1\n",
+                            "- constraints: notes:B1\n- cells: %s\n" % ", ".join(feature_cells), 1)
+        with open(feat, "w", encoding="utf-8") as f:
+            f.write(text)
+    git(root, "add", "-A")
+    git(root, "add", "-f", ".claude")
+    git(root, "commit", "-qm", "feature")
+    subprocess.run([sys.executable, AUDIT, root, "--fail-on", "never", "--write-baseline",
+                    os.path.join(root, ".security", "posture-baseline.json")],
+                   check=True, capture_output=True)
+    git(root, "add", ".security/posture-baseline.json")
+    git(root, "commit", "-qm", "baseline")
+    subprocess.run([sys.executable, os.path.join(HERE, "workflow.py"), "init", "--mode",
+                    "unattended", "--template", "feature-unattended", "--spec", spec,
+                    "--root", root], check=True, capture_output=True, env=env)
+    p = subprocess.run([sys.executable, os.path.join(HERE, "spec_to_tasks.py"), spec,
+                        "--envelope", "."], cwd=root, check=True, capture_output=True,
+                       text=True, env=env)
+    plan = [l for l in p.stdout.splitlines() if l.startswith("ENVELOPE: ")][-1][10:]
+    return {"root": root, "spec": spec,
+            "plan": os.path.relpath(os.path.realpath(plan), os.path.realpath(root)),
+            "work_branch": work_branch, "slug": slug}
+
+
+def good_answers(ready=None, days=1):
+    """Answers that pass build_grant and the workflow answer checks (R8)."""
+    expires = (datetime.datetime.now(datetime.timezone.utc)
+               + datetime.timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    branch = (ready or {}).get("work_branch", "feat")
+    return {"branch_pattern": [branch, "factory/*"],
+            "gate_policy": {"read_only": "auto", "local_reversible": "grant",
+                            "push_branch": "grant", "open_pr": "grant"},
+            "budget": {"wall_clock_min": 120},
+            "expires_at": expires}

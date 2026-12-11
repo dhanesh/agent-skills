@@ -24,8 +24,16 @@ call, so a spec with a USE bullet is refused without it (the O6 message names th
 and gets a grant with it. A relative path is resolved against --root. An unreadable file
 is a refusal. Without the flag, the lint runs exactly as before.
 
+Before it writes, write_grant.py runs the workflow's pre-grant checks (workflow.py, spec
+R8), fresh, and refuses with "REFUSED: workflow step <step> is not done: <line>" while one
+fails. It also refuses answers that would block a later step: push_branch and open_pr must
+be "grant", local_reversible "grant" or "auto", and budget.wall_clock_min a positive whole
+number. --check-answers applies every refusal and writes nothing (CHECK_ANSWERS: PASS);
+--accepted-by is optional with it. The grant payload carries a "workflow" block.
+
 answers.json keys (only these 9 are recognised; any other key is refused):
-    branch_pattern (str, required)   -- a glob, e.g. "factory/*"
+    branch_pattern (str or list, required) -- a glob, e.g. "factory/*", or a list of globs;
+                                        it must match the work branch and factory/<plan-slug>
     gate_policy    (dict, required)  -- action class -> "auto" | "grant" | "ask"
     expires_at     (str, required)   -- RFC 3339 UTC, in the future, at most 7 days after
                                         generatedAtTime
@@ -133,7 +141,7 @@ import spec_lint  # noqa: E402  (shared parser lives beside this script)
 import spec_to_tasks  # noqa: E402
 
 USAGE = ("usage: write_grant.py --root DIR --spec REL_SPEC --plan PLAN_ENVELOPE_PATH "
-        "--answers ANSWERS.json --accepted-by NAME [--ontology FILE]")
+        "--answers ANSWERS.json (--accepted-by NAME | --check-answers) [--ontology FILE]")
 PIPELINE_USAGE = ("usage: write_grant.py --pipeline --root DIR --answers ANSWERS.json "
                   "--accepted-by NAME")
 
@@ -746,7 +754,8 @@ def stale_installed(spec_path):
     return list(spec_lint.installed_skill_findings(spec_path)["stale"])
 
 
-def build_grant(root, spec_rel, plan_rel, answers, accepted_by, now=None, ontology=None):
+def build_grant(root, spec_rel, plan_rel, answers, accepted_by, now=None, ontology=None,
+                workflow=None):
     """Build (but do not write) the autonomy-grant/v1 statement.
 
     Raises GrantRefused when: an answers key is unrecognised or malformed,
@@ -814,6 +823,7 @@ def build_grant(root, spec_rel, plan_rel, answers, accepted_by, now=None, ontolo
         **({"reentry": dict(contract_check.REENTRY_DEFAULTS, **reentry)} if reentry else {}),
         **({"release_defaults": answers["release_defaults"]}
            if "release_defaults" in answers else {}),
+        **({"workflow": workflow} if workflow else {}),
     }
     accepted = {"test": "grant-accepted", "assertedBy": {"human": accepted_by.strip()},
                 "result": {"outcome": "passed"},
@@ -1361,8 +1371,11 @@ def build_parser():
                     help="the task-plan envelope path, relative to --root (or absolute) — "
                          "must resolve inside --root")
     ap.add_argument("--answers", required=True, help="path to a JSON file of answers")
-    ap.add_argument("--accepted-by", required=True, dest="accepted_by",
-                    help="the human who said yes")
+    ap.add_argument("--check-answers", action="store_true", dest="check_answers",
+                    help="apply every refusal, including the workflow's pre-grant checks, "
+                         "and write nothing; prints CHECK_ANSWERS: PASS")
+    ap.add_argument("--accepted-by", default=None, dest="accepted_by",
+                    help="the human who said yes (not needed with --check-answers)")
     ap.add_argument("--ontology", default=None,
                     help="the durable ontology file the spec's USE bullets import from "
                          "(the repo's docs/ontology.md), relative to --root or absolute")
@@ -1411,8 +1424,37 @@ def main(argv=None):
         print("usage: --answers is missing %s" % ", ".join(missing), file=sys.stderr)
         return 2
 
+    if not a.check_answers and a.accepted_by is None:
+        print(USAGE, file=sys.stderr)
+        print("usage: --accepted-by is required (it is optional only with --check-answers)",
+              file=sys.stderr)
+        return 2
+    accepted_by = a.accepted_by if a.accepted_by is not None else "check-answers"
     try:
-        st = build_grant(root, spec_rel, plan_rel, answers, a.accepted_by, ontology=a.ontology)
+        st = build_grant(root, spec_rel, plan_rel, answers, accepted_by, ontology=a.ontology)
+    except GrantRefused as exc:
+        print("REFUSED: %s" % exc)
+        return 1
+
+    # The workflow's pre-grant checks (spec R8): run fresh, and no flag skips them.
+    import workflow
+    try:
+        refusal, block = workflow.grant_gate(root, spec_rel, plan_rel, answers,
+                                             ontology=a.ontology)
+    except workflow.Refused as exc:
+        refusal, block = str(exc), True
+    slug = workflow.slug_of(spec_rel)
+    if refusal:
+        if block is True and not a.check_answers:
+            workflow.record_grant(root, slug, refusal=refusal)
+        print("REFUSED: %s" % refusal)
+        return 1
+    if a.check_answers:
+        print("CHECK_ANSWERS: PASS")
+        return 0
+    try:
+        st = build_grant(root, spec_rel, plan_rel, answers, accepted_by, ontology=a.ontology,
+                         workflow=block)
     except GrantRefused as exc:
         print("REFUSED: %s" % exc)
         return 1
@@ -1439,6 +1481,7 @@ def main(argv=None):
         if not os.path.isabs(reentry["agent_cmd"][0]):
             print("warning: agent_cmd[0] is not an absolute path; the timer's PATH is the "
                   "one captured at reentry install", file=sys.stderr)
+    workflow.record_grant(root, slug, block=block)
     print("GRANT: %s" % path)
     return 0
 

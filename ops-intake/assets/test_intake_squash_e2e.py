@@ -5,7 +5,8 @@ The flow, through each skill's real command line:
 - ops-intake: init, import one GitHub issue, pick it;
 - spec-first-planning: intake_request.py turns the pick envelope into a spec, spec_lint.py
   --unattended, spec_to_tasks.py --envelope (the plan names the item in intake_items),
-  write_grant.py;
+  and the owner's grant in write_grant.py's shape (conductor_testkit.write_grant: the
+  workflow checks write_grant.py runs are covered in spec-first-planning);
 - factory-conductor: init, start, verify, review, merge and finish on a one-task plan, with
   the default PR command and a stub `gh` first on PATH that prints a PR URL for #42, and a
   local bare remote;
@@ -29,11 +30,13 @@ import contract_check as CC  # noqa: E402
 SKILLS = os.path.dirname(os.path.dirname(HERE))
 INTAKE = os.path.join(HERE, "intake.py")
 PLANNING = os.path.join(SKILLS, "spec-first-planning", "assets")
-CONDUCTOR = os.path.join(SKILLS, "factory-conductor", "assets", "conductor.py")
+CONDUCTOR_ASSETS = os.path.join(SKILLS, "factory-conductor", "assets")
+CONDUCTOR = os.path.join(CONDUCTOR_ASSETS, "conductor.py")
 RELEASE_DIR = os.path.join(SKILLS, "release-conductor", "assets")
 NEEDED = [INTAKE, CONDUCTOR, os.path.join(RELEASE_DIR, "release.py")] + [
     os.path.join(PLANNING, n) for n in ("intake_request.py", "spec_lint.py",
-                                        "spec_to_tasks.py", "write_grant.py")]
+                                        "spec_to_tasks.py")] + [
+    os.path.join(SKILLS, "factory-conductor", "assets", "conductor_testkit.py")]
 RUN_KIND = "https://github.com/dhanesh/agent-skills/skill-contract/run-result/v1"
 PR = 42
 VERSION = "1.2.0"
@@ -262,14 +265,17 @@ class SquashEndToEnd(unittest.TestCase):
         plan = lines_with(out, "ENVELOPE: ")[0]
         with open(plan, encoding="utf-8") as f:
             self.assertEqual(json.load(f)["predicate"]["payload"]["intake_items"], [iid])
-        answers = os.path.join(self.tmp, "grant-answers.json")
-        with open(answers, "w") as f:
-            json.dump({"branch_pattern": "factory/*", "expires_at": utc(timedelta(days=1)),
-                       "gate_policy": {"read_only": "auto", "local_reversible": "grant",
-                                       "push_branch": "grant", "open_pr": "grant"}}, f)
-        out = self.planning("write_grant.py", "--root", self.root, "--spec", "docs/spec.md",
-                            "--plan", plan, "--answers", answers, "--accepted-by", "Dana")
-        self.assertTrue(lines_with(out, "GRANT: "), out)
+        # The owner's grant, written in the shape write_grant.py writes. write_grant.py
+        # itself now runs the workflow's pre-grant checks (spec-first-planning R8: rails,
+        # safety net, security baseline, verify skill, gate-plan), which this one-file
+        # project is not built to pass; spec-first-planning's GrantTest and
+        # test_intake_request cover that path, so this test stays on the squash merge.
+        sys.path.insert(0, CONDUCTOR_ASSETS)
+        try:
+            import conductor_testkit
+        finally:
+            sys.path.remove(CONDUCTOR_ASSETS)
+        conductor_testkit.write_grant(self.root, plan, minutes=24 * 60)
         return plan
 
     def run_plan(self, plan, gh_mode):

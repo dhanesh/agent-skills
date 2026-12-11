@@ -997,6 +997,20 @@ class VerifySkillTest(VerifySkillBase):
     """R3 verify-skill: forge.py lint passes on the committed skill in a clean clone of HEAD,
     and every feature the plan names has a committed feature file."""
 
+    def test_an_absolute_or_parent_verification_path_is_refused(self):
+        # os.path.join(clone, "/abs") is "/abs": the check would lint the working tree
+        for bad in (os.path.join(self.root, ".claude", "skills", "verify-notes"),
+                    "../outside/verify-notes"):
+            with self.subTest(bad):
+                sys.path.insert(0, HERE)
+                import workflow as W
+                ctx = {"root": self.root, "head": git(self.root, "rev-parse", "HEAD"),
+                       "plan": {"payload": {"verification": {"skill": bad}}}}
+                ok, evidence, line = W.check_verify_skill(ctx)
+                self.assertFalse(ok)
+                self.assertTrue(line.startswith("NEXT: verify-skill spec-first-planning "
+                                                "name the verify skill"), line)
+
     def test_a_missing_skill_gives_forge_mode(self):
         self.planned()
         code, line = self.next()
@@ -1239,6 +1253,178 @@ class ApproveCommandsTest(VerifySkillBase):
             os.remove(os.path.join(self.root, ".skill-contract", "envelopes", name))
         code, out, err = self.approve()
         self.assertEqual(code, 2)
+
+
+
+class GrantTest(unittest.TestCase):
+    """R8: write_grant.py runs every pre-grant check fresh and refuses while one fails,
+    refuses answers that would block a later step, and writes a workflow block that the
+    grant step reads; after it, the pre-grant steps are done without a re-run (R2)."""
+
+    def setUp(self):
+        sys.path.insert(0, HERE)
+        import workflow_testkit as K
+        self.K = K
+        self.r = K.ready_repo()
+        self.root = self.r["root"]
+
+    def answers(self, **change):
+        a = self.K.good_answers(self.r)
+        a.update(change)
+        path = os.path.join(tempfile.mkdtemp(), "answers.json")
+        with open(path, "w") as f:
+            json.dump(a, f)
+        return path
+
+    def grant(self, *extra, answers=None, by="alice"):
+        argv = [sys.executable, os.path.join(HERE, "write_grant.py"), "--root", self.root,
+                "--spec", self.r["spec"], "--plan", self.r["plan"],
+                "--answers", answers or self.answers()]
+        if by:
+            argv += ["--accepted-by", by]
+        p = subprocess.run(argv + list(extra), capture_output=True, text=True, env=ENV)
+        return p.returncode, p.stdout, p.stderr
+
+    def next(self):
+        code, out, err = run(self.root, "next", "--feature", "x")
+        return code, out.strip()
+
+    def grants(self):
+        d = os.path.join(self.root, ".skill-contract", "envelopes")
+        return [n for n in os.listdir(d) if n.startswith("autonomy-grant")]
+
+    def wf(self):
+        with open(os.path.join(self.root, ".skill-contract", "workflow", "x", "workflow.json")) as f:
+            return json.load(f)
+
+    def runs(self):
+        d = os.path.join(self.root, ".skill-contract", "workflow", "x", "runs")
+        return sorted(n for n in os.listdir(d) if n.endswith(".run")) if os.path.isdir(d) else []
+
+    def test_no_grant_gives_the_grant_step_and_never_no_progress(self):
+        for _ in range(3):
+            code, line = self.next()
+            self.assertTrue(line.startswith("NEXT: grant spec-first-planning "), line)
+            self.assertIn("--check-answers", line)
+            self.assertIn("explicit yes", line)
+
+    def test_a_ready_repo_gets_a_grant_with_a_workflow_block(self):
+        code, out, err = self.grant()
+        self.assertEqual(code, 0, out + err)
+        self.assertTrue(out.strip().splitlines()[-1].startswith("GRANT: "), out)
+        with open(out.strip().splitlines()[-1][7:]) as f:
+            block = json.load(f)["predicate"]["payload"]["workflow"]
+        self.assertEqual(block["slug"], "x")
+        self.assertEqual(block["grant_commit"], git(self.root, "rev-parse", "HEAD"))
+        self.assertEqual(block["work_branch"], "feat")
+        self.assertEqual(block["plan"]["run_branch"], "factory/x")
+        self.assertEqual(block["rails"], {"python": ["python3", "-m", "unittest", "discover"]})
+        code, line = self.next()
+        self.assertFalse(line.startswith("NEXT: grant") or line.startswith("STOP: human grant"),
+                         line)
+
+    def test_after_the_grant_the_pre_grant_steps_are_not_run_again(self):
+        self.assertEqual(self.grant()[0], 0)
+        runs = self.runs()
+        git(self.root, "branch", "factory/x")                 # would be run-branch-exists
+        git(self.root, "commit", "-q", "--allow-empty", "-m", "moved")   # would re-run the rail
+        code, line = self.next()
+        self.assertNotIn("run-branch-exists", line)
+        self.assertFalse(line.startswith("WAIT:"), line)
+        self.assertEqual(self.runs(), runs)
+
+    def test_a_grant_that_stops_covering_stops_next(self):
+        code, out, err = self.grant()
+        self.assertEqual(code, 0, out + err)
+        cc = os.path.join(HERE, "contract_check.py")
+        subprocess.run([sys.executable, cc, "revoke-grant", "--root", self.root],
+                       check=True, capture_output=True)
+        code, line = self.next()
+        self.assertEqual(code, 3)
+        self.assertTrue(line.startswith("STOP: human grant ask revoked "), line)
+
+    def test_an_edited_spec_after_the_grant_stops_next(self):
+        self.assertEqual(self.grant()[0], 0)
+        with open(os.path.join(self.root, "docs", "x.md"), "a") as f:
+            f.write("\n<!-- edited after the grant -->\n")
+        code, line = self.next()
+        self.assertTrue(line.startswith("STOP: human grant ask stale "), line)
+
+    def test_a_failing_step_refuses_and_writes_nothing(self):
+        git(self.root, "rm", "-q", ".security/posture-baseline.json")
+        git(self.root, "commit", "-qm", "no baseline")
+        code, out, err = self.grant()
+        self.assertEqual(code, 1)
+        self.assertTrue(out.startswith("REFUSED: workflow step security-baseline is not done: "),
+                        out)
+        self.assertEqual(self.grants(), [])
+
+    def test_answers_that_block_a_later_step_are_refused(self):
+        K = self.K
+        bad = {
+            "push_branch": dict(gate_policy={"local_reversible": "grant", "open_pr": "grant"}),
+            "open_pr": dict(gate_policy={"local_reversible": "grant", "push_branch": "grant"}),
+            "local_reversible": dict(gate_policy={"local_reversible": "ask",
+                                                  "push_branch": "grant", "open_pr": "grant"}),
+            "feat": dict(branch_pattern="factory/*"),
+            "factory/x": dict(branch_pattern=["feat"]),
+            "wall_clock_min": dict(budget={}),
+        }
+        for word, change in bad.items():
+            with self.subTest(word):
+                code, out, err = self.grant(answers=self.answers(**change))
+                self.assertEqual(code, 1, out + err)
+                self.assertTrue(out.startswith("REFUSED: "), out)
+                self.assertIn(word, out)
+        self.assertEqual(self.grants(), [])
+
+    def test_check_answers_applies_every_refusal_and_writes_nothing(self):
+        code, out, err = self.grant("--check-answers", by=None)
+        self.assertEqual((code, out.strip().splitlines()[-1]), (0, "CHECK_ANSWERS: PASS"), err)
+        code, out, err = self.grant("--check-answers", by=None,
+                                    answers=self.answers(budget={}))
+        self.assertEqual(code, 1)
+        self.assertIn("wall_clock_min", out)
+        self.assertEqual(self.grants(), [])
+
+    def test_each_grant_call_runs_the_checks_fresh(self):
+        # capture reuse is held for the owner: two calls on one commit, two rail runs
+        self.assertEqual(self.grant("--check-answers", by=None)[0], 0)
+        first = len(self.runs())
+        self.assertEqual(self.grant("--check-answers", by=None)[0], 0)
+        self.assertGreater(len(self.runs()), first)
+
+    def test_the_workflow_is_created_when_missing(self):
+        shutil.rmtree(os.path.join(self.root, ".skill-contract", "workflow"))
+        code, out, err = self.grant()
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(self.wf()["identity"]["work_branch"], "feat")
+
+    def test_a_spec_that_imports_terms_lints_with_the_durable_ontology(self):
+        from test_write_grant_ontology import DURABLE, with_use
+        r = self.K.ready_repo(slug="x", edit_spec=with_use, files={"docs/ontology.md": DURABLE},
+                              feature_cells=["PlanKind.plain x static"])
+        self.r, self.root = r, r["root"]
+        code, line = self.next()                  # next: docs/ontology.md by default
+        self.assertTrue(line.startswith("NEXT: grant "), line)
+        code, out, err = self.grant("--ontology", "docs/ontology.md")
+        self.assertEqual(code, 0, out + err)
+
+    def test_another_plan_is_refused_and_next_shows_it(self):
+        other = os.path.join(self.root, ".skill-contract", "envelopes", "task-plan-v1-old.json")
+        shutil.copy(os.path.join(self.root, self.r["plan"]), other)
+        with open(other) as f:
+            env = json.load(f)
+        env["predicate"]["generatedAtTime"] = "2000-01-01T00:00:00Z"
+        with open(other, "w") as f:
+            json.dump(env, f)
+        self.r = dict(self.r, plan=os.path.relpath(other, self.root))
+        code, out, err = self.grant()
+        self.assertEqual(code, 1, out)
+        self.assertIn("is not this feature's plan", out)
+        code, line = self.next()
+        self.assertTrue(line.startswith("STOP: human grant "), line)
+        self.assertIn("is not this feature's plan", line)
 
 
 if __name__ == "__main__":
