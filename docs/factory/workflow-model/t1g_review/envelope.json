@@ -17,7 +17,7 @@
         "subject": [
           {
             "digest": {
-              "sha256": "c25b749111d4aeedcb2df059dd9f1b190cf8dff96d51f1494626b4084b9bdafc"
+              "sha256": "35c24fcae6418da729eb8a6a506af70b01a164a01be824066dce8761c2d29274"
             },
             "name": "spec.md"
           }
@@ -39,7 +39,7 @@
         "subject": [
           {
             "digest": {
-              "sha256": "c25b749111d4aeedcb2df059dd9f1b190cf8dff96d51f1494626b4084b9bdafc"
+              "sha256": "35c24fcae6418da729eb8a6a506af70b01a164a01be824066dce8761c2d29274"
             },
             "name": "spec.md"
           }
@@ -47,8 +47,8 @@
         "test": "coverage-total"
       }
     ],
-    "generatedAtTime": "2026-12-11T09:46:48Z",
-    "id": "task-plan-v1-20261211T094648Z-03a0f4",
+    "generatedAtTime": "2026-12-11T09:55:46Z",
+    "id": "task-plan-v1-20261211T095546Z-cd7e00",
     "payload": {
       "constraints": [
         {
@@ -60,6 +60,11 @@
           "id": "T1",
           "text": "stdlib only.",
           "type": "boundary"
+        },
+        {
+          "id": "S1",
+          "text": "the change adds no high-severity posture finding.",
+          "type": "invariant"
         }
       ],
       "coverage": {
@@ -68,8 +73,22 @@
         ],
         "R2": [
           "T2"
+        ],
+        "R3": [
+          "T3"
         ]
       },
+      "critical": [
+        "verification"
+      ],
+      "decisions": [
+        {
+          "answer": "a list of `{\"item\", \"count\"}` objects in text order",
+          "id": "D1",
+          "question": "JSON shape?",
+          "source": "the review fixture's persona"
+        }
+      ],
       "required_truths": [
         {
           "check": "python3 -m unittest discover",
@@ -98,12 +117,31 @@
           ],
           "status": "SPECIFICATION_READY",
           "text": "the old tests still pass unchanged"
+        },
+        {
+          "check": "python3 -m unittest discover",
+          "confidence": 0.9,
+          "id": "RT3",
+          "maps_to": [
+            "S1"
+          ],
+          "parent": "OUTCOME",
+          "reqs": [
+            3
+          ],
+          "status": "SPECIFICATION_READY",
+          "text": "the posture audit finds nothing high"
         }
       ],
       "spec": "spec.md",
       "tasks": [
         {
+          "features": [
+            "tally-output"
+          ],
           "id": "T1",
+          "independence": "parallel-safe",
+          "predicate": "run `tally --json` on `a\\nb\\na\\n` and read the printed JSON",
           "requirement_ids": [
             "R1"
           ],
@@ -122,7 +160,17 @@
           "where": "tally.py, test_tally.py"
         },
         {
+          "depends_on": [
+            "T1"
+          ],
+          "features": [
+            "tally-output"
+          ],
           "id": "T2",
+          "independence": [
+            "T1"
+          ],
+          "predicate": "run `tally` on `a\\nb\\na\\n` and compare the printed table with the old one",
           "requirement_ids": [
             "R2"
           ],
@@ -139,10 +187,45 @@
             }
           ],
           "where": "tally.py"
+        },
+        {
+          "depends_on": [
+            "T1"
+          ],
+          "features": [
+            "tally-output"
+          ],
+          "id": "T3",
+          "independence": [
+            "T1"
+          ],
+          "predicate": "run the posture audit and read its findings",
+          "requirement_ids": [
+            "R3"
+          ],
+          "title": "the change must add no high-severity posture finding",
+          "verify": [
+            {
+              "command": [
+                "{python}",
+                "{skill_dir:security-posture-audit}/assets/audit_posture.py",
+                ".",
+                "--baseline",
+                ".security/posture-baseline.json",
+                "--fail-on",
+                "high"
+              ],
+              "text": "the audit against the committed baseline finds nothing high."
+            }
+          ],
+          "where": "tally.py"
         }
       ],
       "title": "JSON output flag for tally",
-      "uncovered": []
+      "uncovered": [],
+      "verification": {
+        "skill": ".claude/skills/verify-tally"
+      }
     },
     "skillContract": "1",
     "wasAttributedTo": {
@@ -155,7 +238,7 @@
   "subject": [
     {
       "digest": {
-        "sha256": "c25b749111d4aeedcb2df059dd9f1b190cf8dff96d51f1494626b4084b9bdafc"
+        "sha256": "35c24fcae6418da729eb8a6a506af70b01a164a01be824066dce8761c2d29274"
       },
       "name": "spec.md"
     }

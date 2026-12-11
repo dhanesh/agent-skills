@@ -15,6 +15,12 @@ import collections, json, os, random, re, shutil, subprocess, sys, tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 SUMMARY = re.compile(r"^(?:Ran (\d+) tests? in|(?:#|ℹ) tests (\d+)$)", re.M)
 
+def rail_summary(text):
+    """The rail's own summary: the LAST match (a test that runs a runner in a subprocess can
+    print an earlier one), as a one-item list, or [] when there is none."""
+    m = SUMMARY.findall(text)
+    return [int(a or b) for a, b in m[-1:]]
+
 def run(clone, argv):
     r = subprocess.run(argv, cwd=clone, capture_output=True, text=True, timeout=600, stdin=subprocess.DEVNULL)
     return r.returncode, r.stdout + r.stderr
@@ -48,9 +54,10 @@ def listing(clone, rail):
             h_count = sum(1 for r in recs)  # node's own `tests N` counts file-level results too
             h_ok = all(r[2] != "fail" for r in recs)
         rc, text = run(clone, rail)
-        s = [int(a or b) for a, b in SUMMARY.findall(text)]
+        s = rail_summary(text)
         if s == [0] and h_count == 0:
-            return None, None, "zero-tests"
+            errs = any(o in ("error", "fail") for _, _, o in recs)  # setUpModule/setUpClass errors are recorded
+            return None, None, "red (no test ran: a module or class setup failed)" if errs or rc not in (0, 5) else "zero-tests"
         if len(s) != 1 or s[0] != h_count or h_ok != (rc == 0):
             return None, None, "unmapped (harness %s/%s, rail %s exit %d)" % (h_count, h_ok, s, rc)
         passing = collections.Counter((f, i) for f, i, o in recs if o == "pass" and i is not None)
@@ -95,6 +102,10 @@ cases = [
     ("rail discover tests (positional)", lambda: net(tree({"tests/test_n.py": T1}), U + ["tests"], ["tests/test_n.py"]), "ok"),
     ("rail --start-directory tests", lambda: net(tree({"tests/test_n.py": T1}), U + ["--start-directory", "tests"], ["tests/test_n.py"]), "ok"),
     ("changes-tests by path", lambda: finish(tree({"tests/test_t.py": T1}), tree({"tests/test_t.py": T1.replace("test_b", "test_b2")}), U + ["-s", "tests"], ("tests/test_t.py",)), "ok"),
+    ("rev20 #1 root import under -s tests", lambda: net(tree({"tally.py": "X = 1\n", "tests/test_t.py": "import unittest, tally\nclass T(unittest.TestCase):\n    def test_a(self): self.assertEqual(tally.X, 1)\n"}), U + ["-s", "tests"], ["tests/test_t.py"]), "ok"),
+    ("rev20 #1 dotted-module rail", lambda: net(tree({"tally.py": "X = 1\n", "test_t.py": "import unittest, tally\nclass T(unittest.TestCase):\n    def test_a(self): pass\n"}), ["python3", "-m", "unittest", "test_t"], ["test_t.py"]), "ok"),
+    ("rev20 #6 subprocess prints a summary", lambda: net(tree({"test_t.py": "import unittest, subprocess, sys\nclass T(unittest.TestCase):\n    def test_a(self): subprocess.run([sys.executable, '-c', 'import sys; sys.stderr.write(\"Ran 1 test in 0.0s\\n\")'])\n"}), U, ["test_t.py"]), "ok"),
+    ("rev20 #6 setUpModule error is red", lambda: net(tree({"test_t.py": "import unittest\ndef setUpModule(): raise RuntimeError('x')\nclass T(unittest.TestCase):\n    def test_a(self): pass\n"}), U, ["test_t.py"]), "STOP: human safety-net red"),
     ("planted mismatch fails closed", lambda: net(tree({"test_t.py": T1 + "import sys\nif 'ut_harness' in sys.argv[0]:\n    del TallyTest\n"}), U, ["test_t.py"]), "STOP: human safety-net unmapped"),
     ("test now fails", lambda: finish(tree({"test_t.py": T1}), tree({"test_t.py": T1.replace("def test_b(self): pass", "def test_b(self): self.fail('x')")}), U), "STOP: human finish"),
 ]
@@ -106,6 +117,7 @@ if shutil.which("node"):
         ("rev19 #3 same name, file outside rail", lambda: net(tree({"test/a.test.js": JS, "src/net.test.js": JS}), N + ["test/*.test.js"], ["src/net.test.js"]), "STOP: human safety-net not-collected src/net.test.js"),
         ("rev19 #4 rail sets its own reporter", lambda: net(tree({"a.test.js": JS}), N + ["--test-reporter=spec"], ["a.test.js"]), "STOP: human safety-net compound-rail"),
         ("node helper under test/", lambda: finish(tree({"test/a.test.js": JS}), tree({"test/a.test.js": JS, "test/helpers.js": "module.exports={}\n"}), N), "ok"),
+        ("rev20 #2 todo test", lambda: net(tree({"a.test.js": JS + "test('later',{todo:true},()=>{throw new Error('x')});\n"}), N, ["a.test.js"]), "ok"),
         ("node changes-tests rename", lambda: finish(tree({"a.test.js": JS}), tree({"a.test.js": JS.replace("works", "works2")}), N, ("a.test.js",)), "ok"),
     ]
 bad = 0

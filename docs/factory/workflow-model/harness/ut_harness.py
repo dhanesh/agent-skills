@@ -3,6 +3,10 @@
 and long forms), so the suite is the rail's suite; ids come from the API, never from text."""
 import inspect, json, os, sys, unittest
 
+# `python -m unittest` puts the working directory first on sys.path; a script run puts its
+# own folder there, which would hide the project's root modules and could shadow them
+sys.path[0] = os.getcwd()
+
 out, args = sys.argv[1], sys.argv[2:]
 recs = []
 
