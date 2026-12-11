@@ -34,8 +34,37 @@ def named(tok, text):
 missing = sorted(r for r in fwd if not named(r, crit))
 bare = set(re.findall(r"`(%s-%s)`" % (r"[a-z][a-z0-9]*", r"[a-z0-9]+(?:-[a-z0-9]+)*"), crit))
 stale = sorted(r for r in (reasons(crit) | bare) if r not in all_req and not named(r, reqs))
+# Contradiction checks (reviews 23 and 25). Clauses are the `;`-separated parts of criteria.
+clauses = [c for line in crit.split("\n") for c in line.split(";")]
+# 1. The no-progress rule is three identical lines; a clause that pairs "twice" with it
+#    is stale (a positive one is wrong, an exemption one can never fail).
+repeat = [c.strip()[:90] for c in clauses
+          if "twice" in c and "no-progress" in c and "three times" not in c]
+# 2. One command span with opposite verdicts across clauses.
+POS = re.compile(r"\b(is accepted|passes|exits 0|gives COVERED|COVERED)\b")
+NEG = re.compile(r"\b(is refused|exits 2|prints `REFUSED|REFUSED:)")
+verdicts = {}
+for c in clauses:
+    spans = re.findall(r"`([^`]{6,})`", c)
+    if not spans:
+        continue
+    v = "+" if POS.search(c) and not NEG.search(c) else "-" if NEG.search(c) and not POS.search(c) else None
+    if v:
+        verdicts.setdefault(spans[0], set()).add(v)
+opposite = sorted(k for k, v in verdicts.items() if len(v) == 2)
+# 3. Every `workflow.py <cmd> ... --by` command is in the shared human-record rule's list.
+m = re.search(r"The commands ((?:`[a-z-]+`,? (?:and )?)+)share one human-record rule", s)
+listed = set(re.findall(r"`([a-z-]+)`", m.group(1))) if m else set()
+by_cmds = set(re.findall(r"`workflow\.py ([a-z][a-z-]*)[^`]*--by", s))
+unlisted = sorted(by_cmds - listed)
 for r in missing: print("MISSING:", r)
 for r in stale: print("STALE:", r)
-print("CRITERIA_GATE:", "PASS" if not (missing or stale) else "FAIL",
-      "(%d reasons, %d missing, %d stale)" % (len(fwd), len(missing), len(stale)))
-sys.exit(1 if missing or stale else 0)
+for c in repeat: print("REPEAT-COUNT:", c)
+for k in opposite: print("OPPOSITE-VERDICTS:", k)
+for k in unlisted: print("UNLISTED-HUMAN-RECORD:", k)
+fail = missing or stale or repeat or opposite or unlisted or not m
+if not m: print("NO-HUMAN-RECORD-RULE: the shared rule sentence was not found")
+print("CRITERIA_GATE:", "PASS" if not fail else "FAIL",
+      "(%d reasons, %d missing, %d stale, %d repeat, %d opposite, %d unlisted)"
+      % (len(fwd), len(missing), len(stale), len(repeat), len(opposite), len(unlisted)))
+sys.exit(1 if fail else 0)
