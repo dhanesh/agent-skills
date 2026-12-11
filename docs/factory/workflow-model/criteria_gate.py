@@ -7,6 +7,8 @@ token of a backticked `STOP: ...` span, or a backticked bare token that a requir
 as a reason. Usage: criteria_gate.py <spec.md>."""
 import re, sys
 
+if len(sys.argv) != 2:
+    sys.exit("usage: criteria_gate.py <spec.md>")
 s = open(sys.argv[1]).read()
 def section(t):
     m = re.search(r"^## %s\n(.*?)(?=^## )" % re.escape(t), s, re.M | re.S)
