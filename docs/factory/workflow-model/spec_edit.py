@@ -30,7 +30,7 @@ class Editor:
         out = []
         for old, new in self.touched:
             # a short plain word (`test`, `DONE`) matches most of the spec and hides the signal
-            toks = {t for t in re.findall(r"`([^`]{3,})`", old) if len(t) >= 6 or re.search(r"[-_ .]", t)}
+            toks = {t for t in re.findall(r"`([^`]{3,})`", old) if len(t) >= 6 or re.search(r"[-_ .:]", t)}
             for c in clauses:
                 if c in new or c in old:
                     continue
@@ -46,3 +46,13 @@ class Editor:
             if c not in seen:
                 seen.add(c)
                 print("RELATED-CRITERION %s :: %s" % (",".join(hit), c))
+
+
+if __name__ == "__main__":  # self-test: a stale criterion that shares a token is surfaced
+    import os, tempfile
+    d = tempfile.mkdtemp(); p = os.path.join(d, "s.md")
+    open(p, "w").write("## Requirements\n- R1: a dead run prints `WAIT:` for ever.\n## Acceptance criteria\n- R1: a dead run prints `WAIT:`; a live run passes.\n## End\n")
+    e = Editor(p); e.R("a dead run prints `WAIT:` for ever.", "a dead run is lost.")
+    hits = e.related()
+    ok = any("WAIT:" in h for h, _ in hits)
+    print("SPEC_EDIT_SELFTEST:", "PASS" if ok else "FAIL"); raise SystemExit(0 if ok else 1)

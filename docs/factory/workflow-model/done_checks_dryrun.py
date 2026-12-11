@@ -260,7 +260,8 @@ for name, st, pr, rr, want in RERUN:
         rr = keyed(st, {"T2": True}, head="an-earlier-head")
     else:
         rr = keyed(st, rr)
-    got = check(st, "work", pr, reruns=rr, run_head=None if st.finished else "h")  # branch deleted after merge; ok = got.startswith(want); bad += not ok
+    got = check(st, "work", pr, reruns=rr, run_head=None if st.finished else "h")  # branch deleted after merge
+    ok = got.startswith(want); bad += not ok
     print("%s %-34s %s" % ("ok  " if ok else "FAIL", name, got))
 # every STOP_REASONS entry has a row
 # Totality property: every random state gives exactly one line with a known prefix.

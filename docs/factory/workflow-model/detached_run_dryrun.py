@@ -70,10 +70,22 @@ def stop_old(P):
             pass
 
 
+_BOOT = []
+
+
 def boot_id():
+    if _BOOT:
+        return _BOOT[0]
+    _BOOT.append(_read_boot_id())
+    return _BOOT[0]
+
+
+def _read_boot_id():
     """This boot's identity: macOS kern.boottime, Linux boot_id. The monotonic clock restarts
     at boot, so a stamp from another boot cannot be compared (diff review 45 #3)."""
-    for cmd in (["sysctl", "-n", "kern.boottime"], ["cat", "/proc/sys/kernel/random/boot_id"]):
+    # kern.bootsessionuuid, not kern.boottime: a per-boot UUID the calendar clock cannot change
+    # (diff review 46 #3); read once per `next` call, not on every poll
+    for cmd in (["sysctl", "-n", "kern.bootsessionuuid"], ["cat", "/proc/sys/kernel/random/boot_id"]):
         try:
             r = subprocess.run(cmd, capture_output=True, text=True)
             if r.returncode == 0 and r.stdout.strip():
@@ -188,7 +200,8 @@ if __name__ == "__main__":
     # 4f. a stamp from an earlier boot (monotonic clock restarted) is lost at once, not WAIT for ever
     w = tempfile.mkdtemp(); P = paths(w, "c1", hang)
     open(P["run"], "w").write("999999"); open(P["hb"], "w").close()
-    json.dump([os.path.getmtime(P["hb"]), 500000.0, "an earlier boot"], open(P["seen"], "w"))
+    # a stamp 1 s old on the monotonic clock: only the boot id can mark it lost (diff review 46 #2)
+    json.dump([os.path.getmtime(P["hb"]), time.monotonic() - 1, "an earlier boot"], open(P["seen"], "w"))
     got = next_step(w, "c1", hang, 0.5, 60)
     check("stamp from an earlier boot: restarted", str(got.startswith("WAIT pid=") and got != "WAIT pid=999999"), "True")
     # 5. two racing calls start one run
