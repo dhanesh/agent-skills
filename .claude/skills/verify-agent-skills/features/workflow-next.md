@@ -106,7 +106,7 @@ verification-skill-forge. `scripts/bench/dryrun.py` follows every `next` line an
 the first line it has no rule for:
 
 ```sh
-D="$WT/.verify-run/$INSTANCE/t1g"
+D="$(mktemp -d)/t1g"      # bench.py prepare refuses a workdir inside the repository
 python3 scripts/bench/bench.py prepare t1g "$D"
 git -C "$D" rm -rq .claude/skills/verify-tally
 git -C "$D" -c user.name=v -c user.email=v@x.invalid commit -qm "no verify skill"
