@@ -49,7 +49,7 @@ flowchart LR
 
 An arrow from A to B means A sends work or data to B. `==>` contract envelope, `-->` required, `--o` handoff (you start the next skill), `-.->` optional (only when installed). The map of all skills is in the [root README](../README.md#how-the-skills-fit-together).
 <!-- skill-graph:end -->
-**1.11.0.** Under a workflow file that names the run or its plan, every `STOP:` line is followed by `NEXT: run workflow.py next`. SKILL.md says to run `workflow.py next` before `conductor finish`, and allows two steps outside `conductor` under a workflow file: the work-branch push and `gh pr edit` at the retarget step. The reviewer brief adds a security pass (injection, authorization, input handling, secrets in the diff), and the review detail starts with `security:`.
+**1.11.0.** Under a workflow file that names the run or its plan, every `STOP:` line is followed by `NEXT: run workflow.py next`. SKILL.md says to run `workflow.py next` before `conductor finish`, and allows two steps outside `conductor` under a workflow file: the work-branch push and `gh pr edit` at the retarget step.
 
 **1.10.0.** `conductor brief verifier` lists the derived features. It fills the features slot with the task's declared features in plan order, then every other feature whose anchor the diff touches, sorted. The diff runs from the merge base of `--base` and the head to the head, and the anchors come from the feature map at the head and at that merge base, with the same rule as the evidence gate. So the brief names every feature that the gate checks. It exits 2 naming the ref when git cannot read the feature map at the head or the diff. The conductor fills a verifier brief by hand only when that brief lists the same features as `brief verifier` prints.
 

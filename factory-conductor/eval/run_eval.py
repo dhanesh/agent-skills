@@ -985,7 +985,7 @@ def money_ledger_arms():
 
 CONDUCTOR_WORKFLOW_LINES = ("NEXT: run workflow.py next",
                             "run `workflow.py next` before `conductor finish`",
-                            "the workflow's line wins",
+                            "the workflow line wins",
                             "`gh pr edit <n> --base <default branch> --body-file <file>`",
                             "`git push origin <work branch>`")
 

@@ -6,6 +6,7 @@ Stdlib only, offline: each test builds a throwaway git repo."""
 import hashlib
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -218,7 +219,16 @@ class NextFrameTest(Repo):
         lines = [self.next()[1] for _ in range(3)]
         self.assertTrue(lines[0].startswith("NEXT: work-branch"))
         self.assertEqual(lines[0], lines[1])
-        self.assertEqual(lines[2], "STOP: human work-branch no-progress")
+        self.assertTrue(lines[2].startswith("STOP: human work-branch no-progress (remedy: "),
+                        lines[2])
+        # The remedy runs verbatim once a name replaces <name>, and clears the count.
+        m = re.search(r"runs (workflow\.py clear-progress .*?) --by <name>", lines[2])
+        self.assertIsNotNone(m, lines[2])
+        argv = shlex.split(m.group(1))[1:]
+        p = subprocess.run([sys.executable, TOOL, *argv, "--by", "Dana"], capture_output=True,
+                           text=True, env=ENV)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertTrue(self.next()[1].startswith("NEXT: work-branch"))
 
     def test_spec_step_is_exempt_from_no_progress(self):
         self.init()
@@ -323,7 +333,7 @@ class LintStepTest(Repo):
     def test_repeated_lint_line_is_no_progress(self):
         self.write_spec(READY_SPEC.replace(" WHERE", ""))
         lines = [self.next()[1] for _ in range(3)]
-        self.assertEqual(lines[2], "STOP: human lint no-progress")
+        self.assertTrue(lines[2].startswith("STOP: human lint no-progress"), lines[2])
 
     def test_editing_the_spec_is_progress(self):
         self.write_spec(READY_SPEC.replace(" WHERE", ""))
@@ -399,6 +409,21 @@ class VerifyLoopRailTest(RailBase):
         self.commit()
         code, line = self.next()
         self.assertTrue(line.startswith("STOP: human verify-loop compound-rail"), line)
+
+    def test_compound_rail_remedy_runs_verbatim(self):
+        # The agent copies the remedy line; only <name> and the human's argv are its own.
+        self.write("Makefile", "test:\n\tpython3 -m unittest\n")
+        self.write("test_tally.py", UT_TEST)
+        self.commit()
+        code, line = self.next()
+        m = re.search(r"remedy: workflow\.py (.*?) -- ", line)
+        self.assertIsNotNone(m, line)
+        argv = shlex.split(m.group(1).replace("<name>", "Dana"))
+        p = subprocess.run([sys.executable, TOOL, *argv, "--", "python3", "-m", "unittest",
+                            "discover"], capture_output=True, text=True, env=ENV)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        code, line = self.next()
+        self.assertNotIn("compound-rail", line)
 
     def test_pytest_rail_is_unsupported(self):
         self.assertEqual(self.set_rail("python3", "-m", "pytest")[0], 2)
@@ -739,7 +764,7 @@ class SecurityBaselineTest(RailBase):
         self.at_baseline()
         self.at_baseline()
         code, line = self.next()
-        self.assertEqual(line, "STOP: human security-baseline no-progress")
+        self.assertTrue(line.startswith("STOP: human security-baseline no-progress"), line)
 
 
 AUDIT_CMD = ("{python} {skill_dir:security-posture-audit}/assets/audit_posture.py . "
@@ -875,6 +900,42 @@ class PlanStepTest(PlanBase):
         contract_check.write_envelope(self.root, env)
         code, line = self.next()
         self.assertEqual(line, "STOP: human plan no-where T1")
+
+    def stale_audit_root(self):
+        """A skills root whose security-posture-audit predates --baseline: it exits 2 on
+        that flag and runs the real audit otherwise (so the baseline step still passes)."""
+        d = tempfile.mkdtemp()
+        skill = os.path.join(d, "security-posture-audit")
+        os.makedirs(os.path.join(skill, "assets"))
+        with open(os.path.join(skill, "SKILL.md"), "w") as f:
+            f.write("---\nname: security-posture-audit\ndescription: stale copy\n---\n")
+        with open(os.path.join(skill, "assets", "audit_posture.py"), "w") as f:
+            f.write("import os, sys\n"
+                    "if '--baseline' in sys.argv:\n"
+                    "    sys.stderr.write('audit_posture.py: error: unrecognized arguments: "
+                    "--baseline\\n')\n"
+                    "    sys.exit(2)\n"
+                    "os.execv(sys.executable, [sys.executable, %r] + sys.argv[1:])\n"
+                    % AUDIT_TOOL)
+        return d
+
+    def test_a_plan_whose_audit_command_cannot_run_stops(self):
+        self.spec(RAIL_CMD, AUDIT_CMD)
+        self.derive()
+        env = dict(ENV, SKILL_CONTRACT_PATH=self.stale_audit_root() + os.pathsep
+                   + (ENV.get("SKILL_CONTRACT_PATH") or ""),
+                   BENCH_PR_LOG=os.path.join(self.root, ".git", "prs.jsonl"))
+        code, out, err = run(self.root, "next", "--feature", "x", env=env)
+        self.assertTrue(out.startswith("STOP: human plan audit-command exit=2 "), out + err)
+        self.assertIn("--baseline", out)
+        self.assertEqual(code, 3)
+
+    def test_a_plan_whose_audit_command_runs_passes_the_plan_step(self):
+        self.spec(RAIL_CMD, AUDIT_CMD)
+        self.derive()
+        code, line = self.next()
+        self.assertNotIn("audit-command", line)
+        self.past_plan(line)
 
     def test_an_existing_run_branch_stops(self):
         self.spec(RAIL_CMD, AUDIT_CMD)
@@ -1219,7 +1280,8 @@ class ApproveCommandsTest(VerifySkillBase):
             code, line = self.next()
             self.assertTrue(line.startswith("NEXT: gate-plan spec-first-planning "), line)
             self.assertIn("CHECK_COMMAND:", line)
-            self.assertIn("workflow.py approve-commands --feature x --by <name>", line)
+            self.assertIn("workflow.py approve-commands --feature x --root %s --by <name>"
+                          % shlex.quote(self.root), line)
 
     def test_an_agent_cannot_approve(self):
         code, out, err = self.approve("agent:x")
@@ -2172,7 +2234,8 @@ class FinishTestsRuleTest(unittest.TestCase):
         line = self.finished(edit)
         self.assertTrue(line.startswith(
             "STOP: human finish tests-lost test_tally.py::test_tally.T.test_f"), line)
-        self.assertIn("changes-tests --by", line)
+        self.assertIn("workflow.py changes-tests --feature x --root ", line)
+        self.assertIn("--by <name> <path>", line)
 
     def test_changes_tests_in_the_spec_lets_an_intended_change_pass(self):
         def edit(wt, tid):
@@ -2591,7 +2654,7 @@ class NoCommitsTest(unittest.TestCase):
 class PrSectionTest(unittest.TestCase):
     """R3, S4: the retargeted PR body's how-to-run section lists the rail, every human
     record (each in a code span: a bare @name in a PR body notifies an account), the old
-    test files the run edited, and the units a test names but no test was seen to run."""
+    test files the run edited, and the units a test names that no tool traced (named, not run)."""
 
     def test_the_section_lists_records_edited_tests_and_named_units(self):
         sys.path.insert(0, HERE)
@@ -2625,7 +2688,7 @@ class PrSectionTest(unittest.TestCase):
         self.assertIn("@scope/pkg", section)
         old = section[section.index("### Old test files the run edited"):]
         self.assertEqual(old.split("\n")[1], "- test_tally.py")
-        named = section[section.index("### Units a test names"):]
+        named = section[section.index("### Named, not run"):]
         self.assertIn("- tally.py::f", named.split("\n\n")[0])
         self.assertNotIn("other.py::h", named.split("\n\n")[0])   # covered, but out of scope
 
@@ -2752,7 +2815,7 @@ class GrantedRecordsTest(unittest.TestCase):
     def test_clear_progress_after_the_grant(self):
         lines = [self.next()[1] for _ in range(3)]
         self.assertTrue(lines[0].startswith("NEXT: push"), lines)
-        self.assertEqual(lines[2], "STOP: human push no-progress")
+        self.assertTrue(lines[2].startswith("STOP: human push no-progress"), lines[2])
         code, out, err = run(self.root, "clear-progress", "--feature", "x", "--by", "agent:x")
         self.assertEqual(code, 2, out + err)
         code, out, err = run(self.root, "clear-progress", "--feature", "x", "--by", "alice")
@@ -2832,7 +2895,7 @@ class RestartRunTest(unittest.TestCase):
 
 
 class SiblingWorkflowLinesTest(unittest.TestCase):
-    """R9: each skill a workflow line can name says that the workflow's line wins."""
+    """R9: each skill a workflow line can name says that the workflow line wins."""
 
     def test_each_sibling_says_the_workflow_line_wins(self):
         skills = os.path.dirname(os.path.dirname(HERE))
@@ -2841,7 +2904,46 @@ class SiblingWorkflowLinesTest(unittest.TestCase):
             with self.subTest(name):
                 with open(os.path.join(skills, name, "SKILL.md"), encoding="utf-8") as f:
                     flat = " ".join(f.read().split())
-                self.assertIn("the workflow's line wins", flat)
+                self.assertIn("the workflow line wins", flat)
+
+
+
+class WorktreeTest(Repo):
+    """R10: state lives in the main checkout that --root names; a conductor task worktree
+    holds none, so next refuses it."""
+
+    def task_worktree(self):
+        wt = os.path.join(self.root, ".skill-contract", "runs", "run-1", "wt", "T1")
+        git(self.root, "worktree", "add", "-q", "-b", "factory/x--T1", wt)
+        return wt
+
+    def test_next_in_a_task_worktree_exits_2_and_names_the_main_checkout(self):
+        self.init()
+        wt = self.task_worktree()
+        for cmd in (["next", "--feature", "x"], ["summary", "--feature", "x"]):
+            with self.subTest(cmd[0]):
+                code, out, err = run(wt, *cmd)
+                self.assertEqual(code, 2, out + err)
+                self.assertEqual(out, "")
+                self.assertIn("task worktree", err)
+                self.assertIn(os.path.realpath(self.root), err)
+
+    def test_init_in_a_task_worktree_exits_2(self):
+        wt = self.task_worktree()
+        code, out, err = run(wt, "init", "--mode", "unattended", "--template",
+                             "feature-unattended", "--spec", "docs/x.md")
+        self.assertEqual(code, 2, out + err)
+        self.assertFalse(os.path.exists(os.path.join(wt, ".skill-contract")))
+
+    def test_root_from_a_linked_worktree_reads_the_main_checkout(self):
+        self.init()
+        other = tempfile.mkdtemp()
+        git(self.root, "worktree", "add", "-q", "-b", "elsewhere", os.path.join(other, "wt"))
+        p = subprocess.run([sys.executable, TOOL, "next", "--feature", "x", "--root",
+                            self.root], cwd=os.path.join(other, "wt"), capture_output=True,
+                           text=True, env=ENV)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertTrue(p.stdout.startswith("NEXT: work-branch"), p.stdout)
 
 
 if __name__ == "__main__":

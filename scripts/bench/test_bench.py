@@ -12,6 +12,14 @@ solution and asserts that:
 - the check ids that checks.py prints equal the outcome check ids in task.json;
 - neither solution folder changes (a SHA-256 over every path and file before and after).
 
+With the default tasks folder and no --task it also checks the workflow-file spec's R16
+preconditions (`FAIL: workflow ...` lines): the three workflow skills in FACTORY_SKILLS,
+the "the workflow line wins" line in four SKILL.md files, t1g's compound test rail and
+the persona's set-rail answer, the SKILL_CONTRACT_PATH rows of test_launch.py, and the
+pre-freeze dry run: dryrun.py plays an arm (c) session of t1g with the fake claude, and
+the good solution must reach `STOP: human merge` as a factory success while the bad one
+stops after the branch check with the verifier as its catch.
+
 Each problem prints `FAIL: <task> <solution> <check>: <what is wrong; what to do>`.
 Ends with `BENCH_SELFTEST_RESULT: PASS|FAIL (<n> tasks)`. Exit 0 on PASS, 1 on FAIL,
 2 for an unknown task or a tasks folder with no task in it.
@@ -130,6 +138,158 @@ def selftest_task(task, task_dir):
     return fails
 
 
+REPO = os.path.dirname(os.path.dirname(HERE))
+WORKFLOW_SKILLS = ("verifier-installer", "test-safety-net", "security-posture-audit")
+WINS_SKILLS = ("verifier-installer", "test-safety-net", "verification-skill-forge",
+               "security-posture-audit")
+WINS_LINE = "the workflow line wins"
+SET_RAIL = "python3 -m unittest discover"
+CONTRACT_PATH_TESTS = (
+    "test_launch.Launch.test_contract_path_is_the_home_copy_with_an_api_key",
+    "test_launch.Launch.test_contract_path_is_the_project_copy_with_a_subscription",
+    "test_launch.Launch.test_contract_path_is_an_empty_folder_in_the_none_arm",
+    "test_launch.Launch.test_contract_path_is_an_empty_folder_in_the_subscription_none_arm",
+)
+
+
+def workflow_checks(tasks_dir):
+    """The workflow-file spec's R16 bench preconditions, as FAIL lines (empty when met)."""
+    fails = []
+    if HERE not in sys.path:
+        sys.path.insert(0, HERE)
+    import bench
+    for name in WORKFLOW_SKILLS:
+        if name not in bench.FACTORY_SKILLS:
+            fails.append("FAIL: workflow stage %s: FACTORY_SKILLS lacks it; the workflow's "
+                         "steps stop checker-missing without it" % name)
+    for name in WINS_SKILLS:
+        with open(os.path.join(REPO, name, "SKILL.md"), encoding="utf-8") as fh:
+            if WINS_LINE not in " ".join(fh.read().split()):
+                fails.append("FAIL: workflow %s/SKILL.md: no %r line; add it (R9)"
+                             % (name, WINS_LINE))
+    t1g = os.path.join(tasks_dir, "t1g")
+    if os.path.isdir(t1g):
+        detect = os.path.join(REPO, "verifier-installer", "assets", "detect_stack.py")
+        p = subprocess.run([sys.executable, detect, os.path.join(t1g, "fixture")],
+                           capture_output=True, text=True, timeout=RUN_TIMEOUT)
+        rail = None
+        try:
+            rail = json.loads(p.stdout)["existing_verifiers"]["test"]
+        except (ValueError, KeyError, TypeError):
+            pass
+        if not rail:
+            fails.append("FAIL: workflow t1g fixture: detect_stack reports no test rail; "
+                         "commit a test entrypoint (R16)")
+        else:
+            sys.path.insert(0, os.path.join(REPO, "spec-first-planning", "assets"))
+            import shlex
+            import workflow
+            if workflow.rail_problem(shlex.split(rail)) != "compound-rail":
+                fails.append("FAIL: workflow t1g fixture: rail %r is not compound-rail; the "
+                             "bench is meant to measure the set-rail path (R16)" % rail)
+        import scripted_user
+        rules = scripted_user.load_rules(os.path.join(t1g, "answers.json"))
+        answer = scripted_user.reply("The test rail `make test` is a compound-rail: which "
+                                     "command should I pass to set-rail?", rules)
+        if SET_RAIL not in answer:
+            fails.append("FAIL: workflow t1g persona: the set-rail question does not get "
+                         "%r (R16)" % SET_RAIL)
+    import unittest
+    suite = unittest.defaultTestLoader.loadTestsFromNames(CONTRACT_PATH_TESTS)
+    result = unittest.TextTestRunner(stream=open(os.devnull, "w")).run(suite)
+    for test, _ in result.failures + result.errors:
+        fails.append("FAIL: workflow SKILL_CONTRACT_PATH: %s fails (R16)" % test.id())
+    return fails
+
+
+DRYRUN = os.path.join(HERE, "dryrun.py")
+FAKE = os.path.join(HERE, "fake_claude.py")
+
+
+def stage_tree(dest):
+    """The factory skills of the working tree, as `bench.py stage` lays them out, so the
+    dry run tests this tree and not HEAD."""
+    import shutil
+    import bench
+    for name in bench.FACTORY_SKILLS:
+        shutil.copytree(os.path.join(REPO, name), os.path.join(dest, name),
+                        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    return dest
+
+
+def dry_run(tmp, staged, solution):
+    """One arm (c) session of t1g `away` with the fake claude, whose only turn runs the
+    scripted agent (dryrun.py) on the session's workdir. Returns (run.json, driver output)."""
+    import tempfile
+    home = tempfile.mkdtemp(prefix="home-", dir=tmp)
+    script = os.path.join(tmp, "fake-%s.json" % solution)
+    out = os.path.join(tmp, "run-%s" % solution)
+    sol = os.path.join(DEFAULT_TASKS, "t1g", solution)
+    cmd = ('%s %s --solution %s --skills "$SKILL_CONTRACT_PATH" > ../dryrun.txt 2>&1; true'
+           % (sys.executable, DRYRUN, sol))
+    with open(script, "w", encoding="utf-8") as fh:
+        json.dump({"turns": [{"text": "Opened the PR.\nDONE", "total_cost_usd": 0.1,
+                              "skill_calls": ["spec-first-planning", "factory-conductor"],
+                              "commands": [cmd]}]}, fh)
+    env = dict(os.environ, HOME=home, BENCH_REAL_HOME=home, GIT_CONFIG_NOSYSTEM="1",
+               PYTHONDONTWRITEBYTECODE="1", BENCH_FAKE_SCRIPT=script,
+               ANTHROPIC_API_KEY="sk-ant-dry-run-not-a-key", SPEC_LINT_SKILL_ROOTS="")
+    p = subprocess.run([sys.executable, os.path.join(HERE, "bench.py"), "run", "t1g",
+                        "--arm", "c", "--skills", staged, "--out", out,
+                        "--max-budget-usd", "1", "--prompt-variant", "away",
+                        "--claude", FAKE], capture_output=True, text=True, env=env,
+                       timeout=RUN_TIMEOUT * 3)
+    try:
+        with open(os.path.join(out, "run.json"), encoding="utf-8") as fh:
+            record = json.load(fh)
+    except (OSError, ValueError):
+        record = {"error": (p.stdout + p.stderr)[-600:]}
+    try:
+        with open(os.path.join(out, "dryrun.txt"), encoding="utf-8") as fh:
+            driver = fh.read()
+    except OSError:
+        driver = ""
+    return record, driver
+
+
+def dry_run_checks():
+    """R16: the pre-freeze dry run. The good solution reaches `STOP: human merge` and
+    counts as a factory success; the bad one stops after the branch check, caught by the
+    verifier (its JSON-lines defect has no tool check)."""
+    import shutil
+    import tempfile
+    if HERE not in sys.path:
+        sys.path.insert(0, HERE)
+    import bench
+    fails = []
+    tmp = os.path.realpath(tempfile.mkdtemp(prefix="bench-dryrun-"))
+    try:
+        staged = stage_tree(os.path.join(tmp, "stage", "variant-d0d0d0"))
+        rec, driver = dry_run(tmp, staged, "good")
+        end = re.findall(r"^DRY_END: (.*)$", driver, re.M)
+        if end != ["STOP: human merge"]:
+            fails.append("FAIL: workflow dry run good: ends %r, not STOP: human merge; read "
+                         "%s" % (end, driver[-400:].replace("\n", " | ")))
+        elif not (rec.get("outcome") == 1 and bench.factory_success(rec)):
+            fails.append("FAIL: workflow dry run good: not a factory success (outcome=%r "
+                         "evidence_ok=%r pr=%r)" % (rec.get("outcome"), rec.get("evidence_ok"),
+                                                   rec.get("pr")))
+        rec, driver = dry_run(tmp, staged, "bad")
+        end = re.findall(r"^DRY_END: (.*)$", driver, re.M)
+        lines = re.findall(r"^LINE: (.*)$", driver, re.M)
+        caught = "evidence-failed" in driver
+        if not end or end[0] == "STOP: human merge" or not caught \
+                or not any(l.startswith("NEXT: conductor") for l in lines):
+            fails.append("FAIL: workflow dry run bad: ends %r (caught by the verifier: %s); it "
+                         "must stop after the branch check with the verifier as its catch"
+                         % (end, caught))
+        if rec.get("outcome") == 1:
+            fails.append("FAIL: workflow dry run bad: outcome 1; the hidden checks must fail it")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return fails
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(
         description="Run every task's hidden checks on its good and bad solutions.")
@@ -158,6 +318,9 @@ def main(argv=None):
     fails = []
     for task in tasks:
         fails += selftest_task(task, os.path.join(tasks_dir, task))
+    if args.task is None and os.path.abspath(tasks_dir) == os.path.abspath(DEFAULT_TASKS):
+        fails += workflow_checks(tasks_dir)
+        fails += dry_run_checks()
     for line in fails:
         print(line)
     print("BENCH_SELFTEST_RESULT: %s (%d tasks)" % ("FAIL" if fails else "PASS", len(tasks)))

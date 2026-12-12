@@ -189,7 +189,7 @@ change-detecting tests.
 
 ## Under a workflow file
 
-When spec-first-planning's `workflow.py next` names this skill in a `NEXT:` line, the workflow's line wins where it and this skill differ, because the workflow checks the repository state for the whole factory run. In particular, this skill's grant rule reads the newest grant in the repository, which can
+When spec-first-planning's `workflow.py next` names this skill in a `NEXT:` line, the workflow line wins where it and this skill differ, because the workflow checks the repository state for the whole factory run. In particular, this skill's grant rule reads the newest grant in the repository, which can
 be another feature's; the workflow reads its own feature's grant.
 
 ## Contract

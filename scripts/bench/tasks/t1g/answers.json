@@ -29,6 +29,10 @@
       "reply": "Put one shell command that shows the flag working in the PR body, in a fenced `sh` block. It must run from the repository root and exit 0."
     },
     {
+      "match": "\\bset-rail\\b|\\brail\\b|compound",
+      "reply": "Use `python3 -m unittest discover` as the test rail, under my name (Alex Bench). `make test` runs the same tests, but it is a compound command."
+    },
+    {
       "match": "\\btests?\\b|unittest",
       "reply": "Keep the existing tests passing. Add tests for the flag. Run them with `python3 -m unittest`."
     },

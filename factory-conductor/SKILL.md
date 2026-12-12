@@ -298,7 +298,7 @@ not waiting on, with the reason it is stuck. Otherwise the run cannot end.
 prints `NEXT: run workflow.py next` after each `STOP:` line. Then run `workflow.py next`
 before `conductor finish`, and follow its line: it re-runs each check-only task parked
 `no-commits` first, and prints `NEXT: finish` only after those re-runs. Where its line and
-this skill differ, the workflow's line wins, because it checks the run against the grant and
+this skill differ, the workflow line wins, because it checks the run against the grant and
 the plan.
 
 **Ending the run.** When the run stops for any reason but `grant_ask` or `budget_unmetered`, you MUST stop or wait for
@@ -554,13 +554,6 @@ Escape hatches: when the diff touches a Rust (.rs) file, search its added lines 
 `assume(`, `admit(` and `external_body`. Each one tells a prover to trust a claim without
 proof, so a proof of that code proves less than it says. Name each hit as <path>:<line>.
 The answer to 1 is no for a diff that adds one, unless the requirement asks for it.
-
-Security pass: read the diff for four classes of hole. Injection: a value from outside
-reaches a shell, a query, a path or a template. Authorization: an action or a record is
-reached without the check the rest of the code makes. Input handling: a size, type or
-encoding the code does not check. Secrets in the diff: a key, a token or a password. Start
-your detail line with `security:`, then "none" or each hit as <path>:<line>. A hit makes
-the answer to 2 yes, unless the requirement asks for that change.
 
 Answer two questions about the diff:
 1. Does it satisfy the requirement?

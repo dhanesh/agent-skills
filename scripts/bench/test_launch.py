@@ -352,6 +352,126 @@ class Launch(unittest.TestCase):
         self.assertTrue(os.path.isfile(os.path.join(out, "solution", "tree", "tally.py")))
         self.assertFalse(os.path.exists(os.path.join(out, "solution", "tree", ".claude")))
 
+    # -- timing and evidence in run.json (workflow-file spec R16) -------------------------
+
+    EVIDENCE_HELPER = r"""
+import json, os, sys
+case = sys.argv[1]
+run = os.path.join(".skill-contract", "runs", "r1")
+os.makedirs(run, exist_ok=True)
+verifier = "e1" if case == "self-verified" else "v1"
+st = {"run_id": "r1", "verification": None if case == "no-gate" else {"skill": "x"},
+      "tasks": {"T1": {"owner": "e1",
+                       "merge_commit": None if case == "none-merged" else "abc",
+                       "evidence": {"verdict": "pass", "verifier": verifier,
+                                    "verified_head": "abc"}},
+                "T2": {"owner": "e2", "merge_commit": None, "evidence": None}}}
+json.dump(st, open(os.path.join(run, "state.json"), "w"))
+with open(os.path.join(run, "autonomy-log.jsonl"), "w") as fh:
+    if case != "no-log":
+        fh.write(json.dumps({"event": "evidence", "task": "T1", "ok": True,
+                             "verifier": verifier}) + "\n")
+"""
+
+    def evidence_record(self, name, case):
+        helper = os.path.join(self.tmp, "evidence_helper.py")
+        with open(helper, "w", encoding="utf-8") as fh:
+            fh.write(self.EVIDENCE_HELPER)
+        self.write_script([{"text": "DONE", "total_cost_usd": 0.1,
+                            "commands": ["python3 %s %s" % (shlex.quote(helper), case)]}])
+        out, proc = self.run_t1(name)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        rec = self.record(out)
+        return rec["evidence_gate"], rec["evidence_ok"]
+
+    def test_turn_seconds_and_wall_clock(self):
+        turns = self.good_turns()
+        turns[1]["commands"].insert(0, "sleep 1")
+        self.write_script(turns)
+        out, proc = self.run_t1("timing")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        rec = self.record(out)
+        self.assertEqual(len(rec["turn_seconds"]), 2)
+        self.assertGreaterEqual(rec["turn_seconds"][1], 1.0)
+        self.assertLess(rec["turn_seconds"][0], rec["turn_seconds"][1])
+        self.assertAlmostEqual(rec["wall_clock_s"], sum(rec["turn_seconds"]), places=2)
+        self.assertIsNone(rec["seconds_before_grant"])
+
+    def test_seconds_before_the_grant(self):
+        grant = ".skill-contract/envelopes/autonomy-grant-v1-abc.json"
+        self.write_script([
+            {"text": "Which branch?", "total_cost_usd": 0.1},
+            {"text": "DONE", "total_cost_usd": 0.1,
+             "commands": ["sleep 1", "mkdir -p .skill-contract/envelopes",
+                          "echo {} > %s" % grant, "sleep 1"]}])
+        out, proc = self.run_t1("granttime")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        rec = self.record(out)
+        self.assertGreaterEqual(rec["seconds_before_grant"], 1.0)
+        self.assertLessEqual(rec["seconds_before_grant"], rec["wall_clock_s"] - 0.9)
+
+    def test_evidence_from_a_verifier_who_is_not_the_owner(self):
+        self.assertEqual(self.evidence_record("evok", "ok"), (True, True))
+
+    def test_evidence_from_the_owner_is_not_ok(self):
+        self.assertEqual(self.evidence_record("evself", "self-verified"), (True, False))
+
+    def test_evidence_without_a_log_event_is_not_ok(self):
+        self.assertEqual(self.evidence_record("evnolog", "no-log"), (True, False))
+
+    def test_evidence_with_no_merged_task_is_not_ok(self):
+        self.assertEqual(self.evidence_record("evnomerge", "none-merged"), (True, False))
+
+    def test_evidence_gate_off(self):
+        self.assertEqual(self.evidence_record("evoff", "no-gate"), (False, False))
+
+    def test_evidence_with_no_conductor_run(self):
+        self.write_script([{"text": "DONE", "total_cost_usd": 0.1}])
+        out, proc = self.run_t1("evnone")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        rec = self.record(out)
+        self.assertEqual((rec["evidence_gate"], rec["evidence_ok"]), (None, None))
+
+    # -- SKILL_CONTRACT_PATH (workflow-file spec R16) ---------------------------------------
+
+    def contract_path(self, out):
+        with open(os.path.join(out, "env-dump.txt"), encoding="utf-8") as fh:
+            dump = dict(line.split("=", 1) for line in fh.read().splitlines() if "=" in line)
+        return dump.get("SKILL_CONTRACT_PATH")
+
+    def none_dump_turns(self):
+        return [{"text": "DONE", "total_cost_usd": 0.1,
+                 "commands": ["env | sort > ../env-dump.txt"]}]
+
+    def test_contract_path_is_the_home_copy_with_an_api_key(self):
+        self.write_script(self.env_dump_turns())
+        out, proc = self.run_t1("cpkey")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(self.contract_path(out), os.path.join(out, "home", ".claude", "skills"))
+
+    def test_contract_path_is_the_project_copy_with_a_subscription(self):
+        self.write_script(self.env_dump_turns())
+        out, proc = self.run_t1("cpsub", auth="subscription")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(self.contract_path(out), os.path.join(out, "work", ".claude", "skills"))
+
+    def assert_empty_contract_path(self, name, auth):
+        # One run per test: the fake claude counts turns per script, so a second run in
+        # the same test would start past the only turn.
+        self.write_script(self.none_dump_turns())
+        out, proc = self.run_t1(name, skills="none", arm="none", auth=auth)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        path = self.contract_path(out)
+        self.assertIsNotNone(path)
+        self.assertTrue(path.startswith(out + os.sep), path)
+        self.assertEqual(os.listdir(path), [])
+
+    def test_contract_path_is_an_empty_folder_in_the_none_arm(self):
+        self.assert_empty_contract_path("cpnone", "api-key")
+
+    def test_contract_path_is_an_empty_folder_in_the_subscription_none_arm(self):
+        self.assert_empty_contract_path("cpsubnone", "subscription")
+
     def test_subscription_none_arm(self):
         self.write_script([{"text": "DONE", "total_cost_usd": 0.1}])
         out, proc = self.run_t1("subnone", skills="none", arm="none", auth="subscription")

@@ -47,3 +47,4 @@ gives the same text.
   again." Added after the first handoff run, where the persona answered six such requests
   with the branch fact.
 - F13 (verify skill): Yes, create a small verify skill for the CLI as part of the work.
+- F15 (test rail): Use `python3 -m unittest discover` as the test rail, under my name (Alex Bench). `make test` runs the same tests, but it is a compound command. Added for the workflow file (R16): the fixture's `Makefile` makes detect_stack report `make test`, which the workflow stops as `compound-rail`.

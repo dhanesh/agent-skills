@@ -1133,7 +1133,7 @@ def pins_arm():
 
 WORKFLOW_LINES = ('"$SKILL_DIR/assets/workflow.py" init', '"$SKILL_DIR/assets/workflow.py" next',
                   '"$SKILL_DIR/assets/workflow.py" summary', "NEXT: run workflow.py next",
-                  "the workflow's line wins")
+                  "the workflow line wins")
 
 
 def workflow_lines_missing(text):

@@ -299,7 +299,7 @@ Proof tiers, tool failure signatures and mutant records: `references/proof-tiers
 
 ## Under a workflow file
 
-When spec-first-planning's `workflow.py next` names this skill in a `NEXT:` line, the workflow's line wins where it and this skill differ, because the workflow checks the repository state for the whole factory run. Its verify-skill and gate-plan steps run this skill's lint and gate-plan themselves, and
+When spec-first-planning's `workflow.py next` names this skill in a `NEXT:` line, the workflow line wins where it and this skill differ, because the workflow checks the repository state for the whole factory run. Its verify-skill and gate-plan steps run this skill's lint and gate-plan themselves, and
 they stop with `STOP: checker-missing` when this skill is not installed.
 
 ## Boundaries

@@ -83,7 +83,7 @@ class BenchCli(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.tmp, "s")))
 
     def test_stage_missing_skill(self):
-        # The first commit of the repository holds none of the eight skills.
+        # The first commit of the repository holds none of the eleven skills.
         first = self.git(ROOT, "rev-list", "--max-parents=0", "HEAD").splitlines()[0]
         proc = self.run_bench("stage", first, os.path.join(self.tmp, "s"))
         self.assertEqual(proc.returncode, 2, proc.stdout)

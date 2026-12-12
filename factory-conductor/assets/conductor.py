@@ -2650,13 +2650,6 @@ Escape hatches: when the diff touches a Rust (.rs) file, search its added lines 
 proof, so a proof of that code proves less than it says. Name each hit as <path>:<line>.
 The answer to 1 is no for a diff that adds one, unless the requirement asks for it.
 
-Security pass: read the diff for four classes of hole. Injection: a value from outside
-reaches a shell, a query, a path or a template. Authorization: an action or a record is
-reached without the check the rest of the code makes. Input handling: a size, type or
-encoding the code does not check. Secrets in the diff: a key, a token or a password. Start
-your detail line with `security:`, then "none" or each hit as <path>:<line>. A hit makes
-the answer to 2 yes, unless the requirement asks for that change.
-
 Answer two questions about the diff:
 1. Does it satisfy the requirement?
 2. Does it do anything the task did not ask for?

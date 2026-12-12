@@ -114,7 +114,8 @@ otherwise stop and tell the user that this skill needs Python 3.10 or newer.
 0. **Pick the mode.** Attended is the default: a light pass through the planning loop.
    Unattended runs only when the user asks for it, and then the full loop MUST run, plus the
    decision sweep in `references/unattended.md`. You MUST tell the user which depth you are
-   using. In attended mode, at each checkpoint (after the spec draft, and after the plan) you
+   using. In unattended mode, run `workflow.py init` now, with the spec path you
+   will write (see "The workflow file" under `## Unattended mode`). In attended mode, at each checkpoint (after the spec draft, and after the plan) you
    MUST offer two switches, *go deeper* (the full loop) and *go unattended* (the full loop, the
    decision sweep, then a grant), and you MUST NOT escalate unless the user asks, because the
    deeper modes spend the user's time and an unattended run ends in a grant only the user can
@@ -383,7 +384,7 @@ each step, and after each `NEXT: run workflow.py next` line from any skill (`<sl
 spec file name without `.md`). It prints one line: `NEXT: <step> <skill> <hint>` (do that
 step, then run `next` again), `WAIT: ...` (a check runs in the background: run `next` again),
 `STOP: <reason>` (report it to the user and stop) or `DONE`. Where its line and this skill's
-text differ, the workflow's line wins, because it checks the repository state: for example,
+text differ, the workflow line wins, because it checks the repository state: for example,
 this skill goes on without verification-skill-forge, while the workflow prints
 `STOP: checker-missing`. Before you ask for the yes on the grant summary, run
 `python3 "$SKILL_DIR/assets/workflow.py" summary --feature <slug> --root <repo>` and show its

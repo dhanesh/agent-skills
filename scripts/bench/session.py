@@ -102,6 +102,7 @@ import os
 import signal
 import subprocess
 import sys
+import time
 import uuid
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -304,7 +305,7 @@ def drive_session(program, prompt, *, workdir, out_dir, answers, allowed_tools, 
     state = {"end": None, "void": None, "replies": 0, "reply_texts": [], "calls": 0,
              "cost_usd": 0.0, "tokens": {k: 0 for k in TOKEN_KEYS},
              "session_id": session_id, "init_skills": None, "init_has_skills": False,
-             "detail": ""}
+             "detail": "", "started_at": time.time(), "turn_seconds": []}
     init_seen = False
 
     def finish(end, void, detail):
@@ -322,8 +323,10 @@ def drive_session(program, prompt, *, workdir, out_dir, answers, allowed_tools, 
                          mcp_config=mcp_config, allowed_tools=allowed_tools, model=model,
                          call_budget=left)
         state["calls"] = n
+        t0 = time.monotonic()  # a turn's duration, never affected by a clock step
         code, events = run_call(argv, workdir=workdir, env=env, out_dir=out_dir, n=n,
                                 turn_timeout=turn_timeout)
+        state["turn_seconds"].append(round(time.monotonic() - t0, 3))
         if not init_seen:
             init = _first_init(events)
             if init is not None:

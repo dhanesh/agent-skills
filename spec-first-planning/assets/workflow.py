@@ -439,6 +439,13 @@ def rail_flag(kind, argv):
     return next((t for t in rest[i:] if t.startswith("-") and t not in UT_PLAIN), None)
 
 
+def wf_cmd(ctx, sub):
+    """A workflow.py command with this feature's --feature and --root filled in, so a
+    remedy line runs verbatim once the agent puts in what only it or the human knows."""
+    return "workflow.py %s --feature %s --root %s" % (sub, shlex.quote(ctx["wf"]["slug"]),
+                                                       shlex.quote(ctx["root"]))
+
+
 def rail_problem(argv):
     """None for an accepted rail, else the verify-loop stop reason."""
     bad = unsupported_runner(argv)
@@ -522,14 +529,14 @@ def check_verify_loop(ctx):
                     "NEXT: verify-loop verifier-installer test rail only: decline the ci "
                     "proposal (this step runs before the grant, so verifier-installer's rule "
                     "for work under a grant does not apply); commit the rail on the work "
-                    "branch, or have the human run workflow.py set-rail --stack %s --by "
-                    "<name> -- <argv>" % stack)
+                    "branch, or have the human run %s --stack %s --by "
+                    "<name> -- <argv>" % (wf_cmd(ctx, "set-rail"), stack))
             return False, "no-rail:" + stack, "STOP: human verify-loop no-rail %s" % stack
         problem = rail_problem(argv)
         if problem:
             return False, "rail:" + " ".join(argv), "STOP: human verify-loop %s (remedy: " \
-                "workflow.py set-rail --stack %s --by <name> -- %s)" % (problem, stack,
-                                                                         RAIL_FORMS)
+                "%s --stack %s --by <name> -- %s)" % (problem, wf_cmd(ctx, "set-rail"), stack,
+                                                      RAIL_FORMS)
         rails[stack] = argv
     ctx["rails"] = rails
     head = ctx["head"]
@@ -920,6 +927,33 @@ def plan_hint(ctx, spec_rel):
             "for each net test the change must edit" % (spec_rel, " ".join(cmds)))
 
 
+def plan_audit_problem(ctx):
+    """None when the plan's audit command runs in a clean clone of HEAD with the tool that
+    factory-conductor resolves for {skill_dir:security-posture-audit} (R16), else why not.
+    An exit 2 means the command cannot run (a copy that predates --baseline, say), which
+    would fail every task's verify after the grant; the result is kept per head."""
+    root, head = ctx["root"], ctx["head"]
+    tool = conductor_tool("security-posture-audit", "assets/audit_posture.py", root)
+    obs = ctx["wf"].setdefault("observations", {})
+    kept = obs.get("plan_audit") or {}
+    if kept.get("head") == head and kept.get("tool") == tool:
+        return kept.get("problem")
+    clone = sibling_runs().clean_clone(root, head, "paudit-" + head[:12])
+    try:
+        p = run_tool([sys.executable, tool] + AUDIT_ARGV[2:], clone)
+    finally:
+        shutil.rmtree(clone, ignore_errors=True)
+    if p is None:
+        problem = "timeout"
+    elif p.returncode == 2:
+        first = next((l for l in (p.stderr or "").splitlines() if l.strip()), "")
+        problem = "exit=2 %s" % first.strip()[:160]
+    else:
+        problem = None
+    obs["plan_audit"] = {"head": head, "tool": tool, "problem": problem}
+    return problem
+
+
 def check_plan(ctx):
     root, wf = ctx["root"], ctx["wf"]
     spec_rel = wf["spec"]
@@ -963,6 +997,9 @@ def check_plan(ctx):
                         % (t["id"], step.get("text", "")[:80], show(rail)))
     if any(r not in commands for r in rails.values()) or AUDIT_ARGV not in commands:
         return False, evidence, plan_hint(ctx, spec_rel)
+    problem = plan_audit_problem(ctx)
+    if problem:
+        return False, evidence, "STOP: human plan audit-command %s" % problem
     branch = run_branch_of(payload)     # conductor's own _slug: the branch init creates
     if branch in earlier_run_branches(root):
         return False, evidence, "NEXT: plan spec-first-planning retitle the spec"
@@ -1056,8 +1093,8 @@ def check_gate_plan(ctx):
             shown = "; ".join("CHECK_COMMAND: %s %s" % c for c in plan_commands(payload))
             return False, "approve:" + digest, (
                 "NEXT: gate-plan spec-first-planning show the human every line (%s), then the "
-                "human runs workflow.py approve-commands --feature %s --by <name>"
-                % (shown, wf["slug"]))
+                "human runs %s --by <name>"
+                % (shown, wf_cmd(ctx, "approve-commands")))
         cmds = recs[-1]["commands"]
         line = detached_line(ctx, "gate-plan", ["gate-plan-intake", head, digest, cmds],
                              ["job", "gate-plan-intake", root, forge, plan["path"],
@@ -1632,7 +1669,7 @@ def no_commits_line(ctx, run):
             continue
         if entry.get("head") == head and entry.get("result"):
             return ("STOP: human integration-incomplete %s no-commits %s (remedy: a new plan "
-                    "through workflow.py restart-run --by <name>)" % (tid, entry["result"]))
+                    "through %s --by <name>)" % (tid, entry["result"], wf_cmd(ctx, "restart-run")))
         # the re-run executes the plan's commands: only under a live grant, like the
         # conductor's own verify (revoke-grant is the human's kill switch)
         cc = sibling_module("spec-first-planning", "contract_check.py", "_wf_contract_check")
@@ -1656,7 +1693,7 @@ def no_commits_line(ctx, run):
         remember(ctx, ctx["wf"])
         if out["result"] != "ok":
             return ("STOP: human integration-incomplete %s no-commits %s (remedy: a new plan "
-                    "through workflow.py restart-run --by <name>)" % (tid, out["result"]))
+                    "through %s --by <name>)" % (tid, out["result"], wf_cmd(ctx, "restart-run")))
     return None
 
 
@@ -1806,9 +1843,9 @@ def check_finish(ctx):
                              ["old-tests", head[:12]], out)
     if line:
         if line.startswith("STOP: human finish tests-lost "):
-            line += (" (remedy: a product fix through workflow.py restart-run, or, when the "
-                     "behaviour change is intended, workflow.py changes-tests --by <name> "
-                     "<path>)")
+            line += (" (remedy: a product fix through %s --by <name>, or, when the "
+                     "behaviour change is intended, %s --by <name> <path>)"
+                     % (wf_cmd(ctx, "restart-run"), wf_cmd(ctx, "changes-tests")))
         return False, "old-tests", line
     skill = (payload.get("verification") or {}).get("skill")
     changed = protected_changed(root, grant, head, out.get("old_files") or [], allowed,
@@ -1818,9 +1855,10 @@ def check_finish(ctx):
                                 else skill)
     if changed:
         return False, "protected", (
-            "STOP: human protected-changed %s (remedy: workflow.py restart-run with a "
+            "STOP: human protected-changed %s (remedy: %s --by <name> with a "
             "corrected [where:], or, for a test whose behaviour change is intended, "
-            "workflow.py changes-tests --by <name> <path>)" % ",".join(changed))
+            "%s --by <name> <path>)" % (",".join(changed), wf_cmd(ctx, "restart-run"),
+                                         wf_cmd(ctx, "changes-tests")))
     waived_all, waived_units = finish_waivers(ctx["wf"])
     named = []
     if not waived_all:
@@ -1872,7 +1910,7 @@ def uncovered_units(root, grant, head, stacks, named=None):
             u["id"] for k in ("ranked", "remainder", "not_netted") for u in at_grant.get(k) or []}
         out |= {u["id"] for k in ("ranked", "remainder", "not_netted")
                 for u in at_head.get(k) or [] if u.get("path") in touched and u["id"] in old}
-        if named is not None:      # in-scope units a test names, none seen to run (R3)
+        if named is not None:      # in-scope units a test names, none traced (R3)
             named.extend(u for u in at_head.get("covered") or []
                          if str(u).split("::")[0] in touched and u not in named)
     return sorted(out), None
@@ -2041,7 +2079,8 @@ def pr_section(ctx):
                         "where_files_edited")):
         lines += ["", "### " + title]
         lines += ["- %s" % p for p in facts.get(key) or []] or ["- none"]
-    lines += ["", "### Units a test names but no test was seen to run (rank_risk's covered)"]
+    lines += ["", "### Named, not run: units a test file names, but no tool traced whether a "
+              "test runs them (rank_risk's covered)"]
     lines += ["- %s" % u for u in facts.get("named_not_run") or []] or ["- none"]
     allowed = finish_changes_tests(ctx)
     lines += ["", "### [changes-tests:] files (their old ids were not required to pass)"]
@@ -2564,7 +2603,11 @@ def finish_line(root, wf, sid, line, head, evidence):
     waiting = line.startswith("NEXT: gate-plan spec-first-planning show the human")
     if (line.startswith("NEXT:") and count >= REPEAT_LIMIT and sid not in NO_PROGRESS_EXEMPT
             and not waiting):
-        return emit_stop("human %s no-progress" % sid)
+        return emit_stop(
+            "human %s no-progress (remedy: the human fixes the cause, or, after a crash or "
+            "re-entry that repeated a line with nothing wrong, runs workflow.py "
+            "clear-progress --feature %s --root %s --by <name>)"
+            % (sid, shlex.quote(wf["slug"]), shlex.quote(root)))
     if line.startswith("STOP:"):
         print(line)
         return 3
@@ -2578,6 +2621,26 @@ def emit_stop(reason):
 
 
 # ---------------------------------------------------------------- CLI
+
+def refuse_task_worktree(root):
+    """R10: the workflow state lives in the main checkout. A factory-conductor task
+    worktree (a linked worktree under <main>/.skill-contract/runs/) has none of it, so every
+    command refuses it and names the checkout to use."""
+    p = subprocess.run(["git", "-C", root, "rev-parse", "--path-format=absolute",
+                        "--git-dir", "--git-common-dir"], capture_output=True, text=True,
+                       timeout=GIT_TIMEOUT)
+    if p.returncode != 0:
+        return
+    parts = p.stdout.split("\n")
+    if len(parts) < 2 or os.path.realpath(parts[0]) == os.path.realpath(parts[1]):
+        return                                   # the main checkout, not a linked worktree
+    main_root = os.path.dirname(os.path.realpath(parts[1]))
+    runs = os.path.join(main_root, ".skill-contract", "runs") + os.sep
+    if (os.path.realpath(root) + os.sep).startswith(runs):
+        raise Refused("%s is a factory-conductor task worktree, which holds no workflow "
+                      "state; run workflow.py with --root %s (the main checkout)"
+                      % (root, main_root))
+
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="workflow.py")
@@ -2638,6 +2701,7 @@ def main(argv=None):
     a = ap.parse_args(argv)
     a.root = os.path.abspath(a.root)
     try:
+        refuse_task_worktree(a.root)
         return {"init": cmd_init, "next": cmd_next, "amend": cmd_amend,
                 "set-rail": cmd_set_rail, "approve-commands": cmd_approve_commands,
                 "waive": cmd_waive, "attest": cmd_attest, "clear-progress": cmd_clear_progress,

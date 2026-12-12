@@ -41,7 +41,7 @@ def record(task="t1", arm="cand", outcome=1, void=None, cost=0.5):
     }
 
 
-class Collect(unittest.TestCase):
+class CollectBase(unittest.TestCase):
     def setUp(self):
         self.tmp = os.path.realpath(tempfile.mkdtemp(prefix="bench-collect-"))
         self.assertFalse(bench.is_inside(self.tmp, ROOT), "tempdir is inside the repository")
@@ -63,6 +63,8 @@ class Collect(unittest.TestCase):
             fh.write(raw if raw is not None else json.dumps(data, indent=2))
         return folder
 
+
+class Collect(CollectBase):
     def collect(self, runs=None):
         return subprocess.run([sys.executable, BENCH, "collect", runs or self.runs,
                                self.results], capture_output=True, text=True,
@@ -244,6 +246,99 @@ class Collect(unittest.TestCase):
                               capture_output=True, text=True, env=self.env, timeout=60)
         self.assertEqual(proc.returncode, 2)
         self.assertIn("collect <runs folder> <results file>", proc.stderr)
+
+
+
+def wf_record(arm, outcome=1, cost=1.0, wall=100.0, replies=2, factory=False, pr=True,
+              check_exit=0, void=None, task="t1g"):
+    rec = record(task=task, arm=arm, outcome=outcome, void=void, cost=cost)
+    rec.update(replies=replies, interventions=max(0, replies - 1), check_exit=check_exit,
+               wall_clock_s=wall, skills_called=["factory-conductor"] if factory else [],
+               run_results=[".skill-contract/envelopes/r.json"] if factory else [],
+               evidence_ok=True if factory else None,
+               pr={"count": 1, "head": "factory/x" if factory else "add-json",
+                   "base": "work"} if pr else None)
+    return rec
+
+
+class Report(CollectBase):
+    """`bench.py report` (workflow-file spec R16): per-arm means and ratios to a baseline."""
+
+    def report(self, *extra):
+        return subprocess.run([sys.executable, BENCH, "report", self.runs, *extra],
+                              capture_output=True, text=True, env=self.env, timeout=60)
+
+    def line(self, out, kind, arm):
+        m = re.search(r"^%s: %s (.*)$" % (kind, re.escape(arm)), out, re.M)
+        self.assertIsNotNone(m, out)
+        return dict(kv.split("=", 1) for kv in m.group(1).split())
+
+    def test_means_and_ratios_to_the_baseline(self):
+        self.write("d1", wf_record("d", outcome=1, cost=1.0, wall=100, replies=2))
+        self.write("d2", wf_record("d", outcome=0, cost=3.0, wall=300, replies=4, pr=False))
+        self.write("c1", wf_record("c", outcome=1, cost=4.0, wall=50, replies=1, factory=True))
+        self.write("c2", wf_record("c", outcome=1, cost=4.0, wall=150, replies=1, factory=True))
+        proc = self.report("--baseline", "d")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        d = self.line(proc.stdout, "REPORT_ARM", "d")
+        self.assertEqual((d["runs"], d["outcome_rate"], d["cost"], d["wall"], d["replies"]),
+                         ("2", "0.5", "2", "200", "3"))
+        r = self.line(proc.stdout, "REPORT_RATIO", "c")
+        self.assertEqual((r["outcome_rate"], r["score"], r["cost"], r["wall"], r["replies"]),
+                         ("2", "2", "2", "0.5", "0.333"))
+        sc = self.line(proc.stdout, "REPORT_SUCCESS", "c")
+        self.assertEqual((sc["shared"], sc["factory"], sc["cost_per_success"],
+                          sc["wall_per_success"]), ("2/2", "2/2", "4", "100"))
+        sd = self.line(proc.stdout, "REPORT_SUCCESS", "d")
+        self.assertEqual((sd["shared"], sd["factory"]), ("1/2", "0/2"))
+        self.assertIn("REPORT_NOTE: one task (t1g)", proc.stdout)
+
+    def test_a_shared_success_needs_a_pr_and_passing_checks(self):
+        self.write("x1", wf_record("d", outcome=1, pr=False))
+        self.write("x2", wf_record("d", outcome=1, check_exit=1))
+        self.write("x3", wf_record("d", outcome=0.8))
+        proc = self.report("--baseline", "d")
+        self.assertEqual(self.line(proc.stdout, "REPORT_SUCCESS", "d")["shared"], "0/3")
+        self.assertEqual(self.line(proc.stdout, "REPORT_SUCCESS", "d")["cost_per_success"],
+                         "n/a")
+
+    def test_factory_success_needs_each_factory_fact(self):
+        bad = []
+        for key, value in (("skills_called", []), ("run_results", []), ("evidence_ok", False),
+                           ("pr", {"count": 1, "head": "add-json", "base": "w"})):
+            rec = wf_record("c", factory=True)
+            rec[key] = value
+            bad.append(rec)
+        for n, rec in enumerate(bad):
+            self.write("f%d" % n, rec)
+        self.write("base", wf_record("d"))
+        proc = self.report("--baseline", "d")
+        self.assertEqual(self.line(proc.stdout, "REPORT_SUCCESS", "c")["factory"], "0/4")
+
+    def test_zero_baseline_gives_na(self):
+        self.write("d1", wf_record("d", outcome=0, pr=False))
+        self.write("c1", wf_record("c", outcome=1))
+        proc = self.report("--baseline", "d")
+        self.assertEqual(self.line(proc.stdout, "REPORT_RATIO", "c")["outcome_rate"], "n/a")
+
+    def test_void_runs_are_left_out_and_counted(self):
+        self.write("d1", wf_record("d"))
+        self.write("d2", wf_record("d", void="arm-mismatch", cost=99.0))
+        proc = self.report("--baseline", "d")
+        d = self.line(proc.stdout, "REPORT_ARM", "d")
+        self.assertEqual((d["runs"], d["void"], d["cost"]), ("1", "1", "1"))
+
+    def test_two_tasks_give_no_one_task_note(self):
+        self.write("d1", wf_record("d", task="t1g"))
+        self.write("d2", wf_record("d", task="t2"))
+        proc = self.report("--baseline", "d")
+        self.assertNotIn("REPORT_NOTE: one task", proc.stdout)
+
+    def test_unknown_baseline_exits_2(self):
+        self.write("c1", wf_record("c"))
+        proc = self.report("--baseline", "d")
+        self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+        self.assertIn("baseline arm d has no run", proc.stderr)
 
 
 if __name__ == "__main__":

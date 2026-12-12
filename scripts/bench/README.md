@@ -49,7 +49,7 @@ arm must get the same fallback.
 
 ### `bench.py` — stage, prepare, check, run and collect
 
-- `bench.py stage [--variant <6 hex>] <ref> <out dir>` writes the eight factory skills at
+- `bench.py stage [--variant <6 hex>] <ref> <out dir>` writes the eleven factory skills at
   `<ref>` into `<out dir>/variant-<6 hex>/`. It prints
   `STAGE: <ref> <commit> <dir> tree=<hash>`.
 - `bench.py prepare <task> <workdir>` copies the task's fixture into an empty workdir
@@ -62,6 +62,8 @@ arm must get the same fallback.
 - `bench.py run` runs one session of a task in one arm. See [The run command](#the-run-command).
 - `bench.py collect` turns run records into a results file. See
   [The collect command](#the-collect-command).
+- `bench.py report` gives the means of each arm and their ratios to a baseline arm. See
+  [The report command](#the-report-command).
 
 The `bench.py` docstring gives every exit code of every command.
 
@@ -463,6 +465,56 @@ python3 scripts/bench/stats.py results.json --candidate candidate --baseline bas
   is not in the `COLLECT:` total. Read its `session/turn-<n>.jsonl` files for the cost.
 - In a run folder that has no `run.json`, `collect` searches the `work` folder too. An
   agent can write a `run.json` there.
+
+
+## The pre-freeze dry run
+
+`dryrun.py` is a scripted agent for the workflow-file spec (R16). It runs
+`workflow.py init`, then `workflow.py next` again and again, and does what each line
+says. It answers each human question as the t1g persona does. It also plays the
+executor, the reviewer and the verifier. The verifier drives the CLI and records the
+evidence with the verify skill's own recorder. A line that it has no rule for ends the
+run. Its last line is `DRY_END: <the last workflow line>`, and it exits 0 only for
+`STOP: human merge`.
+
+`test_bench.py` runs it twice through `bench.py run` with the fake claude, on a copy of
+the working tree's factory skills: the good solution must reach `STOP: human merge` as a
+factory success, and the bad one must stop after the branch check, caught by the
+verifier. No model runs and nothing leaves the machine.
+
+`check_frozen_plan.py <decisions.md> [--runs <folder>]` checks the owner's frozen bench
+plan entry: the four arms, the cap and the thresholds against arm (d). With `--runs`, it
+also checks that no run is older than the entry.
+
+## The report command
+
+```
+bench.py report <runs folder> --baseline <arm>
+```
+
+The command reads the run records as `collect` does. It leaves out the void runs, and
+counts them. For each arm it prints three lines:
+
+- `REPORT_ARM:` gives the number of runs and the means: the outcome rate, the
+  hidden-check score, the human replies, the interventions, the cost in dollars and the
+  wall-clock seconds (`wall_clock_s`, the sum of the turn durations).
+- `REPORT_RATIO:` gives each mean divided by the mean of the baseline arm. It prints
+  `n/a` when the baseline mean is 0 or missing.
+- `REPORT_SUCCESS:` gives the shared successes, the factory successes, and the cost and
+  wall clock per shared success.
+
+A shared success is a run with an open PR whose hidden checks all pass. A factory
+success also needs factory-conductor in `skills_called`, a run-result, `evidence_ok`
+true, and a PR head on a `factory/` run branch. With only one task, the command prints
+`REPORT_NOTE: one task (<id>) ...`, because one task cannot support a general claim. The
+workflow-file spec (R16) uses arm (d), the arm with no factory skill, as the baseline.
+
+`run.json` also holds `turn_seconds` (each turn's duration, from the monotonic clock),
+`seconds_before_grant` (from the first `autonomy-grant-v1-*` file's time), and
+`evidence_gate` and `evidence_ok` (from each conductor run's `state.json` and its log:
+every merged task has a passing evidence verdict from a verifier other than its owner).
+The session environment of every arm sets `SKILL_CONTRACT_PATH` to the skills folder that
+the session loads, or to an empty folder in the none arm.
 
 ## The probe command
 

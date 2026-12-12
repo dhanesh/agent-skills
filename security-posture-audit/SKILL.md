@@ -153,7 +153,7 @@ cannot prove, severity rationale, remediation pattern):
 
 ## Under a workflow file
 
-When spec-first-planning's `workflow.py next` names this skill in a `NEXT:` line, the workflow's line wins where it and this skill differ, because the workflow checks the repository state for the whole factory run. This audit is read-only, but the workflow's security-baseline step asks you to write and
+When spec-first-planning's `workflow.py next` names this skill in a `NEXT:` line, the workflow line wins where it and this skill differ, because the workflow checks the repository state for the whole factory run. This audit is read-only, but the workflow's security-baseline step asks you to write and
 commit `.security/posture-baseline.json`: under a workflow file, do that step as its line
 says.
 

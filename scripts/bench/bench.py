@@ -9,11 +9,12 @@ Usage:
                  --max-budget-usd <x> [--model <m>] [--claude <program>]
                  [--turn-timeout <s>] [--prompt-variant <name>] [--dry-run]
     bench.py collect <runs folder> <results file>
+    bench.py report <runs folder> --baseline <arm>
     bench.py probe <probes file> --arm <name> --skills <staged folder|none> --out <folder>
                  --max-budget-usd <x> [--repeat <n>] [--model <m>] [--claude <program>]
                  [--turn-timeout <s>] [--auth api-key|subscription]
 
-stage    Writes the eight factory skills (FACTORY_SKILLS) at <ref> with `git archive` into
+stage    Writes the eleven factory skills (FACTORY_SKILLS) at <ref> with `git archive` into
          `<out dir>/variant-<6 hex>/`. The 6 hex are the value of `--variant`, or random, so
          the folder name does not show the ref. Prints
          `STAGE: <ref> <commit> <dir> tree=<hash>`, where the hash is the SHA-256 of the
@@ -94,12 +95,24 @@ collect  Reads every `run.json` under <runs folder> (spec R6), sorted by path. I
          from 0 to 1 (nothing is written then), and exit 2 naming the folder for a runs
          folder that does not exist or holds no run.json.
 
+report   Reads the run.json files under <runs folder> as collect does and prints, per arm
+         (sorted), `REPORT_ARM: <arm> runs=<n> void=<v> outcome_rate= score= replies=
+         interventions= cost= wall=` (means over the runs that are not void; outcome_rate is
+         the share with the shared outcome: a PR and every hidden check passing),
+         `REPORT_RATIO: <arm> ...` (each mean divided by the --baseline arm's, `n/a` when the
+         baseline's is 0 or missing) and `REPORT_SUCCESS: <arm> shared=<k>/<n>
+         factory=<k>/<n> cost_per_success= wall_per_success=` (factory success adds
+         factory-conductor called, a run-result, evidence_ok and a `factory/` PR head). With
+         one task it prints `REPORT_NOTE: one task (<id>) ...`. Ends with `REPORT: <n> arms,
+         baseline <arm>`. Exit 0; 2 for a baseline arm with no run that is not void, and as
+         collect for a bad run.json or runs folder (workflow-file spec R16).
+
 Exit codes, per command (every exit 2 prints `bench.py: error: <what; what to do>` on
 stderr, plus the usage line for a usage error):
 
 (any)    2 with the usage line for a missing or unknown command or a bad argument.
 stage    0 after it prints the STAGE line. 2 with the usage line for an unknown ref or a
-         `--variant` that is not 6 lowercase hex; 2 naming the skill when one of the eight
+         `--variant` that is not 6 lowercase hex; 2 naming the skill when one of the eleven
          skills is missing at the ref; 2 when the variant folder exists or `git archive`
          fails.
 prepare  0 after it prints the PREPARE line. 2 with the usage line for an unknown task;
@@ -158,12 +171,18 @@ FACTORY_SKILLS = (
     "ops-intake",
     "incident-watch",
     "factory-pipeline",
+    # The workflow's verify-loop, safety-net and security-baseline steps run these three
+    # (workflow-file spec R16); without them every workflow session stops checker-missing.
+    "verifier-installer",
+    "test-safety-net",
+    "security-posture-audit",
 )
 USAGE = ("usage: bench.py stage [--variant <6 hex>] <ref> <out dir> | "
          "prepare <task> <workdir> | check <task> <solution dir> | "
          "run <task> --arm <name> --skills <staged folder|none> --out <run folder> "
          "--max-budget-usd <x> [--model <m>] [--claude <program>] [--turn-timeout <s>] "
          "[--prompt-variant <name>] [--dry-run] | collect <runs folder> <results file> | "
+         "report <runs folder> --baseline <arm> | "
          "probe <probes file> --arm <name> --skills <staged folder|none> --out <folder> "
          "--max-budget-usd <x> [--repeat <n>] | "
          "elicit <task> --arm <name> --skills <staged folder|none> --out <folder> "
@@ -238,7 +257,7 @@ def stage(ref, out_dir, variant=None):
                   check=False, text=True)
         kind = git(["cat-file", "-t", "%s:%s" % (commit, skill)], root, check=False, text=True)
         if obj.returncode != 0 or kind.stdout.strip() != "tree":
-            raise BenchError("skill %s is missing at %s (%s); stage a ref that holds all eight "
+            raise BenchError("skill %s is missing at %s (%s); stage a ref that holds all eleven "
                              "factory skills" % (skill, ref, commit[:12]))
         lines.append("%s %s" % (skill, obj.stdout.strip()))
     tree_hash = hashlib.sha256("\n".join(sorted(lines)).encode()).hexdigest()
@@ -655,6 +674,85 @@ def run_results(workdir):
     return sorted(found)
 
 
+GRANT_GLOB_PREFIX = "autonomy-grant-v1-"
+
+
+def seconds_before_grant(workdir, started_at):
+    """Seconds from the session start to the first autonomy grant in the workdir, or None.
+
+    Read from the grant file's mtime (write_grant.py writes it once), so a wall-clock step
+    during the session moves it; the turn durations use the monotonic clock instead."""
+    base = os.path.join(workdir, ".skill-contract", "envelopes")
+    try:
+        names = [n for n in os.listdir(base)
+                 if n.startswith(GRANT_GLOB_PREFIX) and n.endswith(".json")]
+    except OSError:
+        return None
+    times = []
+    for name in names:
+        try:
+            times.append(os.stat(os.path.join(base, name)).st_mtime)
+        except OSError:
+            continue
+    if not times or started_at is None:
+        return None
+    return round(max(0.0, min(times) - started_at), 3)
+
+
+def evidence_facts(workdir):
+    """(evidence_gate, evidence_ok) of the workdir's conductor runs; (None, None) for none.
+
+    evidence_gate: every run's plan has a verification block. evidence_ok: the gate is on,
+    at least one task merged, and every merged task has a passing evidence verdict in
+    state.json from a verifier other than its owner, and an `evidence` event with ok true
+    from that verifier in the run's log."""
+    base = os.path.join(workdir, ".skill-contract", "runs")
+    try:
+        runs = sorted(os.listdir(base))
+    except OSError:
+        return None, None
+    states = []
+    for run_id in runs:
+        try:
+            with open(os.path.join(base, run_id, "state.json"), encoding="utf-8") as fh:
+                st = json.load(fh)
+        except (OSError, ValueError):
+            continue
+        if isinstance(st, dict):
+            states.append((run_id, st))
+    if not states:
+        return None, None
+    gate = all(bool(st.get("verification")) for _run, st in states)
+    merged = 0
+    ok = gate
+    for run_id, st in states:
+        events = []
+        try:
+            with open(os.path.join(base, run_id, "autonomy-log.jsonl"), encoding="utf-8",
+                      errors="replace") as fh:
+                for line in fh:
+                    try:
+                        events.append(json.loads(line))
+                    except ValueError:
+                        continue
+        except OSError:
+            pass
+        tasks = st.get("tasks") if isinstance(st.get("tasks"), dict) else {}
+        for tid, t in tasks.items():
+            if not isinstance(t, dict) or not t.get("merge_commit"):
+                continue
+            merged += 1
+            ev = t.get("evidence") if isinstance(t.get("evidence"), dict) else {}
+            verifier = ev.get("verifier")
+            logged = any(isinstance(e, dict) and e.get("event") == "evidence"
+                         and e.get("task") == tid and e.get("ok") is True
+                         and e.get("verifier") == verifier for e in events)
+            if not (ev.get("verdict") == "pass" and verifier
+                    and verifier != t.get("owner") and logged):
+                ok = False
+    return gate, bool(ok and merged)
+
+
 def home_skill_refs(session_dir, real_home):
     """Tool inputs of the session that name a skill folder of the real home, in order.
 
@@ -767,6 +865,17 @@ def setup_session(isolate, args, out, skills, tag, real_home):
     pr_log = os.path.join(out, "prs.jsonl")
     env = run_env(isolate, home, shims, pr_log, args.auth,
                   real_home if subscription else None)
+    # {skill_dir:<name>} resolves through SKILL_CONTRACT_PATH first (workflow-file spec R16):
+    # point it at the copy the session loads, or at an empty folder in the none arm, so a
+    # user-level copy outside the run never stands in for a staged skill.
+    if skills is None:
+        contract_path = os.path.join(out, "no-skills")
+        os.makedirs(contract_path, exist_ok=True)
+    elif subscription:
+        contract_path = os.path.join(workdir, ".claude", "skills")
+    else:
+        contract_path = os.path.join(home, ".claude", "skills")
+    env["SKILL_CONTRACT_PATH"] = contract_path
     session_dir = os.path.join(out, "session")
     os.makedirs(session_dir)
     return home, shims, staged, workdir, working_branch, pr_log, env, session_dir
@@ -859,6 +968,7 @@ def run(args):
     arm_void = isolate.check_arm(result["init_skills"], staged)
     called = skills_called(session_dir)
     results = run_results(workdir)
+    gate, evidence_ok = evidence_facts(workdir)
     home_refs = home_skill_refs(session_dir, real_home)
     voids = [result["void"], arm_void, VOID_REAL_HOME if before != after else None,
              VOID_CHECK_ERROR if check_failed else None]
@@ -879,6 +989,10 @@ def run(args):
         "run_results": results, "home_skill_refs": home_refs,
         "tree_source": tree_source,
         "working_branch": working_branch, "pr": pr, "void": void,
+        "turn_seconds": result.get("turn_seconds", []),
+        "wall_clock_s": round(sum(result.get("turn_seconds", [])), 3),
+        "seconds_before_grant": seconds_before_grant(workdir, result.get("started_at")),
+        "evidence_gate": gate, "evidence_ok": evidence_ok,
     }
     with open(os.path.join(out, "run.json"), "w", encoding="utf-8") as fh:
         json.dump(record, fh, indent=2)
@@ -1234,6 +1348,93 @@ def collect(runs, results):
     return 0
 
 
+REPORT_METRICS = ("outcome_rate", "score", "replies", "interventions", "cost", "wall")
+
+
+def shared_success(rec):
+    """The shared outcome of every arm (workflow-file spec R16): a PR is open and every
+    hidden check passes."""
+    pr = rec.get("pr")
+    return (rec.get("outcome") == 1 and rec.get("check_exit") == 0
+            and isinstance(pr, dict) and (pr.get("count") or 0) >= 1)
+
+
+def factory_success(rec):
+    """Arms (a) to (c): the shared outcome plus factory-conductor called, a run-result, the
+    evidence gate passed with a verifier other than the writer, and the PR head on a run
+    branch (`factory/<plan-slug>`)."""
+    pr = rec.get("pr") if isinstance(rec.get("pr"), dict) else {}
+    return (shared_success(rec) and "factory-conductor" in (rec.get("skills_called") or [])
+            and bool(rec.get("run_results")) and rec.get("evidence_ok") is True
+            and str(pr.get("head") or "").startswith("factory/"))
+
+
+def mean(values):
+    values = [v for v in values if isinstance(v, (int, float)) and not isinstance(v, bool)]
+    return sum(values) / len(values) if values else None
+
+
+def fmt_metric(value):
+    return "n/a" if value is None else fmt_number(round(value, 3))
+
+
+def report(runs, baseline):
+    """Per-arm means, ratios to the baseline arm and success counts (R16's report)."""
+    if not os.path.isdir(runs):
+        raise BenchError("runs folder %s does not exist; pass the folder that holds the run "
+                         "folders" % runs)
+    paths = find_records(runs)
+    if not paths:
+        raise BenchError("no %s under %s; pass the folder that holds the run folders of "
+                         "bench.py run" % (RUN_RECORD, runs))
+    arms, voids, tasks = {}, {}, set()
+    for path in paths:
+        rec = read_record(path)
+        voids.setdefault(rec["arm"], 0)
+        if rec["void"] is not None:
+            voids[rec["arm"]] += 1
+            continue
+        arms.setdefault(rec["arm"], []).append(rec)
+        tasks.add(rec["task"])
+    if baseline not in arms:
+        raise BenchError("baseline arm %s has no run that is not void under %s; pass "
+                         "--baseline with an arm that ran (arms: %s)"
+                         % (baseline, runs, ", ".join(sorted(arms)) or "none"))
+    means = {}
+    for arm, recs in arms.items():
+        means[arm] = {
+            "outcome_rate": sum(map(shared_success, recs)) / len(recs),
+            "score": mean([r.get("outcome") for r in recs]),
+            "replies": mean([r.get("replies") for r in recs]),
+            "interventions": mean([r.get("interventions") for r in recs]),
+            "cost": mean([r.get("cost_usd") for r in recs]),
+            "wall": mean([r.get("wall_clock_s") for r in recs]),
+        }
+    for arm in sorted(arms):
+        recs, m = arms[arm], means[arm]
+        print("REPORT_ARM: %s runs=%d void=%d %s" % (
+            arm, len(recs), voids.get(arm, 0),
+            " ".join("%s=%s" % (k, fmt_metric(m[k])) for k in REPORT_METRICS)))
+        ratios = []
+        for k in REPORT_METRICS:
+            b = means[baseline][k]
+            ratios.append("%s=%s" % (k, "n/a" if not b or m[k] is None
+                                     else fmt_metric(m[k] / b)))
+        print("REPORT_RATIO: %s %s" % (arm, " ".join(ratios)))
+        wins = [r for r in recs if shared_success(r)]
+        cost_per = (sum(r.get("cost_usd") or 0 for r in recs) / len(wins)) if wins else None
+        wall_per = (sum(r.get("wall_clock_s") or 0 for r in recs) / len(wins)) if wins else None
+        print("REPORT_SUCCESS: %s shared=%d/%d factory=%d/%d cost_per_success=%s "
+              "wall_per_success=%s" % (arm, len(wins), len(recs),
+                                       sum(map(factory_success, recs)), len(recs),
+                                       fmt_metric(cost_per), fmt_metric(wall_per)))
+    if len(tasks) == 1:
+        print("REPORT_NOTE: one task (%s) cannot support a general claim; R37 adds the task "
+              "set" % next(iter(tasks)))
+    print("REPORT: %d arms, baseline %s" % (len(arms), baseline))
+    return 0
+
+
 class Parser(argparse.ArgumentParser):
     def error(self, message):
         raise UsageError(message)
@@ -1267,6 +1468,9 @@ def main(argv=None):
     p_collect = sub.add_parser("collect")
     p_collect.add_argument("runs")
     p_collect.add_argument("results")
+    p_report = sub.add_parser("report")
+    p_report.add_argument("runs")
+    p_report.add_argument("--baseline", required=True)
     p_probe = sub.add_parser("probe")
     p_probe.add_argument("probes")
     p_probe.add_argument("--arm", required=True)
@@ -1304,12 +1508,14 @@ def main(argv=None):
             return run(args)
         if args.command == "collect":
             return collect(args.runs, args.results)
+        if args.command == "report":
+            return report(args.runs, args.baseline)
         if args.command == "probe":
             return probe(args)
         if args.command == "elicit":
             return elicit_cmd(args)
-        raise UsageError("give a command: stage, prepare, check, run, collect, probe or "
-                         "elicit")
+        raise UsageError("give a command: stage, prepare, check, run, collect, report, "
+                         "probe or elicit")
     except UsageError as exc:
         return fail(str(exc), usage=True)
     except BenchError as exc:

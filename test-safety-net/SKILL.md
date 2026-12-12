@@ -569,7 +569,7 @@ the user already has a real call-graph tool, it computes that half of the score 
 
 ## Under a workflow file
 
-When spec-first-planning's `workflow.py next` names this skill in a `NEXT:` line, the workflow's line wins where it and this skill differ, because the workflow checks the repository state for the whole factory run. Its safety-net step names the units to net and then checks that the rail runs the net's
+When spec-first-planning's `workflow.py next` names this skill in a `NEXT:` line, the workflow line wins where it and this skill differ, because the workflow checks the repository state for the whole factory run. Its safety-net step names the units to net and then checks that the rail runs the net's
 tests: net those units, commit the tests on the work branch, and run `workflow.py next`.
 
 ## Contract
