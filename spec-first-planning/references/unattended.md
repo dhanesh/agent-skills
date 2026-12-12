@@ -238,10 +238,11 @@ and skip what the conversation has already answered:
     constraints supply the predicates: `forge.py coverage` lists each one with its proof.
     A requirement with no observable predicate ("tests pass" is not one) leaves the
     unattended plan: plan it attended.
-11. **Branch.** Which branches the grant covers (`branch_pattern`). Use a work-branch
-    glob such as `factory/*`, and start the run on a branch that matches it, e.g.
-    `git switch -c factory/work` — any name but `factory/<plan-slug>`, which
-    factory-conductor creates as its run branch.
+11. **Branch.** Which branches the grant covers (`branch_pattern`). It must match the
+    work branch you are on and the run branch `factory/<plan-slug>`, which
+    factory-conductor creates. Give a list of the work branch and `factory/*`, for
+    example `["feat/export-csv", "factory/*"]`. The work branch can be any name but
+    `factory/<plan-slug>`.
 12. **Release defaults (optional, only when the project uses release-conductor).** Ask:
     "When this work is released, what bump level — patch, minor or major? May the run
     grant staging deploys? May it grant tag pushes?" The answer becomes
@@ -369,29 +370,34 @@ of the feature's workflow before the grant (`workflow.py`: work-branch, spec, li
 verify-loop, safety-net, security-baseline, plan, verify-skill, gate-plan). It runs each
 check again, every time. No flag or variable skips them. While a step is not done, it
 prints `REFUSED: workflow step <step> is not done: <the step's line>` and writes
-nothing. When the feature has no workflow file, it makes one. It also refuses answers
+no grant. It records its last `REFUSED:` line in the workflow file. A refusal that is
+not a workflow step or an answer check (a stale plan, for one) makes `workflow.py next`
+print `STOP: human grant <reason>`. When the feature has no workflow file, it makes one. It also refuses answers
 that would stop a later step:
 
 - `gate_policy` must give `push_branch` and `open_pr` the value `grant`.
 - `gate_policy` must give `local_reversible` the value `grant` or `auto`.
-- `branch_pattern` must match the work branch and the run branch `factory/<plan-slug>`.
-  On the work branch `factory/work`, the one glob `factory/*` matches both.
+- `branch_pattern` must match the work branch and the run branch `factory/<plan-slug>`:
+  a list of the work branch and `factory/*`, as in the example below.
 - `budget.wall_clock_min` must be a positive whole number.
 
 Run `write_grant.py ... --check-answers` (no `--accepted-by` needed) before you show the
-grant summary. It applies every refusal, the workflow checks included, and writes nothing.
+grant summary. It applies every refusal, the workflow checks included. It writes no grant, no
+workflow file and no refusal record; its check runs keep their captures under the
+git-excluded `.skill-contract/`.
 It prints `CHECK_ANSWERS: PASS` when the grant would be written. The grant carries a
 `workflow` block (the slug, the grant commit, the work branch, the plan and the rails),
 and `workflow.py next` reads it, so the steps before the grant do not run again.
 
 `write_grant.py` accepts exactly these 9 keys and refuses any other:
-`branch_pattern`, `gate_policy` and `expires_at` are required, and `budget`,
+`branch_pattern` (one glob, or a list of globs), `gate_policy` and `expires_at` are
+required, and `budget`,
 `stop_on`, `defaults`, `system_one`, `reentry` and `release_defaults` are optional. A
 filled example:
 
 ```json
 {
-  "branch_pattern": "factory/*",
+  "branch_pattern": ["feat/export-csv", "factory/*"],
   "gate_policy": {
     "read_only": "auto",
     "local_reversible": "auto",

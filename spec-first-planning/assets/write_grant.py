@@ -1430,25 +1430,31 @@ def main(argv=None):
               file=sys.stderr)
         return 2
     accepted_by = a.accepted_by if a.accepted_by is not None else "check-answers"
+    import workflow
+    slug = workflow.slug_of(spec_rel)
+
+    def refuse(reason, stop):
+        # R8: the last REFUSED line is recorded in the workflow file (not under
+        # --check-answers, which writes nothing); a refusal that is neither a workflow
+        # step nor an answer check is shown by next as STOP: human grant <reason>
+        if not a.check_answers:
+            workflow.record_grant(root, slug, refusal=reason, stop=stop)
+        print("REFUSED: %s" % reason)
+        return 1
+
     try:
         st = build_grant(root, spec_rel, plan_rel, answers, accepted_by, ontology=a.ontology)
     except GrantRefused as exc:
-        print("REFUSED: %s" % exc)
-        return 1
+        return refuse(str(exc), True)
 
     # The workflow's pre-grant checks (spec R8): run fresh, and no flag skips them.
-    import workflow
     try:
         refusal, block = workflow.grant_gate(root, spec_rel, plan_rel, answers,
-                                             ontology=a.ontology)
+                                             ontology=a.ontology, write=not a.check_answers)
     except workflow.Refused as exc:
         refusal, block = str(exc), True
-    slug = workflow.slug_of(spec_rel)
     if refusal:
-        if block is True and not a.check_answers:
-            workflow.record_grant(root, slug, refusal=refusal)
-        print("REFUSED: %s" % refusal)
-        return 1
+        return refuse(refusal, block is True)
     if a.check_answers:
         print("CHECK_ANSWERS: PASS")
         return 0
@@ -1456,8 +1462,7 @@ def main(argv=None):
         st = build_grant(root, spec_rel, plan_rel, answers, accepted_by, ontology=a.ontology,
                          workflow=block)
     except GrantRefused as exc:
-        print("REFUSED: %s" % exc)
-        return 1
+        return refuse(str(exc), True)
 
     import contract_check  # lazy: needs Python >= 3.10 (see the module docstring)
     try:

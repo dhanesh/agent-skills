@@ -147,7 +147,7 @@ def ensure_excluded(root):
     return True
 
 
-def new_workflow(root, spec, mode, template):
+def new_workflow(root, spec, mode, template, write=True):
     """Write a new workflow file; return (wf, excluded). Refused on a bad request."""
     if mode == "attended":
         raise Refused("attended mode arrives with the feature-attended template (R29)")
@@ -158,7 +158,7 @@ def new_workflow(root, spec, mode, template):
     slug = slug_of(spec)
     if os.path.exists(wf_path(root, slug)):
         raise Refused("the slug %r is taken: a workflow for it exists" % slug)
-    excluded = ensure_excluded(root)
+    excluded = ensure_excluded(root)   # even in memory: check runs keep their captures under it
     wf = {
         "version": 1,
         "slug": slug,
@@ -172,7 +172,8 @@ def new_workflow(root, spec, mode, template):
         "human_records": [],
         "observations": {"last": None},
     }
-    save(root, wf)
+    if write:
+        save(root, wf)
     return wf, excluded
 
 
@@ -1131,8 +1132,12 @@ def find_workflow_grant(root, slug):
             p = env["predicate"]["payload"]
             if env.get("predicateType") != GRANT_KIND or "derived_from" in p:
                 continue
-            if (p.get("workflow") or {}).get("slug") != slug:
+            block = p.get("workflow") or {}
+            if block.get("slug") != slug:
                 continue
+            names = [x.get("name") for x in env.get("subject", []) if isinstance(x, dict)]
+            if (block.get("plan") or {}).get("path") not in names:
+                continue                  # R3: a grant whose subject is this plan
             key = (env["predicate"].get("generatedAtTime", ""), name)
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             continue
@@ -1146,7 +1151,7 @@ def check_grant(ctx):
     wf = ctx["wf"]
     plan = plan_of(ctx)
     refused = wf["observations"].get("grant_refused")
-    if refused and refused.get("head") == ctx["head"]:
+    if refused and refused.get("stop") and refused.get("head") == ctx["head"]:
         return False, "refused", "STOP: human grant %s" % refused["reason"]
     spec = wf["spec"]
     return False, "grant:" + plan["path"], (
@@ -1174,26 +1179,21 @@ def granted_ctx(ctx, path, env):
         "branch_pattern")), block.get("work_branch"), block["plan"].get("run_branch"))
     if problem:
         return "STOP: human grant %s" % problem
-    # the grant still has to cover this plan now: not revoked, expired or stale, and it
-    # pins the plan (a grant that stopped covering is not a done grant step)
-    cc = sibling_module("spec-first-planning", "contract_check.py", "_wf_contract_check")
-    # contract_check picks the grant head for this plan itself (newest live grant that
-    # pins it), the same choice conductor init makes, so the reason is deterministic
-    rep = cc.check_grant(root, "local_reversible", subject=block["plan"]["path"])
-    if rep.get("status") != "COVERED":
-        return "STOP: human grant %s %s %s" % (
-            str(rep.get("status")).lower(), rep.get("reason"), os.path.basename(path))
+    # R3's grant check is structural; whether the grant still covers (revoked, expired,
+    # stale, ci-config) is the push step's check-grant, per action class, so a lapse
+    # after the PR is open never stops retarget or merge, which need no grant
     return None
 
 
-def grant_gate(root, spec_rel, plan_rel, answers, ontology=None):
+def grant_gate(root, spec_rel, plan_rel, answers, ontology=None, write=True):
     """write_grant.py's workflow checks (R8): (None, block) when every pre-grant step passes
     and the answers would not block a later step, else (refusal, record). Runs every check
     fresh and read-only. record is True when next should show the refusal."""
     slug = slug_of(spec_rel)
-    if not os.path.exists(wf_path(root, slug)):
-        new_workflow(root, spec_rel, "unattended", "feature-unattended")
-    wf = load(root, slug)
+    if os.path.exists(wf_path(root, slug)):
+        wf = load(root, slug)
+    else:   # --check-answers (write=False) keeps the new workflow in memory
+        wf = new_workflow(root, spec_rel, "unattended", "feature-unattended", write=write)[0]
     if wf["spec"] != spec_rel:
         return "workflow %s is for %s, not %s" % (slug, wf["spec"], spec_rel), True
     bad = tamper_line(wf)
@@ -1225,14 +1225,17 @@ def grant_gate(root, spec_rel, plan_rel, answers, ontology=None):
     return None, block
 
 
-def record_grant(root, slug, refusal=None, block=None):
-    """write_grant.py's writes to the workflow file: the refusal next shows, or the
-    identity the grant fixes."""
+def record_grant(root, slug, refusal=None, block=None, stop=False):
+    """write_grant.py's writes to the workflow file: its last REFUSED line (R8: an
+    observation; `stop` marks a refusal that is neither a workflow step nor an answer
+    check, which next prints as STOP: human grant <reason>), or the identity the grant
+    fixes."""
     if not os.path.isfile(wf_path(root, slug)):
         return                     # refused before any workflow existed: nothing to show
     wf = load(root, slug)
     if refusal:
-        wf["observations"]["grant_refused"] = {"reason": refusal, "head": head_commit(root)}
+        wf["observations"]["grant_refused"] = {"reason": refusal, "head": head_commit(root),
+                                               "stop": bool(stop)}
     else:
         wf["observations"].pop("grant_refused", None)
         wf["identity"]["work_branch"] = block["work_branch"]

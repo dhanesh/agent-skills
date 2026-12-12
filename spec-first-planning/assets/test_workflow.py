@@ -1348,22 +1348,33 @@ class GrantTest(unittest.TestCase):
         self.assertFalse(line.startswith("WAIT:"), line)
         self.assertEqual(self.runs(), runs)
 
-    def test_a_grant_that_stops_covering_stops_next(self):
-        code, out, err = self.grant()
-        self.assertEqual(code, 0, out + err)
+    def test_a_lapsed_grant_is_not_a_grant_step_stop(self):
+        # R3: the grant step is structural; liveness is the push step's check-grant, so a
+        # revoked or stale grant never stops at the grant step (it would stop retarget
+        # and merge, which need no grant)
+        self.assertEqual(self.grant()[0], 0)
         cc = os.path.join(HERE, "contract_check.py")
         subprocess.run([sys.executable, cc, "revoke-grant", "--root", self.root],
                        check=True, capture_output=True)
         code, line = self.next()
-        self.assertEqual(code, 3)
-        self.assertTrue(line.startswith("STOP: human grant ask revoked "), line)
-
-    def test_an_edited_spec_after_the_grant_stops_next(self):
-        self.assertEqual(self.grant()[0], 0)
+        self.assertFalse(line.startswith("STOP: human grant") or
+                         line.startswith("NEXT: grant"), line)
         with open(os.path.join(self.root, "docs", "x.md"), "a") as f:
             f.write("\n<!-- edited after the grant -->\n")
         code, line = self.next()
-        self.assertTrue(line.startswith("STOP: human grant ask stale "), line)
+        self.assertFalse(line.startswith("STOP: human grant") or
+                         line.startswith("NEXT: grant"), line)
+
+    def test_a_grant_that_pins_another_plan_is_not_this_features_grant(self):
+        code, out, err = self.grant()
+        path = out.strip().splitlines()[-1][7:]
+        with open(path) as f:
+            env = json.load(f)
+        env["subject"] = [x for x in env["subject"] if not x["name"].endswith(".json")]
+        with open(path, "w") as f:
+            json.dump(env, f)
+        code, line = self.next()
+        self.assertTrue(line.startswith("NEXT: grant "), line)
 
     def test_the_audit_is_found_the_way_conductor_finds_it(self):
         # no SKILL_CONTRACT_PATH and an empty HOME: conductor could not resolve
@@ -1412,6 +1423,27 @@ class GrantTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("wall_clock_min", out)
         self.assertEqual(self.grants(), [])
+
+    def test_check_answers_creates_no_workflow_and_records_nothing(self):
+        shutil.rmtree(os.path.join(self.root, ".skill-contract", "workflow", "x"))
+        code, out, err = self.grant("--check-answers", by=None)
+        self.assertEqual(out.strip().splitlines()[-1], "CHECK_ANSWERS: PASS", out + err)
+        self.assertFalse(os.path.exists(os.path.join(self.root, ".skill-contract",
+                                                     "workflow", "x", "workflow.json")))
+        self.assertEqual(self.grants(), [])
+
+    def test_every_refusal_is_recorded_and_only_other_kinds_stop(self):
+        # an answer refusal: recorded, but the grant step still shows the grant hint
+        code, out, err = self.grant(answers=self.answers(budget={}))
+        self.assertEqual(code, 1)
+        self.assertIn("wall_clock_min", self.wf()["observations"]["grant_refused"]["reason"])
+        self.assertTrue(self.next()[1].startswith("NEXT: grant "))
+        # a refusal of another kind (build_grant's own checks): STOP: human grant <reason>
+        code, out, err = self.grant(answers=self.answers(expires_at="2000-01-01T00:00:00Z"))
+        self.assertEqual(code, 1)
+        code, line = self.next()
+        self.assertTrue(line.startswith("STOP: human grant "), line)
+        self.assertIn(out.strip()[len("REFUSED: "):][:40], line)
 
     def test_each_grant_call_runs_the_checks_fresh(self):
         # capture reuse is held for the owner: two calls on one commit, two rail runs

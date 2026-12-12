@@ -294,7 +294,7 @@ WORKFLOW_SIBLINGS = ("factory-conductor", "security-posture-audit", "test-safety
                      "verification-skill-forge", "verifier-installer")
 
 
-def ready_repo():
+def ready_repo(work_branch="factory/work"):
     """A repo where every pre-grant workflow step passes (workflow_testkit), on the work
     branch factory/work, so a grant can be written (R8). Returns (root, plan path)."""
     sys.path.insert(0, ASSETS)
@@ -302,7 +302,7 @@ def ready_repo():
         import workflow_testkit
     finally:
         sys.path.remove(ASSETS)
-    r = workflow_testkit.ready_repo(slug="spec", work_branch="factory/work",
+    r = workflow_testkit.ready_repo(slug="spec", work_branch=work_branch,
                                     env=dict(os.environ, SPEC_LINT_SKILL_ROOTS=""))
     return r["root"], os.path.join(r["root"], r["plan"])
 
@@ -561,7 +561,12 @@ def grant_arm():
                           "stop_on", "defaults", "system_one", "reentry", "release_defaults"]),
           "keys=%s" % keys)
     if isinstance(example, dict):
-        repo, plan = ready_repo()
+        pats = example.get("branch_pattern")
+        work = next((b for b in (pats if isinstance(pats, list) else [pats])
+                     if isinstance(b, str) and "*" not in b), "factory/work")
+        check("unattended.md's example branch_pattern lists the work branch and factory/*",
+              isinstance(pats, list) and "factory/*" in pats and work in pats, str(pats))
+        repo, plan = ready_repo(work)
         try:
             r = write_grant(repo, answers=dict(example, expires_at=_in_one_day()), plan=plan)
             check("write_grant accepts unattended.md's answers.json example",
