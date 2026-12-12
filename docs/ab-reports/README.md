@@ -22,6 +22,7 @@ Each report records how one branch changed the behaviour of the skills it touche
 
 ### factory-conductor
 
+- 2026-12-12 [spec/workflow-file](2026-12-12-spec-workflow-file.md): held, 0 improved of 66 rows, eval PASS 49/49 → PASS 51/51
 - 2026-12-04 [factory/the-model-free-benchmark-harness-full-verifier-briefs-and-planned-code-notes](2026-12-04-factory-the-model-free-benchmark-harness-full-verifier-briefs-and-planned-code-notes.md): improved, 1 improved of 66 rows, eval PASS 49/49 → PASS 49/49
 - 2026-12-03 [factory/replay-pin-and-plan-field-guardrails](2026-12-03-factory-replay-pin-and-plan-field-guardrails.md): improved, 1 improved of 65 rows, eval PASS 49/49 → PASS 49/49
 - 2026-12-03 [factory/ontology-chain-work](2026-12-03-factory-ontology-chain-work.md): improved, 1 improved of 64 rows, eval PASS 49/49 → PASS 49/49
@@ -68,6 +69,7 @@ Each report records how one branch changed the behaviour of the skills it touche
 
 ### ops-intake
 
+- 2026-12-12 [spec/workflow-file](2026-12-12-spec-workflow-file.md): held, 0 improved of 27 rows, eval PASS 22/22 → PASS 22/22
 - 2026-11-07 [factory/run5-base](2026-11-07-factory-run5-base.md): improved, 1 improved of 27 rows, eval PASS 22/22 → PASS 22/22
 - 2026-11-07 [factory/run4-base](2026-11-07-factory-run4-base.md): improved, 1 improved of 25 rows, eval PASS 22/22 → PASS 22/22
 - 2026-11-06 [factory/run2-base](2026-11-06-factory-run2-base.md): improved, 3 improved of 23 rows, eval PASS 22/22 → PASS 22/22
@@ -82,10 +84,12 @@ Each report records how one branch changed the behaviour of the skills it touche
 
 ### security-posture-audit
 
+- 2026-12-12 [spec/workflow-file](2026-12-12-spec-workflow-file.md): held, 0 improved of 3 rows, eval PASS 38/38 → PASS 38/38
 - 2026-11-07 [factory/run5-base](2026-11-07-factory-run5-base.md): improved, 1 improved of 3 rows, eval PASS 38/38 → PASS 38/38
 
 ### spec-first-planning
 
+- 2026-12-12 [spec/workflow-file](2026-12-12-spec-workflow-file.md): improved, 1 improved of 35 rows, eval PASS 96/96 → PASS 101/101
 - 2026-12-10 [bench/followup-218](2026-12-10-bench-followup-218.md): held, 0 improved of 34 rows, eval PASS 96/96 → PASS 96/96
 - 2026-12-09 [bench/skillopt-trigger](2026-12-09-bench-skillopt-trigger.md): improved, 1 improved of 34 rows, eval PASS 96/96 → PASS 96/96
 - 2026-12-08 [bench/conductor-handoff](2026-12-08-bench-conductor-handoff.md): improved, 2 improved of 33 rows, eval PASS 96/96 → PASS 96/96
@@ -104,6 +108,7 @@ Each report records how one branch changed the behaviour of the skills it touche
 
 ### test-safety-net
 
+- 2026-12-12 [spec/workflow-file](2026-12-12-spec-workflow-file.md): held, 0 improved of 96 rows, eval PASS 59/59 → PASS 59/59
 - 2026-11-07 [factory/run5-base](2026-11-07-factory-run5-base.md): improved, 2 improved of 96 rows, eval PASS 57/57 → PASS 59/59
 - 2026-11-06 [factory/run2-base](2026-11-06-factory-run2-base.md): held, 0 improved of 93 rows, eval PASS 57/57 → PASS 57/57
 
@@ -113,6 +118,7 @@ Each report records how one branch changed the behaviour of the skills it touche
 
 ### verification-skill-forge
 
+- 2026-12-12 [spec/workflow-file](2026-12-12-spec-workflow-file.md): held, 0 improved of 17 rows, eval PASS 31/31 → PASS 31/31
 - 2026-12-03 [factory/ontology-chain-work](2026-12-03-factory-ontology-chain-work.md): improved, 1 improved of 16 rows, eval PASS 31/31 → PASS 31/31
 - 2026-12-03 [factory/gate-plan-work](2026-12-03-factory-gate-plan-work.md): improved, 3 improved of 15 rows, eval PASS 26/26 → PASS 31/31
 - 2026-12-03 [factory/feedback-fixes-work](2026-12-03-factory-feedback-fixes-work.md): improved, 1 improved of 17 rows, eval PASS 31/31 → PASS 31/31
@@ -120,6 +126,7 @@ Each report records how one branch changed the behaviour of the skills it touche
 
 ### verifier-installer
 
+- 2026-12-12 [spec/workflow-file](2026-12-12-spec-workflow-file.md): held, 0 improved of 7 rows, eval PASS 32/32 → PASS 32/32
 - 2026-11-06 [factory/run2-base](2026-11-06-factory-run2-base.md): improved, 1 improved of 7 rows, eval PASS 32/32 → PASS 32/32
 
 ### world-model-ledger
@@ -128,6 +135,7 @@ Each report records how one branch changed the behaviour of the skills it touche
 
 ## All reports
 
+- 2026-12-12 [spec/workflow-file](2026-12-12-spec-workflow-file.md): `AB_RESULT: PASS`, 7 skill(s)
 - 2026-12-10 [bench/followup-218](2026-12-10-bench-followup-218.md): `AB_RESULT: PASS`, 2 skill(s)
 - 2026-12-09 [bench/skillopt-trigger](2026-12-09-bench-skillopt-trigger.md): `AB_RESULT: PASS`, 1 skill(s)
 - 2026-12-08 [bench/conductor-handoff](2026-12-08-bench-conductor-handoff.md): `AB_RESULT: PASS`, 1 skill(s)

@@ -11590,6 +11590,13 @@ M.INTAKE = os.path.join(HERE, "intake.py")
 M.PLANNING = os.path.join(SKILLS, "spec-first-planning", "assets")
 M.CONDUCTOR = os.path.join(SKILLS, "factory-conductor", "assets", "conductor.py")
 M.RELEASE_DIR = os.path.join(SKILLS, "release-conductor", "assets")
+if not os.path.isfile(os.path.join(M.PLANNING, "workflow.py")):
+    # a tree from before the workflow file: its write_grant runs no workflow checks, so
+    # the driver's workflow init and approve-commands steps have nothing to drive there
+    _planning = M.SquashEndToEnd.planning
+    def _no_workflow(self, tool, *argv, **kw):
+        return "" if tool == "workflow.py" else _planning(self, tool, *argv, **kw)
+    M.SquashEndToEnd.planning = _no_workflow
 out = {}
 for mode in ("url", "none"):
     t = M.SquashEndToEnd("test_a_squash_merge_of_the_runs_pr_resolves_with_no_resolve")
@@ -14124,6 +14131,10 @@ def launcher_gate_suites(tree):
     loop = re.search(r'(?ms)^BENCH_DIR="\$GATES/\.\./bench"\nfor suite in (.*?); do$', text)
     if loop:
         names += re.findall(r"\btest_\w+\.py\b", loop.group(1))
+    # later the list moved into a BENCH_SUITES variable that the loop iterates
+    listed = re.search(r'(?ms)^BENCH_DIR="\$GATES/\.\./bench"\nBENCH_SUITES="(.*?)"$', text)
+    if listed and re.search(r'(?m)^for suite in \$BENCH_SUITES; do$', text):
+        names += re.findall(r"\btest_\w+\.py\b", listed.group(1))
     return {"suites": sorted(set(names))}
 
 
@@ -14167,8 +14178,8 @@ def check_launcher(old, new):
             "bench.py has no collect command",
             since=SINCE_LAUNCHER)
     a, b = launcher_gate_suites(old), launcher_gate_suites(new)
-    la, lb = (len(set(m["suites"]) - {"test_splice_description.py", "test_elicit.py"})
-              for m in (a, b))
+    later = {"test_splice_description.py", "test_elicit.py", "test_check_frozen_plan.py"}
+    la, lb = (len(set(m["suites"]) - later) for m in (a, b))
     row("scripts (bench)", "bench suites that the gate self-test runs",
         la, lb,
         la == 1 and lb == 10 and "test_bench.py" in b["suites"]
@@ -14177,6 +14188,13 @@ def check_launcher(old, new):
         "`for suite in` list. The head runs test_bench.py and nine unit suites of the "
         "harness; the baseline runs only test_bench.py",
         since=SINCE_LAUNCHER)
+    row("scripts (bench)", "the gate self-test runs the check_frozen_plan.py suite",
+        "test_check_frozen_plan.py" in a["suites"], "test_check_frozen_plan.py" in b["suites"],
+        "test_check_frozen_plan.py" not in a["suites"]
+        and "test_check_frozen_plan.py" in b["suites"],
+        "scripts/gates/test_gates.sh BENCH_SUITES list. The head runs the suite of the "
+        "frozen-plan check that R16's bench freeze relies on; the baseline has no such suite",
+        since=SINCE_WORKFLOW)
     row("scripts (bench)", "the gate self-test runs the splice_description.py suite",
         "test_splice_description.py" in a["suites"], "test_splice_description.py" in b["suites"],
         "test_splice_description.py" not in a["suites"]
