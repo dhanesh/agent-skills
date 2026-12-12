@@ -392,6 +392,119 @@ def job_listing(root, commit, rail):
     return {"result": "ok", "files": sorted({f for f, i in passing})}
 
 
+# ---------------------------------------------------------------- finish old-tests (R3)
+
+# Test-shaped paths, as finish's protected rule names them (protected_tests_dryrun.py).
+TEST = re.compile(r"(^|/)(test_[^/]*\.py|[^/]*_test\.(py|go|js)|[^/]*\.test\.(js|mjs|cjs|ts)"
+                  r"|tests?/.*)$")
+
+
+def ids(clone, rail):
+    """(Counter of passing (file, id), files credited with an id, problem or None), reconciled
+    with the rail's own run like listing(), but a red run is judged id by id: its passing ids
+    are returned and problem is None, except "red" when no id ran (a module setup failed),
+    so a caller can count every id as lost."""
+    recs, h_count, h_ok, problem = records(clone, rail)
+    if problem:
+        return None, None, problem
+    rc, text = _run(clone, rail)
+    if rc is None:
+        return None, None, "timeout"
+    s = rail_summary(text)
+    ran = sum(1 for f, i, o in recs if i is not None and o in ("pass", "fail", "error", "xfail"))
+    red = any(o in ("fail", "error") for f, i, o in recs)
+    if ran == 0 and not red:
+        return None, None, "zero-tests"
+    if len(s) != 1 or s[0] != h_count or h_ok != (rc == 0):
+        return None, None, "unmapped harness %s/%s rail %s exit %s" % (h_count, h_ok, s, rc)
+    passing = collections.Counter((f, i) for f, i, o in recs if o == "pass" and i is not None)
+    credited = {f for f, i, o in recs if i is not None}
+    if red and not passing:
+        return passing, credited, "red"
+    return passing, credited, None
+
+
+def product_named(path, where, credited):
+    """An uncredited test-pattern file that a [where:] entry names exactly (a file, never a
+    folder) and that sits under no test/tests folder: a product module such as
+    test_utils.py, which is not an old test file."""
+    return (path in where and path not in credited
+            and not ({"test", "tests"} & set(path.split("/")[:-1])))
+
+
+def tracked_at(root, commit):
+    p = subprocess.run(["git", "-C", root, "ls-tree", "-r", "--name-only", commit],
+                       capture_output=True, text=True, check=True)
+    return {x for x in p.stdout.split("\n") if x}
+
+
+def old_tests(root, grant, head, rails, changes_tests, where):
+    """finish's old-tests run (R3). A clean clone of the head; every file the head has and
+    grant_commit lacks that is test-shaped or that a head listing credits is removed (unless
+    product_named), and every old test file is checked out from grant_commit, except the
+    files [changes-tests:] names. Every id that passed at grant_commit must pass there.
+    Returns {"result": "ok" | "tests-lost <file::id>,..." | <problem>, "old_files": [...]}.
+    The old test files: every file a grant listing of any rail credits with an id, plus every
+    test-shaped file tracked at grant_commit, except product_named ones. The head listing
+    runs in its own clone: run in the overlay tree it would leave bytecode caches that a
+    same-size grant file checked out in the same second is then read from."""
+    key = hashlib.sha256(json.dumps([grant, head, rails, changes_tests, where]).encode()
+                         ).hexdigest()[:12]
+    clones = []
+
+    def clone(tag, commit):
+        clones.append(clean_clone(root, commit, "ot-%s-%s" % (tag, key)))
+        return clones[-1]
+
+    try:
+        g = clone("g", grant)
+        before, credited = [], set()
+        for rail in rails:
+            passing, files, problem = ids(g, rail)
+            if problem:
+                return {"result": problem}
+            recs, _, ok, _ = records(g, rail)
+            if not ok:
+                return {"result": "red at grant_commit"}
+            before.append(passing)
+            credited |= files
+        tracked_g = tracked_at(root, grant)
+        old = sorted(p for p in tracked_g | credited if p in tracked_g and (
+            p in credited or (TEST.search(p) and not product_named(p, where, credited))))
+        hl = clone("h", head)
+        head_credited = set()
+        for rail in rails:
+            recs, _, _, _ = records(hl, rail)
+            head_credited |= {f for f, i, o in recs or [] if i is not None and f}
+        t = clone("t", head)
+        for p in sorted(tracked_at(root, head) - tracked_g):
+            if (TEST.search(p) or p in head_credited) and not product_named(
+                    p, where, head_credited):
+                os.remove(os.path.join(t, p))
+        keep = [p for p in old if p not in changes_tests]
+        if keep:
+            subprocess.run(["git", "-C", t, "checkout", "-q", grant, "--"] + keep, check=True,
+                           capture_output=True)
+        lost = []
+        for rail, base in zip(rails, before):
+            after, _, problem = ids(t, rail)
+            if problem == "red":
+                after = collections.Counter()   # an old module setup failed: its ids are lost
+            elif problem:
+                return {"result": problem, "old_files": old}
+            base = collections.Counter({k: v for k, v in base.items()
+                                        if k[0] not in changes_tests})
+            lost += sorted("%s::%s" % k for k in (base - after).elements())
+        return {"result": "tests-lost " + ",".join(lost) if lost else "ok", "old_files": old}
+    finally:
+        for c in clones:
+            shutil.rmtree(c, ignore_errors=True)
+
+
+def job_old_tests(root, grant, head, rails, changes_tests, where):
+    return old_tests(root, grant, head, rails, changes_tests, where)
+
+
 GATE_CAP = 600          # factory-conductor's VERIFY_TIMEOUT
 GATE_WARNS = (re.compile(r"WARN: \S+ .+ took [\d.]+ s, over 80% of the [\d.]+ s cap"),
               re.compile(r"WARN: \S+ .+ not timed: it uses a \{skill_dir\} placeholder"))
@@ -474,6 +587,10 @@ def main(argv):
         return 0
     if len(argv) == 5 and argv[0] == "job" and argv[1] == "listing":
         print(json.dumps(job_listing(argv[2], argv[3], json.loads(argv[4]))))
+        return 0
+    if len(argv) == 8 and argv[0] == "job" and argv[1] == "old-tests":
+        print(json.dumps(job_old_tests(argv[2], argv[3], argv[4], json.loads(argv[5]),
+                                       json.loads(argv[6]), json.loads(argv[7]))))
         return 0
     print("usage: workflow_runs.py job rail|listing <root> <commit> <argv json>", file=sys.stderr)
     return 2

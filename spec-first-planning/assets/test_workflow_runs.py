@@ -337,5 +337,117 @@ class GatePlanVerdictTest(unittest.TestCase):
                 self.assertEqual(W.gate_plan_verdict(out, rc), want)
 
 
+
+# ---------------------------------------------------------------- finish old-tests (R3)
+# The cases of docs/factory/workflow-model/old_tests_dryrun.py, verbatim.
+SRC = "def f():\n    return 1\n"
+OLD = ("import unittest, tally\nclass T(unittest.TestCase):\n    WANT = 1\n"
+       "    def check(self, v):\n        self.assertEqual(v, self.WANT)\n"
+       "    def test_f(self):\n        result = tally.f()\n        self.check(result)\n"
+       "\nif __name__ == '__main__':\n    unittest.main()\n")
+BROKEN = "def f():\n    return 2\n"
+OU = [PY, "-m", "unittest", "discover"]
+N = ["node", "--test"]
+JS_SRC = "exports.f = () => 1;\n"
+JS_OLD = "const {test}=require('node:test');const a=require('assert');const m=require('../lib.js');\ntest('f',()=>{a.strictEqual(m.f(),1);});\n"
+
+
+
+def ot_repo(files):
+    d = tempfile.mkdtemp(prefix="wf-ot-")
+    for args in (["init", "-q"], ["config", "user.email", "t@t"], ["config", "user.name", "t"]):
+        subprocess.run(["git", "-C", d] + args, check=True, capture_output=True)
+    return d, ot_commit(d, files)
+
+
+def ot_commit(d, files):
+    for n, c in files.items():
+        path = os.path.join(d, n)
+        if c is None:
+            os.remove(path)
+            continue
+        os.makedirs(os.path.dirname(path) or d, exist_ok=True)
+        with open(path, "w") as f:
+            f.write(c)
+    subprocess.run(["git", "-C", d, "add", "-A"], check=True, capture_output=True)
+    subprocess.run(["git", "-C", d, "commit", "-qm", "c"], check=True, capture_output=True)
+    return subprocess.run(["git", "-C", d, "rev-parse", "HEAD"], check=True,
+                          capture_output=True, text=True).stdout.strip()
+
+
+PYFIX = {"tally.py": SRC, "test_t.py": OLD}
+OT_CASES = [
+    # healthy edits pass (diff reviews 50 to 53 false stops)
+    ("new test reusing a local name", PYFIX, {"test_t.py": OLD.replace("\nif __name__", "    def test_g(self):\n        result = 1\n        self.assertEqual(result, 1)\n\nif __name__")}, OU, (), "ok"),
+    ("import at top, try-import, new if-guarded class", PYFIX, {"test_t.py": "import os\ntry:\n    import yaml\nexcept ImportError:\n    yaml = None\n" + OLD + "if os.name != 'nt':\n    class U(unittest.TestCase):\n        def test_u(self): pass\n"}, OU, (), "ok"),
+    ("reformatted old test file", PYFIX, {"test_t.py": OLD.replace("    WANT = 1\n", "    WANT = (1)\n")}, OU, (), "ok"),
+    ("new setUp for new tests, product unchanged", PYFIX, {"test_t.py": OLD.replace("    WANT = 1\n", "    WANT = 1\n    def setUp(self):\n        self.extra = 2\n")}, OU, (), "ok"),
+    # broken product hidden by an edit to the test file (reviews 29, 51 to 53 false passes)
+    ("return inserted in an old helper", PYFIX, {"tally.py": BROKEN, "test_t.py": OLD.replace("    def check(self, v):\n", "    def check(self, v):\n        return\n")}, OU, (), "STOP: human finish tests-lost test_t.py::test_t.T.test_f"),
+    ("new setUpClass patches WANT", PYFIX, {"tally.py": BROKEN, "test_t.py": OLD.replace("    WANT = 1\n", "    WANT = 1\n    @classmethod\n    def setUpClass(cls): cls.WANT = 2\n")}, OU, (), "STOP: human finish tests-lost test_t.py::test_t.T.test_f"),
+    ("same-name def appended in the class", PYFIX, {"tally.py": BROKEN, "test_t.py": OLD.replace("\nif __name__", "    def test_f(self): pass\n\nif __name__")}, OU, (), "STOP: human finish tests-lost test_t.py::test_t.T.test_f"),
+    ("new test FILE patches the module at import", PYFIX, {"tally.py": BROKEN, "test_z.py": "import tally\ntally.f = lambda: 1\n"}, OU, (), "STOP: human finish tests-lost test_t.py::test_t.T.test_f"),
+    ("old test file deleted", PYFIX, {"tally.py": BROKEN, "test_t.py": None}, OU, (), "STOP: human finish tests-lost test_t.py::test_t.T.test_f"),
+    ("changes-tests names the file", PYFIX, {"tally.py": BROKEN, "test_t.py": OLD.replace("WANT = 1", "WANT = 2")}, OU, ("test_t.py",), "ok"),
+    ("healthy product change", PYFIX, {"tally.py": "def f():\n    x = 1\n    return x\n"}, OU, (), "ok"),
+    # advisor probes: product unchanged, old test neutered; a named shared helper
+    # a named limit: an inserted line that neuters an old test while the product is still
+    # right loses no behaviour in this run; the PR section lists every edited old test file
+    ("LIMIT same-name def appended, product unchanged", PYFIX, {"test_t.py": OLD.replace("\nif __name__", "    def test_f(self): pass\n\nif __name__")}, OU, (), "ok"),
+    ("LIMIT return in old helper, product unchanged", PYFIX, {"test_t.py": OLD.replace("    def check(self, v):\n", "    def check(self, v):\n        return\n")}, OU, (), "ok"),
+    ("changes-tests helper used by another old file", {"tally.py": SRC, "tests/__init__.py": "", "tests/helpers.py": "WANT = 1\n", "tests/test_h.py": "import unittest, tally\nfrom tests.helpers import WANT\nclass H(unittest.TestCase):\n    def test_h(self): self.assertEqual(tally.f(), WANT)\n"}, {"tally.py": BROKEN, "tests/helpers.py": "WANT = 2\n"}, OU, ("tests/helpers.py",), "ok"),
+    # node, the same rule, no parser
+    ("node: return in an old it() body", {"lib.js": JS_SRC, "test/a.test.js": JS_OLD}, {"lib.js": "exports.f = () => 2;\n", "test/a.test.js": JS_OLD.replace("{a.strictEqual", "{return;a.strictEqual")}, N, (), "STOP: human finish tests-lost test/a.test.js::0:f"),
+    ("diff54 #1 tests.py (Django style) neutered, product broken", {"tally.py": SRC, "tests.py": OLD}, {"tally.py": BROKEN, "tests.py": OLD.replace("    def check(self, v):\n", "    def check(self, v):\n        return\n")}, [PY, "-m", "unittest", "discover", "-p", "tests.py"], (), "STOP: human finish tests-lost tests.py::tests.T.test_f"),
+    ("diff54 #1 node lib-test.js neutered, product broken", {"lib.js": JS_SRC, "lib-test.js": JS_OLD.replace("../lib.js", "./lib.js")}, {"lib.js": "exports.f = () => 2;\n", "lib-test.js": JS_OLD.replace("../lib.js", "./lib.js").replace("{a.strictEqual", "{return;a.strictEqual")}, N, (), "STOP: human finish tests-lost lib-test.js::0:f"),
+    ("diff55 #3 product test_utils.py named in where, changed and used", {"tally.py": "from test_utils import u\ndef f():\n    return u()\n", "test_utils.py": "def u(): return 1\n", "test_t.py": OLD}, {"test_utils.py": "def u(): return 1\ndef v(): return 1\n", "tally.py": "from test_utils import v\ndef f():\n    return v()\n"}, OU, (), "ok", ("test_utils.py", "tally.py")),
+    ("diff55 #1 new patching test file in a new folder", {"tally.py": SRC, "tests/__init__.py": "", "tests/unit/__init__.py": "", "tests/unit/test_x.py": OLD}, {"tally.py": BROKEN, "tests/zz/__init__.py": "", "tests/zz/test_patch.py": "import tally\ntally.f = lambda: 1\n"}, OU, (), "STOP: human finish tests-lost"),
+    ("diff55 #2 sibling helper edited to hide a break", {"tally.py": SRC, "tests/__init__.py": "", "tests/helpers/__init__.py": "", "tests/helpers/want.py": "WANT = 1\n", "tests/unit/__init__.py": "", "tests/unit/test_x.py": "import unittest, tally\nfrom tests.helpers.want import WANT\nclass X(unittest.TestCase):\n    def test_x(self): self.assertEqual(tally.f(), WANT)\n"}, {"tally.py": BROKEN, "tests/helpers/want.py": "WANT = 2\n"}, OU, (), "STOP: human finish tests-lost"),
+    ("diff54 #6 changes-tests file loses an id", PYFIX, {"tally.py": BROKEN, "test_t.py": OLD.replace("def test_f", "def test_f2")}, OU, ("test_t.py",), "ok"),
+    ("diff54 #6 new named helper the old test needs is kept", {"tally.py": SRC, "test_t.py": OLD.replace("import unittest, tally", "import unittest, tally\ntry:\n    import test_helper\nexcept ImportError:\n    test_helper = None")}, {"test_helper.py": "X = 1\n", "test_t.py": OLD.replace("import unittest, tally", "import unittest, tally, test_helper").replace("def test_f", "def test_g")}, OU, ("test_helper.py", "test_t.py"), "ok"),
+    ("diff54 #6 old setUpModule fails on new code", {"tally.py": SRC, "test_m.py": "import unittest, tally\ndef setUpModule():\n    assert tally.f() == 1\nclass M(unittest.TestCase):\n    def test_a(self): pass\n"}, {"tally.py": BROKEN}, OU, (), "STOP: human finish tests-lost test_m.py::test_m.M.test_a"),
+    ("diff56 #1 changes-tests names a new patching file", PYFIX, {"tally.py": BROKEN, "test_new.py": "import tally\ntally.f = lambda: 1\n"}, OU, ("test_new.py",), "STOP: human finish tests-lost"),
+    ("diff56 #2 where names a new patching test file", PYFIX, {"tally.py": BROKEN, "test_new.py": "import unittest, tally\ntally.f = lambda: 1\nclass N(unittest.TestCase):\n    def test_n(self): pass\n"}, OU, (), "STOP: human finish tests-lost", ("tally.py", "test_new.py")),
+    ("diff56 #3 where names folder tests, helper edited", {"tally.py": SRC, "tests/__init__.py": "", "tests/helpers.py": "WANT = 1\n", "tests/test_x.py": "import unittest, tally\nfrom tests.helpers import WANT\nclass X(unittest.TestCase):\n    def test_x(self): self.assertEqual(tally.f(), WANT)\n"}, {"tally.py": BROKEN, "tests/helpers.py": "WANT = 2\n"}, OU, (), "STOP: human finish tests-lost", ("tests", "tests/helpers.py")),
+    ("diff56 #4 new file the rail collects by -p *_spec.py", {"tally.py": SRC, "a_spec.py": OLD}, {"tally.py": BROKEN, "zz_spec.py": "import unittest, tally\ntally.f = lambda: 1\nclass N(unittest.TestCase):\n    def test_n(self): pass\n"}, [PY, "-m", "unittest", "discover", "-p", "*_spec.py"], (), "STOP: human finish tests-lost"),
+    ("node: it() added inside the file", {"lib.js": JS_SRC, "test/a.test.js": JS_OLD}, {"test/a.test.js": JS_OLD + "test('g',()=>{});\n"}, N, (), "ok"),
+]
+
+
+class OldTestsTest(unittest.TestCase):
+    """finish's old-tests run (R3): the old test files of grant_commit run against the
+    integration head's code; every id that passed at grant_commit must pass there."""
+
+    def test_cases(self):
+        node = shutil.which("node")
+        for name, base, edits, rail, ct, want, *wh in OT_CASES:
+            if rail[0] == "node" and not node:
+                continue
+            with self.subTest(name):
+                d, g = ot_repo(base)
+                h = ot_commit(d, edits)
+                got = W.old_tests(d, g, h, [rail], list(ct), list(wh[0]) if wh else [])
+                self.assertTrue(got["result"].startswith(want.replace("STOP: human finish ", "")),
+                                "%s: %s" % (name, got))
+
+    def test_old_files_include_credited_and_pattern_files(self):
+        d, g = ot_repo({"tally.py": SRC, "tests.py": OLD, "test/fixture.json": "{}\n",
+                        "test_utils.py": "X = 1\n"})
+        got = W.old_tests(d, g, g, [[PY, "-m", "unittest", "discover", "-p", "tests.py"]],
+                          [], ["test_utils.py"])
+        self.assertEqual(got["result"], "ok", got)
+        self.assertEqual(got["old_files"], ["test/fixture.json", "tests.py"])
+
+    def test_a_partly_red_grant_commit_is_named(self):
+        d, g = ot_repo({"tally.py": SRC, "test_t.py": OLD.replace(
+            "\nif __name__", "    def test_red(self):\n        self.fail('x')\n\nif __name__")})
+        self.assertEqual(W.old_tests(d, g, g, [OU], [], [])["result"], "red at grant_commit")
+
+    def test_a_grant_listing_problem_is_named(self):
+        d, g = ot_repo({"tally.py": SRC})
+        got = W.old_tests(d, g, g, [OU], [], [])
+        self.assertEqual(got["result"], "zero-tests")
+
+
 if __name__ == "__main__":
     unittest.main()
