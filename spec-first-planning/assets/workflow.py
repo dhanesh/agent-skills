@@ -1195,8 +1195,9 @@ def rank_at(root, commit, stack):
         shutil.rmtree(clone, ignore_errors=True)
     if p is None:
         return None, "timeout rank_risk.py"
-    if p.returncode == 2:
-        return None, "ambiguous-stack"
+    if p.returncode == 2:                # --stack is always given: never an ambiguous stack
+        why = (p.stderr or "").strip().split("\n")[0] or "no message"
+        return None, "rank_risk exit=2 %s" % why
     try:
         return json.loads(p.stdout), None
     except ValueError:

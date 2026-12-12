@@ -4383,6 +4383,17 @@ def _plan_form(runs, steps):
     return out
 
 
+def _grant_waivers(grant_path):
+    """The grant's workflow_waivers (spec-first-planning's workflow.py R19): the waivers a
+    human's yes covered. [] when the grant has none or cannot be read."""
+    try:
+        with open(grant_path, encoding="utf-8") as f:
+            w = json.load(f)["predicate"]["payload"].get("workflow_waivers")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return []
+    return [r for r in w if isinstance(r, dict)] if isinstance(w, list) else []
+
+
 def run_result_payload(st, plan_doc=None, integration=None):
     """The run-result/v1 payload for a run. `log_sha256` and `log_bytes` are None here:
     finish sets them once the `finish` event is the log's last line. `integration` is
@@ -4423,6 +4434,7 @@ def run_result_payload(st, plan_doc=None, integration=None):
         stopped = {k: s[k] for k in ("reason", "at", "detail", "task", "previous") if k in s}
     grant_path = os.path.join(st.root, *_grant_rel(st).split("/")) if st.grant_id else None
     assured = assurance(st, plan_doc, integration)
+    waivers = _grant_waivers(grant_path) if grant_path and os.path.isfile(grant_path) else []
     return {
         "run_id": st.run_id,
         "plan": {"id": (pred or {}).get("id"), "path": plan_subject(st),
@@ -4439,7 +4451,8 @@ def run_result_payload(st, plan_doc=None, integration=None):
         "tasks": tasks, "leftover_worktrees": _leftover_worktrees(st),
         "evidence_gate": bool(st.verification), "trail": trail(st)["units"],
         **({"usage": usage_summary(st)} if _enforced(st) or st.usage else {}),
-        **({"assurance": assured} if assured is not None else {})}
+        **({"assurance": assured} if assured is not None else {}),
+        **({"workflow_waivers": waivers} if waivers else {})}
 
 
 def _run_result_assertions(st, plan_doc, integration=None):
@@ -4764,6 +4777,16 @@ def pr_body(payload, envelope_rel):
         lines += ["", "Integration: every proven task's verify commands re-ran on the merged "
                   "run branch %s: %s." % (code((integ.get("head") or "")[:12]),
                                           "passed" if integ.get("passed") else "failed")]
+    waivers = payload.get("workflow_waivers") or []
+    if waivers:
+        lines += ["", "### Waivers (%d)" % len(waivers),
+                  "A human waived these workflow steps before the grant; the run did not "
+                  "prove what they would have checked."]
+        for w in waivers:
+            units = w.get("units") or []
+            lines.append("- %s by %s: %s%s" % (
+                code(w.get("step")), code(w.get("by")), code(w.get("reason")),
+                " (units %s)" % ", ".join(code(u) for u in units) if units else ""))
     lines += ["", "### Budget",
               "Dispatches: %d; budget: %s." % (payload["dispatches"],
                                                code(json.dumps(payload["budget"],

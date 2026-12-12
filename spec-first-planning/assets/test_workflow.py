@@ -2420,6 +2420,54 @@ class PrSectionWaiverTest(unittest.TestCase):
         self.assertIn("No test command was proven", after)
 
 
+class LintKeyTest(unittest.TestCase):
+    """R11: a checker is keyed by tool and line prefix, so forge's `LINT_RESULT: PASS` on
+    the verify skill never satisfies the spec lint step."""
+
+    def test_a_forge_pass_does_not_satisfy_a_failing_spec_lint(self):
+        sys.path.insert(0, HERE)
+        import workflow_testkit as K
+        r = K.ready_repo()
+        root = r["root"]
+        forge = os.path.join(SKILLS, "verification-skill-forge", "assets", "forge.py")
+        p = subprocess.run([sys.executable, forge, "lint",
+                            os.path.join(root, ".claude", "skills", "verify-notes")],
+                           capture_output=True, text=True)
+        self.assertIn("LINT_RESULT: PASS", p.stdout)          # forge passes in this repo
+        spec = os.path.join(root, r["spec"])
+        with open(spec) as f:
+            text = f.read()
+        with open(spec, "w") as f:
+            f.write(re.sub(r"\n## Non-goals\n.*?(?=\n## )", "\n", text, flags=re.S))
+        git(root, "commit", "-qam", "spec loses its non-goals")
+        code, out, err = run(root, "next", "--feature", "x")
+        self.assertTrue(out.startswith("NEXT: lint spec-first-planning fix every FAIL line"),
+                        out + err)
+
+
+class RankRiskExitTest(unittest.TestCase):
+    """R3 safety-net: rank_risk.py exit 2 stops with its own first stderr line. workflow.py
+    always passes --stack, so the exit is never an ambiguous stack."""
+
+    def test_exit_2_names_rank_risk_and_its_reason(self):
+        sys.path.insert(0, HERE)
+        import workflow as W
+        root = tempfile.mkdtemp()
+        subprocess.run(["git", "init", "-q", "-b", "main", root], check=True)
+        subprocess.run(["git", "-C", root, "-c", "user.name=t", "-c", "user.email=t@x.invalid",
+                        "commit", "-q", "--allow-empty", "-m", "b"], check=True)
+        head = subprocess.run(["git", "-C", root, "rev-parse", "HEAD"], capture_output=True,
+                              text=True, check=True).stdout.strip()
+        saved = W.run_tool
+        W.run_tool = lambda argv, cwd: subprocess.CompletedProcess(
+            argv, 2, "", "error: not a directory: /x\nmore\n")
+        try:
+            self.assertEqual(W.rank_at(root, head, "python"),
+                             (None, "rank_risk exit=2 error: not a directory: /x"))
+        finally:
+            W.run_tool = saved
+
+
 class StdinClosedTest(unittest.TestCase):
     """R11: every checker and tool run that workflow.py, its runner or write_grant.py starts
     has stdin closed, so a command that reads stdin gets EOF and never hangs."""
