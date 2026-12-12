@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -2348,6 +2349,41 @@ class RetargetMergeTest(unittest.TestCase):
                 code, line = self.next()
                 self.assertEqual((code, line.split(" (")[0]), want, line)
 
+    def test_merged_off_default_and_its_remedy(self):
+        old_feat = git(self.root, "rev-parse", "feat")
+        squash = git(self.root, "-c", "user.name=t", "-c", "user.email=t@t", "commit-tree",
+                     self.head + "^{tree}", "-p", "feat", "-m", "squash of the run PR")
+        git(self.root, "update-ref", "refs/heads/feat", squash)
+        git(self.root, "push", "-q", "origin", "feat")
+        self.K.set_pr(self.r, 1, state="MERGED", base="feat", headRefOid=self.head,
+                      mergeCommit={"oid": squash})
+        self.assertTrue(self.next()[1].startswith("STOP: human merged-off-default"))
+        p = self.K.gh(self.r, "pr", "create", "--head", "feat", "--base", "main",
+                      "--title", "remedy", "--body", "b")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.K.set_pr(self.r, 2, state="MERGED", headRefOid=old_feat, mergeCommit={"oid": "r"})
+        self.assertTrue(self.next()[1].startswith("STOP: human merged-off-default"))  # lacks it
+        self.K.set_pr(self.r, 2, headRefOid=squash)
+        self.assertEqual(self.next(), (0, "DONE"))
+        git(self.root, "checkout", "-q", "main")
+        self.assertEqual(self.next(), (0, "DONE"))
+
+    def test_an_inline_gh_timeout_waits_three_times_then_stops(self):
+        slow = os.path.join(self.root, ".git", "slow-gh")
+        os.makedirs(slow)
+        with open(os.path.join(slow, "gh"), "w") as f:
+            f.write("#!/bin/sh\nsleep 5\n")
+        os.chmod(os.path.join(slow, "gh"), 0o755)
+        env = dict(ENV, **self.K.conductor_env(self.r))
+        env.update(WORKFLOW_INLINE_TIMEOUT_S="0.3", PATH=slow + os.pathsep + env["PATH"])
+        lines = [run(self.root, "next", "--feature", "x", env=env)[1].strip() for _ in range(5)]
+        argv = "gh pr view 1 --json number,state,baseRefName,body,headRefOid,mergeCommit"
+        self.assertEqual(lines[:3], ["WAIT: retarget %s pid=none" % argv] * 3, lines)
+        self.assertEqual(lines[3:], ["STOP: human retarget timeout %s" % argv] * 2, lines)
+        self.assertTrue(self.next()[1].startswith("NEXT: retarget gh pr edit"))   # a success
+        lines = [run(self.root, "next", "--feature", "x", env=env)[1].strip() for _ in range(1)]
+        self.assertEqual(lines, ["WAIT: retarget %s pid=none" % argv])      # count was reset
+
     def test_a_human_back_on_main(self):
         self.retarget()
         git(self.root, "checkout", "-q", "main")
@@ -2428,9 +2464,45 @@ class NoCommitsTest(unittest.TestCase):
         lines = p.stdout.strip().splitlines()
         self.assertEqual(lines[-2:], ["STOP: no_ready_tasks", "NEXT: run workflow.py next"],
                          p.stdout)
+        # an old workflow file for another plan does not claim this run
+        path = os.path.join(self.root, ".skill-contract", "workflow", "x", "workflow.json")
+        with open(path) as f:
+            wf = json.load(f)
+        wf["identity"].update(plan_envelope="task-plan-v1-19990101T000000Z-000000", run_id=None)
+        os.makedirs(os.path.join(self.root, ".skill-contract", "workflow", "old"))
+        with open(os.path.join(self.root, ".skill-contract", "workflow", "old",
+                               "workflow.json"), "w") as f:
+            json.dump(wf, f)
+        shutil.rmtree(os.path.join(self.root, ".skill-contract", "workflow", "x"))
+        p = self.K.conductor(self.r, "next")
+        self.assertEqual(p.stdout.strip().splitlines()[-1], "STOP: no_ready_tasks", p.stdout)
         shutil.rmtree(os.path.join(self.root, ".skill-contract", "workflow"))
         p = self.K.conductor(self.r, "next")
         self.assertEqual(p.stdout.strip().splitlines()[-1], "STOP: no_ready_tasks", p.stdout)
+
+    def test_a_revoked_grant_runs_no_rerun(self):
+        subprocess.run([sys.executable, os.path.join(HERE, "contract_check.py"),
+                        "revoke-grant", "--root", self.root], check=True, capture_output=True)
+        code, line = self.next()
+        self.assertEqual(code, 3, line)
+        self.assertTrue(line.startswith("STOP: human grant-lapsed (renew with write_grant.py "
+                                        "--renew "), line)
+        with open(os.path.join(self.root, ".skill-contract", "workflow", "x",
+                               "workflow.json")) as f:
+            obs = json.load(f)["observations"]
+        self.assertFalse(obs.get("no_commits"), obs)     # no re-run was started
+
+    def test_a_rerun_longer_than_the_wait_gives_wait_then_finish(self):
+        env = dict(ENV, **self.K.conductor_env(self.r))
+        env["WORKFLOW_WAIT_S"] = "0"
+        code, out, err = run(self.root, "next", "--feature", "x", env=env)
+        self.assertTrue(out.startswith("WAIT: conductor no-commits T1 "), out)
+        for _ in range(120):
+            code, out, err = run(self.root, "next", "--feature", "x", env=env)
+            if not out.startswith("WAIT:"):
+                break
+            time.sleep(0.5)
+        self.assertTrue(out.startswith("NEXT: finish factory-conductor finish"), out)
 
     def test_a_passing_rerun_reaches_finish(self):
         code, line = self.next()
@@ -2466,10 +2538,69 @@ class NoCommitsTest(unittest.TestCase):
         self.K.conductor(self.r, "finish")        # integrates the later head
         self.assertEqual(self.next(), (3, "STOP: human integration-incomplete T1 no-commits"))
 
+    def test_a_stored_pass_still_gives_done_after_the_merge_deletes_the_branches(self):
+        self.assertTrue(self.next()[1].startswith("NEXT: finish"))
+        self.K.conductor(self.r, "finish")
+        code, line = self.next()
+        self.assertTrue(line.startswith("NEXT: retarget gh pr edit 1"), line)
+        argv = shlex.split(line[len("NEXT: retarget "):].split(", then")[0])
+        self.assertEqual(self.K.gh(self.r, *argv[1:]).returncode, 0)
+        head = self.state()["finished"]["integration"]["head"]
+        self.K.set_pr(self.r, 1, state="MERGED", headRefOid=head, mergeCommit={"oid": "m"})
+        git(self.root, "checkout", "-q", "main")
+        git(self.root, "branch", "-D", "factory/x", "feat")
+        self.assertEqual(self.next(), (0, "DONE"))
+
     def test_finish_without_a_rerun_stops(self):
         self.K.conductor(self.r, "finish")
         code, line = self.next()
         self.assertEqual((code, line), (3, "STOP: human integration-incomplete T1 no-commits"))
+
+
+
+class PrSectionTest(unittest.TestCase):
+    """R3, S4: the retargeted PR body's how-to-run section lists the rail, every human
+    record (each in a code span: a bare @name in a PR body notifies an account), the old
+    test files the run edited, and the units a test names but no test was seen to run."""
+
+    def test_the_section_lists_records_edited_tests_and_named_units(self):
+        sys.path.insert(0, HERE)
+        import workflow_testkit as K
+
+        def edit(wt, tid):
+            with open(os.path.join(wt, "test_tally.py"), "a") as f:
+                f.write("\n    def test_g(self):\n        self.assertEqual(tally.f(2), 3)\n")
+            with open(os.path.join(wt, "tally.py")) as f:
+                text = f.read()
+            with open(os.path.join(wt, "tally.py"), "w") as f:
+                f.write(text.replace("def f(x):\n", "def f(x):\n    x = int(x)\n", 1))
+        r = K.finished_repo(edit=edit, files={
+            "other.py": "def h(x):\n    return x\n",
+            "test_other.py": ("import unittest\nimport other\n\n\nclass O(unittest.TestCase):\n"
+                              "    def test_h(self):\n        self.assertEqual(other.h(1), 1)\n")})
+        path = os.path.join(r["root"], ".skill-contract", "workflow", "x", "workflow.json")
+        with open(path) as f:
+            wf = json.load(f)
+        wf["human_records"].append({"kind": "approve-commands", "by": "alice",
+                                    "commands": ["npm test @scope/pkg"], "at": "x"})
+        with open(path, "w") as f:
+            json.dump(wf, f)
+        code, out, err = run(r["root"], "next", "--feature", "x",
+                             env=dict(ENV, **K.conductor_env(r)))
+        self.assertTrue(out.startswith("NEXT: retarget gh pr edit 1"), out)
+        body = shlex.split(out[len("NEXT: retarget "):].split(", then")[0])[-1]
+        with open(body) as f:
+            text = f.read()
+        section = text[text.index("<!-- workflow: how to run -->"):]
+        self.assertIn("- `approve-commands` by `alice`: `{", section)
+        import re as _re
+        self.assertNotIn("@", _re.sub(r"`[^`\n]*`", "", section))   # every @ is in a span
+        self.assertIn("@scope/pkg", section)
+        old = section[section.index("### Old test files the run edited"):]
+        self.assertEqual(old.split("\n")[1], "- test_tally.py")
+        named = section[section.index("### Units a test names"):]
+        self.assertIn("- tally.py::f", named.split("\n\n")[0])
+        self.assertNotIn("other.py::h", named.split("\n\n")[0])   # covered, but out of scope
 
 
 if __name__ == "__main__":

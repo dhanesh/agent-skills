@@ -15,8 +15,9 @@ Commands:
   `head`, `title` and `body` to the log and prints the PR URL
   `https://github.invalid/bench/work/pull/<n>`, where n is the record's line number.
 - `gh pr list [--head <h>] [--base <b>] [--state <s>] [--limit <n>] [--json <fields>]`
-  prints one line per record, newest first: `<n>\\t<title>\\t<head>\\tOPEN`. With
-  `--json`, it prints a JSON list of objects with the named fields.
+  prints one line per record whose state matches `--state` (default open; `all` lists
+  every record), newest first: `<n>\\t<title>\\t<head>\\t<state>`. With `--json`, it
+  prints a JSON list of objects with the named fields.
 - `gh pr view [<number> | <url> | <branch>] [--json <fields>]` prints one record: the
   given one, or else the newest record whose head is the current branch. A miss prints
   gh's own phrase, `no pull requests found for branch "<branch>"`, in the shim's line.
@@ -208,8 +209,9 @@ def pr_list(argv):
         "--state": "state", "-s": "state", "--limit": "limit", "-L": "limit",
         "--json": "json"})
     records = read_log(cmd)
-    if opts.get("state", "open") not in ("open", "all"):
-        records = []
+    want = opts.get("state", "open")
+    if want != "all":
+        records = [r for r in records if r.get("state", "OPEN") == want.upper()]
     records = [r for r in records
                if opts.get("head") in (None, r.get("head"))
                and opts.get("base") in (None, r.get("base"))]
@@ -225,7 +227,8 @@ def pr_list(argv):
         print(json.dumps([as_json(r, fields) for r in records], indent=2))
         return
     for r in records:
-        print("%d\t%s\t%s\tOPEN" % (r["number"], r.get("title", ""), r.get("head", "")))
+        print("%d\t%s\t%s\t%s" % (r["number"], r.get("title", ""), r.get("head", ""),
+                                   r.get("state", "OPEN")))
 
 
 def pr_view(argv):

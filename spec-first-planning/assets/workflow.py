@@ -1609,7 +1609,15 @@ def no_commits_line(ctx, run):
         if entry.get("head") == head and entry.get("result") == "ok":
             continue
         if entry.get("head") == head and entry.get("result"):
-            return "STOP: human integration-incomplete %s no-commits %s" % (tid, entry["result"])
+            return ("STOP: human integration-incomplete %s no-commits %s (remedy: a new plan "
+                    "through workflow.py restart-run --by <name>)" % (tid, entry["result"]))
+        # the re-run executes the plan's commands: only under a live grant, like the
+        # conductor's own verify (revoke-grant is the human's kill switch)
+        cc = sibling_module("spec-first-planning", "contract_check.py", "_wf_contract_check")
+        rep = cc.check_grant(ctx["root"], "local_reversible", subject=plan_of(ctx)["path"])
+        if rep.get("status") != "COVERED":
+            gid = os.path.basename(grant_of(ctx)["path"])[:-len(".json")]
+            return "STOP: human grant-lapsed (renew with write_grant.py --renew %s)" % gid
         if entry.get("head") != head:
             obs[key] = {"head": head, "result": None}
             remember(ctx, ctx["wf"])
@@ -1625,7 +1633,8 @@ def no_commits_line(ctx, run):
                     "commands": [r["command"] for r in out.get("runs") or [] if r.get("ok")]}
         remember(ctx, ctx["wf"])
         if out["result"] != "ok":
-            return "STOP: human integration-incomplete %s no-commits %s" % (tid, out["result"])
+            return ("STOP: human integration-incomplete %s no-commits %s (remedy: a new plan "
+                    "through workflow.py restart-run --by <name>)" % (tid, out["result"]))
     return None
 
 
@@ -1784,8 +1793,9 @@ def check_finish(ctx):
             "corrected [where:], or, for a test whose behaviour change is intended, "
             "workflow.py changes-tests --by <name> <path>)" % ",".join(changed))
     waived_all, waived_units = finish_waivers(ctx["wf"])
+    named = []
     if not waived_all:
-        units, problem = uncovered_units(root, grant, head, sorted(rails_of(ctx)))
+        units, problem = uncovered_units(root, grant, head, sorted(rails_of(ctx)), named)
         if problem:
             return False, "rank", "STOP: human finish rank %s" % problem
         units = [u for u in units if u not in waived_units]
@@ -1797,6 +1807,7 @@ def check_finish(ctx):
             return False, "lint", "STOP: human finish forge-lint %s" % problem
     touched = {p for p in git(root, "diff", "--name-only", grant, head).stdout.split("\n") if p}
     facts = {"head": head, "old_files_edited": sorted(touched & set(out.get("old_files") or [])),
+             "named_not_run": sorted(named),
              "where_files_edited": sorted(p for p in touched if p not in (out.get("old_files") or [])
                                           and OLD_TEST_RE.search(p) is None and where_names(
                                               p, [t.get("where") for t in payload.get("tasks") or []
@@ -1815,7 +1826,7 @@ def finish_waivers(wf):
             {u for r in recs if r.get("step") == "safety-net" for u in r.get("units") or []})
 
 
-def uncovered_units(root, grant, head, stacks):
+def uncovered_units(root, grant, head, stacks, named=None):
     """(sorted unit ids, problem): units outside rank_risk's `covered` at the head, in files
     that `git diff grant head` touches, that also exist at grant (a new unit is the
     evidence gate's to prove). rank_risk's covered means named by a test, not run."""
@@ -1832,6 +1843,9 @@ def uncovered_units(root, grant, head, stacks):
             u["id"] for k in ("ranked", "remainder", "not_netted") for u in at_grant.get(k) or []}
         out |= {u["id"] for k in ("ranked", "remainder", "not_netted")
                 for u in at_head.get(k) or [] if u.get("path") in touched and u["id"] in old}
+        if named is not None:      # in-scope units a test names, none seen to run (R3)
+            named.extend(u for u in at_head.get("covered") or []
+                         if str(u).split("::")[0] in touched and u not in named)
     return sorted(out), None
 
 
@@ -1867,17 +1881,49 @@ def finish_changes_tests(ctx):
 # ---------------------------------------------------------------- retarget, merge (R3)
 
 SECTION_MARKER = "<!-- workflow: how to run -->"
-GH_TIMEOUT = 60
+INLINE_TIMEOUTS_BEFORE_STOP = 3
 
 
-def gh_json(root, argv):
+class InlineTimeout(Exception):
+    """An inline git or gh call timed out; args[0] is the WAIT or STOP line (R9)."""
+
+
+def inline_timeout_s():
+    try:
+        return float(os.environ.get("WORKFLOW_INLINE_TIMEOUT_S", "30"))
+    except ValueError:
+        return 30.0
+
+
+def inline(ctx, argv):
+    """Run an inline git or gh call with R9's 30 s timeout. A timeout gives
+    `WAIT: <step> <argv> pid=none` for up to three timeouts in a row of the same argv
+    (counted in the observations, reset by a success of that argv), then
+    `STOP: human <step> timeout <argv>`; it is raised as InlineTimeout."""
+    key = " ".join(argv)
+    counts = ctx["wf"]["observations"].setdefault("timeouts", {})
+    try:
+        p = subprocess.run(argv, cwd=ctx["root"], capture_output=True, text=True,
+                           timeout=inline_timeout_s(), stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        counts[key] = counts.get(key, 0) + 1
+        remember(ctx, ctx["wf"])
+        step = ctx.get("step") or "next"
+        if counts[key] <= INLINE_TIMEOUTS_BEFORE_STOP:
+            raise InlineTimeout("WAIT: %s %s pid=none" % (step, key))
+        raise InlineTimeout("STOP: human %s timeout %s" % (step, key))
+    if counts.pop(key, None) is not None:
+        remember(ctx, ctx["wf"])
+    return p
+
+
+def gh_json(ctx, argv):
     """(parsed JSON, None) | (None, "none") when gh says no pull requests found (matched in
     its stderr text, which also carries hint: lines) | (None, <first stderr line that is not
-    a hint>)."""
+    a hint>). A timeout raises InlineTimeout (R9)."""
     try:
-        p = subprocess.run(["gh"] + list(argv), cwd=root, capture_output=True, text=True,
-                           timeout=GH_TIMEOUT, stdin=subprocess.DEVNULL)
-    except (OSError, subprocess.SubprocessError) as exc:
+        p = inline(ctx, ["gh"] + list(argv))
+    except OSError as exc:
         return None, str(exc).splitlines()[0][:200] if str(exc) else "gh failed"
     if p.returncode != 0:
         if "no pull requests found" in p.stderr:
@@ -1908,7 +1954,7 @@ def run_pr(ctx, run):
         return obs["run_pr"]["number"], None
     if not fin:
         return None, None
-    data, problem = gh_json(ctx["root"], ["pr", "view", str(run[1].get("run_branch")),
+    data, problem = gh_json(ctx, ["pr", "view", str(run[1].get("run_branch")),
                                           "--json", "number,state,headRefOid"])
     if problem == "none":
         return None, None
@@ -1929,7 +1975,7 @@ def pr_view(ctx):
         if problem or number is None:
             ctx["pr_view"] = (None, problem or "no-pr")
         else:
-            data, problem = gh_json(ctx["root"], [
+            data, problem = gh_json(ctx, [
                 "pr", "view", str(number), "--json",
                 "number,state,baseRefName,body,headRefOid,mergeCommit"])
             ctx["pr_view"] = (data, "pr %d not found" % number if problem == "none" else problem)
@@ -1941,8 +1987,12 @@ def pr_section(ctx):
     and every human record, from durable state only, every list sorted, no clock."""
     wf = ctx["wf"]
     lines = [SECTION_MARKER, "## How to run this change", "", "```sh"]
-    for stack, rail in sorted(rails_of(ctx).items()):
+    rails = sorted(rails_of(ctx).items())
+    for stack, rail in rails:
         lines.append(shlex.join(rail))
+    if finish_waivers(wf)[0] or not rails:
+        lines.append("# no test command: the verify-loop step was waived, so old behaviour "
+                     "was not protected")
     lines += ["```", ""]
     recs = sorted(wf.get("human_records") or [],
                   key=lambda r: (r.get("kind", ""), r.get("by", ""), json.dumps(r, sort_keys=True)))
@@ -1950,8 +2000,8 @@ def pr_section(ctx):
     if recs:
         for r in recs:
             detail = {k: v for k, v in sorted(r.items()) if k not in ("kind", "by", "at")}
-            lines.append("- %s by %s: %s" % (r.get("kind"), r.get("by"),
-                                             json.dumps(detail, sort_keys=True)))
+            lines.append("- %s by %s: %s" % (code_span(r.get("kind")), code_span(r.get("by")),
+                                             code_span(json.dumps(detail, sort_keys=True))))
     else:
         lines.append("- none")
     facts = wf["observations"].get("finish") or {}
@@ -1960,10 +2010,22 @@ def pr_section(ctx):
                         "where_files_edited")):
         lines += ["", "### " + title]
         lines += ["- %s" % p for p in facts.get(key) or []] or ["- none"]
+    lines += ["", "### Units a test names but no test was seen to run (rank_risk's covered)"]
+    lines += ["- %s" % u for u in facts.get("named_not_run") or []] or ["- none"]
     allowed = finish_changes_tests(ctx)
     lines += ["", "### [changes-tests:] files (their old ids were not required to pass)"]
     lines += ["- %s" % p for p in allowed] or ["- none"]
     return "\n".join(lines) + "\n"
+
+
+def code_span(text):
+    """text as a Markdown code span, so a PR body never renders an @name as a mention."""
+    text = str(text).replace("\n", " ")
+    ticks = "`"
+    while ticks in text:
+        ticks += "`"
+    pad = " " if text.startswith("`") or text.endswith("`") else ""
+    return "%s%s%s%s%s" % (ticks, pad, text, pad, ticks)
 
 
 def normalised(text):
@@ -2017,8 +2079,11 @@ def merge_verdict(ctx):
     state = data.get("state")
     if state == "MERGED":
         if data.get("baseRefName") != ctx["default"]:
+            if remedy_merged(ctx, (data.get("mergeCommit") or {}).get("oid")):
+                return True, None
             return False, ("STOP: human merged-off-default (remedy: open a PR from the work "
-                           "branch to %s)" % ctx["default"])
+                           "branch to %s, and merge it once its head holds the run PR's merge "
+                           "commit)" % ctx["default"])
         if data.get("headRefOid") != head:
             return False, ("STOP: human merge-head-changed (a push after integration shipped "
                            "commits nobody tested; unverified)")
@@ -2029,6 +2094,52 @@ def merge_verdict(ctx):
         return False, ("STOP: human head-moved (reset the run branch to the integration head "
                        "%s, or workflow.py restart-run)" % (head or "")[:12])
     return False, "STOP: human merge"
+
+
+def is_ancestor(root, a, b):
+    try:
+        p = subprocess.run(["git", "-C", root, "merge-base", "--is-ancestor", a, b],
+                           capture_output=True, timeout=GIT_TIMEOUT)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return p.returncode == 0
+
+
+def remedy_merged(ctx, merge_oid):
+    """R3: a run PR merged into another branch (often the work branch, by squash, rebase or
+    merge) is shipped once a PR from the work branch into the default branch is merged and
+    its head holds that merge commit. Missing objects are fetched once from origin."""
+    work = (grant_of(ctx)["block"] or {}).get("work_branch")
+    if not merge_oid or not work:
+        return False
+    found, problem = gh_json(ctx, ["pr", "list", "--state", "merged", "--head", work,
+                                           "--base", ctx["default"], "--json",
+                                           "number,headRefOid,mergeCommit"])
+    if problem or not isinstance(found, list):
+        return False
+    fetched = False
+    for pr in found:
+        head = pr.get("headRefOid") if isinstance(pr, dict) else None
+        if not head:
+            continue
+        if not fetched and not (commit_known(ctx["root"], merge_oid)
+                                and commit_known(ctx["root"], head)):
+            try:
+                inline(ctx, ["git", "fetch", "-q", "origin", work])
+            except OSError:
+                pass
+            fetched = True
+        if is_ancestor(ctx["root"], merge_oid, head):
+            return True
+    return False
+
+
+def commit_known(root, oid):
+    try:
+        return subprocess.run(["git", "-C", root, "cat-file", "-e", oid + "^{commit}"],
+                              capture_output=True, timeout=GIT_TIMEOUT).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
 
 
 def check_merge(ctx):
@@ -2045,9 +2156,12 @@ def terminal_done(ctx, gpath, genv):
             return False
         if feature_run(ctx) is None:
             return False
+        ctx["step"] = "merge"
         return merge_verdict(ctx)[0]
     except (Unready, Refused, OSError, KeyError, TypeError):
         return False
+    finally:
+        ctx.pop("pr_view", None)          # judged again, in order, by evaluate
 
 
 CHECKS = {"work-branch": check_work_branch, "spec": check_spec, "lint": check_lint,
@@ -2140,7 +2254,11 @@ def cmd_next(a):
                    .get("plan", {}).get("run_branch")) if gpath else None
     allowed = {b for b in (ident.get("work_branch"), ident.get("run_branch"), granted_run) if b}
     if allowed and ctx["branch"] not in allowed:
-        if gpath and terminal_done(ctx, gpath, genv):
+        try:
+            done = bool(gpath) and terminal_done(ctx, gpath, genv)
+        except InlineTimeout as e:
+            return finish_line(root, wf, "merge", e.args[0], head, "timeout")
+        if done:
             print("DONE")
             return 0
         return emit_stop("wrong-branch %s" % (ctx["branch"] or "HEAD"))
@@ -2203,8 +2321,11 @@ def evaluate(ctx, upto=None, after=None):
         check = CHECKS.get(sid)
         if check is None:
             return sid, sid, "STOP: human %s unmapped no checker in this build" % sid
+        ctx["step"] = sid
         try:
             ok, evidence, line = check(ctx)
+        except InlineTimeout as e:
+            ok, evidence, line = False, "timeout", e.args[0]
         except Missing as e:
             ok, evidence, line = False, "missing", "STOP: human %s checker-missing %s" % (sid, e)
         except Unready as e:

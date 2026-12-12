@@ -179,6 +179,22 @@ class GhShim(unittest.TestCase):
         self.assertEqual(view, {"state": "MERGED", "headRefOid": "def",
                                 "mergeCommit": {"oid": "abc"}})
 
+    def test_list_state_filters_on_the_record_state(self):
+        self.gh("pr", "create", "--title", "A", "--body", "b")
+        self.gh("pr", "create", "--title", "B", "--body", "b")
+        recs = self.records()
+        recs[1].update(state="MERGED", mergeCommit={"oid": "m"})
+        with open(self.log, "w", encoding="utf-8") as fh:
+            for r in recs:
+                fh.write(json.dumps(r) + "\n")
+        def nums(state):
+            out = self.gh("pr", "list", "--state", state, "--json", "number,mergeCommit")
+            return [(d["number"], d["mergeCommit"]) for d in json.loads(out.stdout)]
+        self.assertEqual(nums("open"), [(1, None)])
+        self.assertEqual(nums("merged"), [(2, {"oid": "m"})])
+        self.assertEqual(nums("closed"), [])
+        self.assertEqual(nums("all"), [(2, {"oid": "m"}), (1, None)])
+
     def test_edit_refusals(self):
         self.assert_refused(self.gh("pr", "edit", "1", "--base", "main"), "`gh pr edit`")
         self.gh("pr", "create", "--title", "T", "--body", "b")

@@ -1362,23 +1362,39 @@ def check_stop(st):
     return None
 
 
-def under_workflow(root):
-    """True when a spec-first-planning workflow file exists under the root
-    (.skill-contract/workflow/<slug>/workflow.json): that file's `workflow.py next`, not
-    this tool, says what comes after a stop."""
+def under_workflow(root, run_id, plan_envelope):
+    """True when a spec-first-planning workflow file under the root
+    (.skill-contract/workflow/<slug>/workflow.json) claims this run: its identity names the
+    run id, or the plan envelope this run was started from (the grant step records it
+    before init). Then that file's `workflow.py next`, not this tool, says what comes after
+    a stop. A leftover workflow file for another plan claims nothing."""
     base = os.path.join(root, ".skill-contract", "workflow")
+    plan_id = os.path.basename(str(plan_envelope or ""))
+    plan_id = plan_id[:-len(".json")] if plan_id.endswith(".json") else plan_id
     try:
-        return any(os.path.isfile(os.path.join(base, d, "workflow.json"))
-                   for d in os.listdir(base))
+        names = sorted(os.listdir(base))
     except OSError:
         return False
+    for d in names:
+        try:
+            with open(os.path.join(base, d, "workflow.json"), encoding="utf-8") as f:
+                ident = json.load(f).get("identity") or {}
+        except (OSError, ValueError, AttributeError):
+            continue
+        if not isinstance(ident, dict):
+            continue
+        if (run_id and ident.get("run_id") == run_id) or (
+                plan_id and ident.get("plan_envelope") == plan_id):
+            return True
+    return False
 
 
 def _print_stop(st, reason):
-    """Print STOP: <reason>, then, under a workflow file, NEXT: run workflow.py next: the
-    workflow re-runs no-commits tasks and judges the stop before conductor finish."""
+    """Print STOP: <reason>, then, under a workflow file that claims this run, NEXT: run
+    workflow.py next: the workflow re-runs no-commits tasks and judges the stop before
+    conductor finish."""
     print("STOP: %s" % reason)
-    if under_workflow(st.root):
+    if under_workflow(st.root, st.run_id, st.plan_envelope):
         print("NEXT: run workflow.py next")
 
 
