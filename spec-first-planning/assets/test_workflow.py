@@ -2611,6 +2611,34 @@ class NetFilesTest(unittest.TestCase):
                          ["test/a.test.js", "test/register.js"])
 
 
+    def test_a_file_named_like_a_test_stays_a_net_file_with_no_literal_call(self):
+        sys.path.insert(0, HERE)
+        import workflow as W
+        root, base, head = self.repo({
+            "test/register.js": "const {test}=require('node:test');\n"
+                                "module.exports = (n) => test(n, () => {});\n",
+            "test/c.test.js": "require('./register')('x');\n",
+            "test/alias.test.js": "const {test: t} = require('node:test');\nt('x', () => {});\n",
+            "test/helpers.js": "exports.make = () => 1;\n"})
+        self.assertEqual(sorted(W.changed_test_files(root, base, head, "node")),
+                         ["test/alias.test.js", "test/c.test.js", "test/register.js"])
+
+    def test_a_folder_test_file_whose_text_cannot_be_read_stays_a_net_file(self):
+        sys.path.insert(0, HERE)
+        import workflow as W
+        root, base, head = self.repo({"test/helpers.js": "exports.make = () => 1;\n"})
+        real = W.git
+
+        def failing_show(r, *argv, check=True):
+            if argv and argv[0] == "show":
+                return subprocess.CompletedProcess(argv, 128, "", "fatal: bad object")
+            return real(r, *argv, check=check)
+        W.git = failing_show
+        try:
+            self.assertEqual(W.changed_test_files(root, base, head, "node"), ["test/helpers.js"])
+        finally:
+            W.git = real
+
 class StdinClosedTest(unittest.TestCase):
     """R11: every checker and tool run that workflow.py, its runner or write_grant.py starts
     has stdin closed, so a command that reads stdin gets EOF and never hangs."""

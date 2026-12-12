@@ -293,7 +293,8 @@ class DetachedTest(unittest.TestCase):
         self.assertTrue(gone, "the paused runner still lives beside its restart")
 
     def test_a_live_unrelated_pid_with_a_stale_heartbeat_is_restarted_not_killed(self):
-        other = subprocess.Popen([PY, "-c", "import time; time.sleep(30)"])
+        other = subprocess.Popen([PY, "-c", "import time; time.sleep(30)"],
+                                 start_new_session=True)    # killpg would reach it
         self.addCleanup(other.kill)
         P = W.run_paths(self.w, ["c1"])
         os.makedirs(self.w, exist_ok=True)
