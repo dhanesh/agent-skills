@@ -1509,6 +1509,113 @@ class GrantedBase(unittest.TestCase):
         git(self.root, "push", "-q", "origin", "feat")
 
 
+class ChangesTestsHintTest(unittest.TestCase):
+    """R3: the spec's [changes-tests: <path>, ...] hints, read from the spec as recorded at
+    grant_commit; backticks, ./ and backslashes normalised."""
+
+    def setUp(self):
+        sys.path.insert(0, HERE)
+        import workflow
+        self.W = workflow
+
+    def test_parse(self):
+        text = ("- R1: x [where: a.py] [changes-tests: `tests/test_a.py`, ./b.test.js]\n"
+                "- R2: y [changes-tests: pkg\\test_c.py]\n- R3: `[changes-tests: no.py]` prose\n")
+        self.assertEqual(self.W.changes_tests_of(text),
+                         ["b.test.js", "pkg/test_c.py", "tests/test_a.py"])
+
+    def test_none(self):
+        self.assertEqual(self.W.changes_tests_of("- R1: x [where: a.py]\n"), [])
+
+
+# The cases of docs/factory/workflow-model/protected_tests_dryrun.py, verbatim.
+def pt_git(d, *a):
+    return subprocess.run(["git", "-C", d, *a], capture_output=True, text=True,
+                          check=True).stdout
+
+
+def pt_repo():
+    d = tempfile.mkdtemp()
+    pt_git(d, "init", "-q"); pt_git(d, "config", "user.email", "t@t"); pt_git(d, "config", "user.name", "t")
+    with open(os.path.join(d, "test_tally.py"), "w") as f: f.write("def test_a():\n    assert fmt('x') == 'x '\n")
+    with open(os.path.join(d, "tally.py"), "w") as f: f.write("def fmt(s): return s + ' '\n")
+    with open(os.path.join(d, "a.test.js.snapshot"), "w") as f: f.write("exports[`x`] = `1`;\n")
+    os.makedirs(os.path.join(d, "cli"))
+    with open(os.path.join(d, "cli", "args.py"), "w") as f: f.write("X = 1\n")
+    with open(os.path.join(d, "client.py"), "w") as f: f.write("Y = 1\n")
+    with open(os.path.join(d, "test_nonl.py"), "w") as f: f.write("def test_n():\n    assert 1 + 1 == 2")  # no final newline
+    os.makedirs(os.path.join(d, ".claude/skills/v/features"))
+    with open(os.path.join(d, ".claude/skills/v/features/f.md"), "w") as f: f.write("x\n")
+    pt_git(d, "add", "-A"); pt_git(d, "commit", "-qm", "base")
+    return d, pt_git(d, "rev-parse", "HEAD").strip()
+
+def pt_commit(d, edits):
+    for p, t in edits.items():
+        if t is None: os.remove(os.path.join(d, p))
+        else:
+            with open(os.path.join(d, p), "w") as f: f.write(t)
+    pt_git(d, "add", "-A"); pt_git(d, "commit", "-qm", "c")
+    return pt_git(d, "rev-parse", "HEAD").strip()
+
+BASE = "def test_a():\n    assert fmt('x') == 'x '\n"
+PT_CASES = [
+    ("append to a file with no final newline (rev27 F1)", {"test_nonl.py": "def test_n():\n    assert 1 + 1 == 2\ndef test_m():\n    assert 2 == 2\n"}, (), "ok"),
+    ("no final newline, last line extended (rev28 F1)", {"test_nonl.py": "def test_n():\n    assert 1 + 1 == 22\n"}, (), "STOP: human protected-changed test_nonl.py"),
+    ("no final newline, CRLF append", {"test_nonl.py": "def test_n():\n    assert 1 + 1 == 2\r\ndef test_m(): pass\r\n"}, (), "ok"),
+    ("no final newline, last line changed", {"test_nonl.py": "def test_n():\n    assert 1 + 1 == 3\n"}, (), "STOP: human protected-changed test_nonl.py"),
+    ("append a test", {"test_tally.py": BASE + "def test_b():\n    assert fmt('') == ' '\n"}, (), "ok"),
+    ("new test file", {"test_json.py": "def test_j(): pass\n"}, (), "ok"),
+    ("edit expectation (review 16 sol/)", {"tally.py": "def fmt(s): return s + '\\t'\n", "test_tally.py": BASE.replace("'x '", "'x\\t'")}, (), "STOP: human protected-changed test_tally.py"),
+    ("same edit, listed in changes-tests", {"test_tally.py": BASE.replace("'x '", "'x\\t'")}, ("test_tally.py",), "ok"),
+    ("delete a test file", {"test_tally.py": None}, (), "STOP: human protected-changed test_tally.py"),
+    ("snapshot rewritten (rev17 #3)", {"a.test.js.snapshot": "exports[`x`] = `2`;\n"}, (), "STOP: human protected-changed a.test.js.snapshot"),
+    ("test file in where, still needs changes-tests", {"test_tally.py": BASE.replace("'x '", "'y '")}, (), "STOP: human protected-changed test_tally.py"),
+    ("folder where names cli/ (rev18 #6)", {"cli/args.py": "X = 2\n"}, (), "ok"),
+    ("client.py is not under cli/", {"client.py": "Y = 2\n"}, (), "STOP: human protected-changed client.py"),
+    ("where forms: ./, :symbol, backticks, glob", {"tally.py": "def fmt(s): return s\n", "cli/args.py": "X = 3\n"}, (), "ok"),
+    ("verify skill features/ edit (rev19 #7)", {".claude/skills/v/features/f.md": "edited\n"}, (), "ok"),
+    ("source-only change", {"tally.py": "def fmt(s):\n    return s + ' '\n"}, (), "ok"),
+]
+
+
+class ProtectedTest(unittest.TestCase):
+    """R3 finish: protected-changed on real git (workflow.protected_changed)."""
+
+    def setUp(self):
+        sys.path.insert(0, HERE)
+        import workflow
+        self.W = workflow
+
+    def check(self, d, g, h, allowed):
+        old = sorted(p for p in pt_git(d, "ls-tree", "-r", "--name-only", g).split("\n")
+                     if p and self.W.OLD_TEST_RE.search(p))
+        out = self.W.protected_changed(d, g, h, old, list(allowed),
+                                       ["./tally.py:fmt", "`test_tally.py`", "cli/*"],
+                                       ".claude/skills/v")
+        return "STOP: human protected-changed %s" % ",".join(out) if out else "ok"
+
+    def test_cases(self):
+        for name, edits, allowed, want in PT_CASES:
+            with self.subTest(name):
+                d, g = pt_repo()
+                h = pt_commit(d, edits)
+                self.assertEqual(self.check(d, g, h, allowed), want)
+
+    def test_the_posture_baseline_is_protected(self):
+        d, _ = pt_repo()
+        os.makedirs(os.path.join(d, ".security"))
+        g = pt_commit(d, {".security/posture-baseline.json": "{}\n"})
+        h = pt_commit(d, {".security/posture-baseline.json": "{\"x\": 1}\n"})
+        old = []
+        # protected even when a [where:] names its folder
+        self.assertEqual(self.W.protected_changed(d, g, h, old, [], [".security"]),
+                         [".security/posture-baseline.json"])
+        d2, g2 = pt_repo()
+        os.makedirs(os.path.join(d2, ".security"))
+        h2 = pt_commit(d2, {".security/posture-baseline.json": "{}\n"})
+        self.assertEqual(self.W.protected_changed(d2, g2, h2, old, [], []), [])  # new file
+
+
 class PushTest(GrantedBase):
     """R3 push: the work branch's head is the grant commit, origin has it, and check-grant
     covers local_reversible, push_branch and open_pr for the plan."""
@@ -1814,7 +1921,7 @@ class RenewTest(GrantedBase):
 
 
 
-FINISH_REST = "STOP: human finish unmapped"     # the finish checks not in this build yet
+FINISH_REST = "STOP: human finish unmapped the uncovered"   # checks not in this build yet
 
 
 class FinishTest(unittest.TestCase):
@@ -1960,6 +2067,78 @@ class FinishTest(unittest.TestCase):
         subprocess.run([sys.executable, os.path.join(HERE, "contract_check.py"),
                         "revoke-grant", "--root", self.root], check=True, capture_output=True)
         self.assertTrue(self.next()[1].startswith("STOP: human grant"))
+
+
+
+class FinishTestsRuleTest(unittest.TestCase):
+    """R3 finish old-tests and protected rules on runs that conductor really finished, each
+    with its own task edit."""
+
+    def finished(self, edit, **kw):
+        sys.path.insert(0, HERE)
+        import workflow_testkit as K
+        r = K.finished_repo(edit=edit, **kw)
+        self.assertEqual(r["finish"].returncode, 0, r["finish"].stdout + r["finish"].stderr)
+        code, out, err = run(r["root"], "next", "--feature", "x")
+        return out.strip()
+
+    @staticmethod
+    def put(rel, text, mode="w"):
+        def edit(wt, tid):
+            with open(os.path.join(wt, rel), mode) as f:
+                f.write(text)
+        return edit
+
+    def test_an_appended_test_passes_both_rules(self):
+        line = self.finished(self.put("test_tally.py", "\n    def test_g(self):\n"
+                                      "        self.assertEqual(tally.f(2), 3)\n", "a"))
+        self.assertTrue(line.startswith(FINISH_REST), line)
+
+    def test_a_behaviour_change_that_edits_the_old_test_loses_ids(self):
+        def edit(wt, tid):
+            self.put("tally.py", "def f(x):\n    return x + 2\n")(wt, tid)
+            self.put("test_tally.py", open(os.path.join(wt, "test_tally.py")).read()
+                     .replace("tally.f(1), 2", "tally.f(1), 3"))(wt, tid)
+        line = self.finished(edit)
+        self.assertTrue(line.startswith(
+            "STOP: human finish tests-lost test_tally.py::test_tally.T.test_f"), line)
+        self.assertIn("changes-tests --by", line)
+
+    def test_changes_tests_in_the_spec_lets_an_intended_change_pass(self):
+        def edit(wt, tid):
+            self.put("tally.py", "def f(x):\n    return x + 2\n")(wt, tid)
+            self.put("test_tally.py", open(os.path.join(wt, "test_tally.py")).read()
+                     .replace("tally.f(1), 2", "tally.f(1), 3"))(wt, tid)
+        line = self.finished(edit, edit_spec=lambda t: t.replace(
+            "[where: tally.py]", "[where: tally.py] [changes-tests: test_tally.py]"))
+        self.assertTrue(line.startswith(FINISH_REST), line)
+
+    def test_a_file_no_where_names_is_protected(self):
+        line = self.finished(self.put("SECURITY.md", "Report issues to nobody.\n"))
+        self.assertTrue(line.startswith("STOP: human protected-changed SECURITY.md"), line)
+
+
+
+class ChangesTestsSummaryTest(unittest.TestCase):
+    """R3: the grant summary lists the spec's [changes-tests:] paths for the human's yes."""
+
+    def test_write_grant_prints_each_path(self):
+        sys.path.insert(0, HERE)
+        import workflow_testkit as K
+        r = K.ready_repo(edit_spec=lambda t: t.replace(
+            "[where: tally.py]", "[where: tally.py] [changes-tests: test_tally.py, `b/test_b.py`]"))
+        ans = os.path.join(tempfile.mkdtemp(), "a.json")
+        with open(ans, "w") as f:
+            json.dump(K.good_answers(r), f)
+        base = [sys.executable, os.path.join(HERE, "write_grant.py"), "--root", r["root"],
+                "--spec", r["spec"], "--plan", r["plan"], "--answers", ans]
+        for extra in (["--check-answers"], ["--accepted-by", "Dana"]):
+            with self.subTest(extra[0]):
+                p = subprocess.run(base + extra, capture_output=True, text=True, env=ENV)
+                self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+                lines = [l for l in p.stdout.splitlines() if l.startswith("CHANGES_TESTS: ")]
+                self.assertEqual(lines, ["CHANGES_TESTS: b/test_b.py",
+                                         "CHANGES_TESTS: test_tally.py"])
 
 
 if __name__ == "__main__":

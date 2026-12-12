@@ -250,7 +250,8 @@ def derive_plan(text):
         # [covers: ...] is stripped first, with ontology_grammar's code-span rule, so
         # a backticked `[covers: ...]` in the prose survives into the title.
         title = spec_lint.strip_proof_hints(spec_lint.AFTER_RE.sub(
-            "", WHERE_RE.sub("", ontology_grammar.strip_covers(rtext)))).strip().rstrip(".")
+            "", WHERE_RE.sub("", spec_lint.CHANGES_TESTS_RE.sub(
+                "", ontology_grammar.strip_covers(rtext))))).strip().rstrip(".")
         title = re.sub(r"\s{2,}", " ", title)
         tasks.append(
             {

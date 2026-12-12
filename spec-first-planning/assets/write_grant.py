@@ -1502,6 +1502,10 @@ def main(argv=None):
             refusal, block = str(exc), True
         if refusal:
             return refuse(refusal, block is True)
+    # R3: the spec's [changes-tests:] paths go in the grant summary for the human's yes
+    with open(os.path.join(root, spec_rel), encoding="utf-8", errors="replace") as f:
+        for path in workflow.changes_tests_of(f.read()):
+            print("CHANGES_TESTS: %s" % path)
     if a.check_answers:
         print("CHECK_ANSWERS: PASS")
         return 0

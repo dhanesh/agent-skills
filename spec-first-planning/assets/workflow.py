@@ -1244,6 +1244,103 @@ def record_grant(root, slug, refusal=None, block=None, stop=False):
     save(root, wf)
 
 
+# ---------------------------------------------------------------- changes-tests (R3)
+
+def changes_tests_of(text):
+    """The sorted paths of every [changes-tests: ...] hint in a spec's text: backticks
+    dropped, ./ and backslashes normalised. A hint that starts inside an inline code span
+    is prose, not a hint."""
+    lint = sibling_module("spec-first-planning", "spec_lint.py", "_wf_spec_lint")
+    spans = [m.span() for m in re.finditer(r"`[^`\n]*`", text)]
+    out = set()
+    for m in lint.CHANGES_TESTS_RE.finditer(text):
+        start = m.start() + len(m.group(0)) - len(m.group(0).lstrip())
+        if any(a < start < b for a, b in spans):
+            continue
+        for item in m.group(1).split(","):
+            path = item.strip().strip("`").strip().replace("\\", "/")
+            if path:
+                out.add(os.path.normpath(path).replace(os.sep, "/"))
+    return sorted(out)
+
+
+def changes_tests_at(root, commit, spec_rel):
+    """The spec's hints as recorded at `commit` (the grant commit)."""
+    p = git(root, "show", "%s:%s" % (commit, spec_rel), check=False)
+    return changes_tests_of(p.stdout) if p.returncode == 0 else []
+
+
+# ---------------------------------------------------------------- protected (R3)
+
+OLD_TEST_RE = sibling_runs().TEST   # one test pattern for the old-tests run and this rule
+
+
+def norm_where(entries):
+    """[where:] entries through conductor's one parser (_where_paths: backticks, :symbol,
+    globs cut to their folder), then ./ and backslashes normalised."""
+    parse = sibling_module("factory-conductor", "conductor.py", "_wf_conductor")._where_paths
+    out = []
+    for w in entries:
+        for path in parse(str(w).replace("\\", "/")):
+            path = os.path.normpath(path).replace(os.sep, "/")
+            if path != ".":
+                out.append(path)
+    return out
+
+
+def where_names(path, where, skill_dir=None):
+    """A [where:] entry names a file or a folder by whole path segments (`cli` names
+    `cli/args.py`, never `client.py`); the plan's verification.skill folder is exempt."""
+    ws = norm_where(where) + ([skill_dir.rstrip("/")] if skill_dir else [])
+    return any(path == w or path.startswith(w + "/") for w in ws)
+
+
+def appended(root, a, b, path):
+    """True when the file at b is the file at a plus added text: the old bytes as a prefix
+    when they end in a newline, else the old bytes plus LF or CRLF (a bare prefix would let
+    `== 1` become `== 1.5`)."""
+    old = subprocess.run(["git", "-C", root, "show", "%s:%s" % (a, path)],
+                         capture_output=True).stdout
+    p = subprocess.run(["git", "-C", root, "show", "%s:%s" % (b, path)], capture_output=True)
+    if p.returncode != 0:
+        return False
+    new = p.stdout
+    if old == b"" or old.endswith(b"\n"):
+        return new.startswith(old)
+    return new.startswith(old + b"\n") or new.startswith(old + b"\r\n")
+
+
+def protected_changed(root, grant, head, old_files, allowed, where, skill_dir=None):
+    """The sorted paths finish's protected rule stops on (R3), judged by
+    `git diff --numstat -M <grant> <head>`: (1) an old test file or the posture baseline
+    that loses or changes a line, or is deleted or renamed, unless [changes-tests:] names
+    it; (2) any other file tracked at grant that does so, unless a task's [where:], the
+    verify skill folder or [changes-tests:] names it. Pure additions pass; new files pass."""
+    tracked = {p for p in git(root, "ls-tree", "-r", "--name-only", grant).stdout.split("\n")
+               if p}
+    strict = (set(old_files) | {BASELINE}) & tracked
+    loose = tracked - strict
+    out = []
+    for line in git(root, "diff", "--numstat", "-M", grant, head).stdout.splitlines():
+        add, dele, path = line.split("\t", 2)
+        renamed = " => " in path
+        src = (re.sub(r"\{(.*?) => .*?\}", r"\1", path).split(" => ")[0]
+               if renamed else path)
+        changed = dele != "0" or renamed
+        if changed and not renamed and src in tracked and appended(root, grant, head, src):
+            changed = False      # an append to a file with no final newline
+        if not changed or src in allowed:
+            continue
+        if src in strict or (src in loose and not where_names(src, where, skill_dir)):
+            out.append(src)
+    at_head = set(git(root, "ls-tree", "-r", "--name-only", head).stdout.split("\n"))
+    for p in tracked - at_head:
+        if p not in allowed and p not in out and (p in strict or not where_names(
+                p, where, skill_dir)):
+            out.append(p)
+    return sorted(set(out))
+
+
 # ---------------------------------------------------------------- push (R3)
 
 def grant_of(ctx):
@@ -1568,8 +1665,48 @@ def check_finish(ctx):
         return False, evidence, remote_line(ctx, run, "push", "push_branch") or retry
     if not fin.get("pr"):
         return False, evidence, remote_line(ctx, run, "pr", "open_pr") or retry
-    return False, "finished", ("STOP: human finish unmapped the old-tests, protected, "
-                               "uncovered and forge-lint checks are not in this build")
+    root = ctx["root"]
+    block = grant_of(ctx)["block"]
+    grant, head = block["grant_commit"], integ.get("head")
+    payload = plan_of(ctx).get("payload") or {}
+    where = sorted({w for t in payload.get("tasks") or [] for w in norm_where([t.get("where")])
+                    if t.get("where")})
+    allowed = finish_changes_tests(ctx)
+    rails = [rail for _k, rail in sorted(rails_of(ctx).items())]
+    job = [grant, head, json.dumps(rails), json.dumps(allowed), json.dumps(where)]
+    out = {}
+    line = detached_line(ctx, "finish", ["old-tests"] + job, ["job", "old-tests", root] + job,
+                         ["old-tests", head[:12]], out)
+    if line:
+        if line.startswith("STOP: human finish tests-lost "):
+            line += (" (remedy: a product fix through workflow.py restart-run, or, when the "
+                     "behaviour change is intended, workflow.py changes-tests --by <name> "
+                     "<path>)")
+        return False, "old-tests", line
+    skill = (payload.get("verification") or {}).get("skill")
+    changed = protected_changed(root, grant, head, out.get("old_files") or [], allowed,
+                                [t.get("where") for t in payload.get("tasks") or []
+                                 if t.get("where")],
+                                os.path.dirname(skill) if skill and skill.endswith(".md")
+                                else skill)
+    if changed:
+        return False, "protected", (
+            "STOP: human protected-changed %s (remedy: workflow.py restart-run with a "
+            "corrected [where:], or, for a test whose behaviour change is intended, "
+            "workflow.py changes-tests --by <name> <path>)" % ",".join(changed))
+    return False, "finished", ("STOP: human finish unmapped the uncovered and forge-lint "
+                               "checks are not in this build")
+
+
+def finish_changes_tests(ctx):
+    """The [changes-tests:] set for this run: the spec's hints as recorded at the grant
+    commit, plus changes-tests records made after the grant (R27)."""
+    wf, block = ctx["wf"], grant_of(ctx)["block"]
+    paths = set(changes_tests_at(ctx["root"], block["grant_commit"], wf["spec"]))
+    for rec in wf.get("human_records") or []:
+        if rec.get("kind") == "changes-tests" and rec.get("path"):
+            paths.add(rec["path"])
+    return sorted(paths)
 
 
 CHECKS = {"work-branch": check_work_branch, "spec": check_spec, "lint": check_lint,
