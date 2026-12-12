@@ -18,6 +18,7 @@ detached_run_dryrun.py, rail_accept_dryrun.py and id_harness_dryrun.py."""
 import collections
 import glob
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -575,7 +576,37 @@ def job_gate_plan_intake(root, forge, plan, cmds):
             "stdout": stdout[-12000:]}
 
 
+def job_no_commits(root, head, steps, conductor_path):
+    """R3: re-run a task parked no-commits: its pinned verify steps, through the conductor's
+    own step runner (so its no-tests and skill-shadow rules hold), in a clean clone of the
+    run branch head. "ok" when every step passes."""
+    spec = importlib.util.spec_from_file_location("_wf_runs_conductor", conductor_path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    name = "nc-" + hashlib.sha256(json.dumps([head, steps]).encode()).hexdigest()[:12]
+    clone = clean_clone(root, head, name)
+    try:
+        import contextlib
+        import io
+        with contextlib.redirect_stdout(io.StringIO()):
+            runs = mod._run_steps("no-commits", steps, clone, quiet=True)
+    finally:
+        shutil.rmtree(clone, ignore_errors=True)
+    out = [{"command": step.get("command"), "ok": bool(r.get("ok"))}
+           for step, r in zip(steps, runs)]
+    bad = [r for r in out if not r["ok"]]
+    if len(runs) != len(steps) or not steps:
+        return {"result": "failed no steps ran", "runs": out}
+    if bad:
+        return {"result": "failed " + " ".join(str(a) for a in bad[0]["command"])[:200],
+                "runs": out}
+    return {"result": "ok", "runs": out}
+
+
 def main(argv):
+    if len(argv) == 6 and argv[0] == "job" and argv[1] == "no-commits":
+        print(json.dumps(job_no_commits(argv[2], argv[3], json.loads(argv[4]), argv[5])))
+        return 0
     if len(argv) == 5 and argv[0] == "job" and argv[1] == "rail":
         print(json.dumps({"result": job_rail(argv[2], argv[3], json.loads(argv[4]))}))
         return 0

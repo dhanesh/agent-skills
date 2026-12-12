@@ -2393,5 +2393,84 @@ class RetargetMergeTest(unittest.TestCase):
         self.assertEqual(self.next(), (3, "STOP: human pr-view pr 1 not found"))
 
 
+
+class NoCommitsTest(unittest.TestCase):
+    """R3: a check-only task parked no-commits, whose verify and review passed, is re-run
+    on the run branch head at the conductor step, before NEXT: finish."""
+
+    def setUp(self):
+        sys.path.insert(0, HERE)
+        import workflow_testkit as K
+        self.K = K
+        self.r = K.finished_repo(finish=False, no_commit=("T1",))
+        self.root = self.r["root"]
+        self.assertEqual(git(self.root, "branch", "--show-current"), "factory/x")
+
+    def next(self):
+        code, out, err = run(self.root, "next", "--feature", "x",
+                             env=dict(ENV, **self.K.conductor_env(self.r)))
+        return code, out.strip()
+
+    def state(self):
+        with open(os.path.join(self.root, ".skill-contract", "runs", self.r["run_id"],
+                               "state.json")) as f:
+            return json.load(f)
+
+    def break_run_branch(self):
+        with open(os.path.join(self.root, "test_broken.py"), "w") as f:
+            f.write("import unittest\n\n\nclass B(unittest.TestCase):\n"
+                    "    def test_b(self):\n        self.fail('broken')\n")
+        git(self.root, "add", "test_broken.py")
+        git(self.root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "broken")
+
+    def test_a_conductor_stop_under_a_workflow_file_names_workflow_next(self):
+        p = self.K.conductor(self.r, "next")
+        lines = p.stdout.strip().splitlines()
+        self.assertEqual(lines[-2:], ["STOP: no_ready_tasks", "NEXT: run workflow.py next"],
+                         p.stdout)
+        shutil.rmtree(os.path.join(self.root, ".skill-contract", "workflow"))
+        p = self.K.conductor(self.r, "next")
+        self.assertEqual(p.stdout.strip().splitlines()[-1], "STOP: no_ready_tasks", p.stdout)
+
+    def test_a_passing_rerun_reaches_finish(self):
+        code, line = self.next()
+        self.assertTrue(line.startswith("NEXT: finish factory-conductor finish"), line)
+
+    def test_a_failing_rerun_stops_before_finish(self):
+        self.break_run_branch()
+        code, line = self.next()
+        self.assertEqual(code, 3, line)
+        self.assertTrue(line.startswith("STOP: human integration-incomplete T1 no-commits failed"),
+                        line)
+        self.assertIsNone(self.state().get("finished"))       # finish never ran
+
+    def test_a_pass_at_an_earlier_head_is_not_reused(self):
+        self.assertTrue(self.next()[1].startswith("NEXT: finish"))
+        self.break_run_branch()
+        self.assertTrue(self.next()[1].startswith(
+            "STOP: human integration-incomplete T1 no-commits failed"))
+
+    def test_finish_credits_the_rerun(self):
+        self.assertTrue(self.next()[1].startswith("NEXT: finish"))
+        p = self.K.conductor(self.r, "finish")
+        self.assertIn(p.returncode, (0, 3), p.stdout + p.stderr)
+        code, line = self.next()
+        self.assertTrue(line.startswith(FINISH_REST), line)
+
+    def test_a_pass_before_a_later_commit_is_not_credited_at_finish(self):
+        self.assertTrue(self.next()[1].startswith("NEXT: finish"))
+        with open(os.path.join(self.root, "late.txt"), "w") as f:
+            f.write("late\n")
+        git(self.root, "add", "late.txt")
+        git(self.root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "late")
+        self.K.conductor(self.r, "finish")        # integrates the later head
+        self.assertEqual(self.next(), (3, "STOP: human integration-incomplete T1 no-commits"))
+
+    def test_finish_without_a_rerun_stops(self):
+        self.K.conductor(self.r, "finish")
+        code, line = self.next()
+        self.assertEqual((code, line), (3, "STOP: human integration-incomplete T1 no-commits"))
+
+
 if __name__ == "__main__":
     unittest.main()

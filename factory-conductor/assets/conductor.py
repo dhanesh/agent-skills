@@ -1362,6 +1362,26 @@ def check_stop(st):
     return None
 
 
+def under_workflow(root):
+    """True when a spec-first-planning workflow file exists under the root
+    (.skill-contract/workflow/<slug>/workflow.json): that file's `workflow.py next`, not
+    this tool, says what comes after a stop."""
+    base = os.path.join(root, ".skill-contract", "workflow")
+    try:
+        return any(os.path.isfile(os.path.join(base, d, "workflow.json"))
+                   for d in os.listdir(base))
+    except OSError:
+        return False
+
+
+def _print_stop(st, reason):
+    """Print STOP: <reason>, then, under a workflow file, NEXT: run workflow.py next: the
+    workflow re-runs no-commits tasks and judges the stop before conductor finish."""
+    print("STOP: %s" % reason)
+    if under_workflow(st.root):
+        print("NEXT: run workflow.py next")
+
+
 def _record_stop(st, reason, quiet=False, **detail):
     """Record the run as stopped, log `stop`, print STOP: <reason> (unless quiet, for a
     command whose output contract is one line of its own). Returns 3."""
@@ -1369,7 +1389,7 @@ def _record_stop(st, reason, quiet=False, **detail):
     st.save()
     st.log("stop", reason=reason, **detail)
     if not quiet:
-        print("STOP: %s" % reason)
+        _print_stop(st, reason)
     return 3
 
 
@@ -2003,7 +2023,7 @@ def _stopped(st):
         return False
     reason = st.stopped.get("reason") if isinstance(st.stopped, dict) else st.stopped
     sys.stderr.write("the run is stopped: %s\n" % json.dumps(st.stopped, sort_keys=True))
-    print("STOP: %s" % reason)
+    _print_stop(st, reason)
     return True
 
 
@@ -2036,7 +2056,7 @@ def _park_and_stop(st, task, detail):
                   "at": _rfc3339(_now())}
     _park(st, task, detail)
     st.log("stop", reason="new_human_decision", detail=detail, task=task)
-    print("STOP: new_human_decision")
+    _print_stop(st, "new_human_decision")
     return 3
 
 
@@ -4970,7 +4990,7 @@ def _cmd_finish(args):
         # The envelope is honest evidence and is written; a merged result that is red, or
         # that could not be re-verified because the grant asked, is never pushed and no PR
         # is opened.
-        print("STOP: %s" % stop_reason)
+        _print_stop(st, stop_reason)
         return 3
     return _finish_remote(st, payload, env_rel, push_cmd, pr_cmd)
 
@@ -5080,7 +5100,7 @@ def _finish_again(st, args, push_cmd, pr_cmd):
                              "never pushed and no PR is opened: a human must fix it; not "
                              "retrying\n" % integration.get("head"))
             return 2
-        print("STOP: %s" % stop_reason)
+        _print_stop(st, stop_reason)
         return 3
     pending = _pending_remote(st)
     if not pending:
@@ -5140,7 +5160,7 @@ def _retry_skipped(st, path, push_cmd, pr_cmd):
         return 2
     covered, _ = _gate_logged(st, "local_reversible")
     if not covered:
-        print("STOP: grant_ask")
+        _print_stop(st, "grant_ask")
         return 3
     rc, payload, env_rel, stop_reason = _judge_and_write(st, plan_doc, covered=True,
                                                          superseded=path)
@@ -5148,7 +5168,7 @@ def _retry_skipped(st, path, push_cmd, pr_cmd):
         return rc
     _say_finish(st.finished["envelope"])
     if stop_reason:
-        print("STOP: %s" % stop_reason)
+        _print_stop(st, stop_reason)
         return 3
     return _finish_remote(st, payload, env_rel, push_cmd, pr_cmd)
 

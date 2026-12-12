@@ -269,11 +269,12 @@ def gh(r, *argv):
                           env=conductor_env(r))
 
 
-def finished_repo(root=None, finish=True, edit=None, **kw):
+def finished_repo(root=None, finish=True, edit=None, no_commit=(), **kw):
     """granted_repo, the work branch pushed, conductor init, every task driven through
     start, a real commit, verify, review, evidence and merge, then (finish=True) conductor
     finish, which integrates, pushes the run branch and opens the PR through the bench gh
     shim. edit(worktree, task_id) writes each task's change (default: a new <task>.txt).
+    A task in no_commit commits nothing (a check-only task), so merge parks it no-commits.
     Returns granted_repo's dict plus "run_id" and "finish" (the finish process)."""
     import json
     r = granted_repo(root=root, **kw)
@@ -292,13 +293,14 @@ def finished_repo(root=None, finish=True, edit=None, **kw):
               if l.startswith("START: %s " % tid)]
         if not wt:
             raise RuntimeError("start %s failed: %s%s" % (tid, p.stdout, p.stderr))
-        if edit is not None:
-            edit(wt[0], tid)
-        else:
-            write(wt[0], "%s.txt" % tid.lower(), "done\n")
-        subprocess.run(["git", "-C", wt[0], "add", "-A"], check=True, capture_output=True)
-        subprocess.run(["git", "-C", wt[0], "commit", "-q", "-m", "task %s" % tid],
-                       check=True, capture_output=True, env=GENV)
+        if tid not in no_commit:
+            if edit is not None:
+                edit(wt[0], tid)
+            else:
+                write(wt[0], "%s.txt" % tid.lower(), "done\n")
+            subprocess.run(["git", "-C", wt[0], "add", "-A"], check=True, capture_output=True)
+            subprocess.run(["git", "-C", wt[0], "commit", "-q", "-m", "task %s" % tid],
+                           check=True, capture_output=True, env=GENV)
         p = conductor(r, "verify", tid)
         if p.returncode != 0:
             raise RuntimeError("verify %s failed: %s%s" % (tid, p.stdout, p.stderr))
@@ -311,8 +313,9 @@ def finished_repo(root=None, finish=True, edit=None, **kw):
         if p.returncode != 0:
             raise RuntimeError("evidence %s failed: %s%s" % (tid, p.stdout, p.stderr))
         p = conductor(r, "merge", tid)
-        if p.returncode != 0:
+        if p.returncode != 0 and not (tid in no_commit and "PARK: %s no-commits" % tid in p.stdout):
             raise RuntimeError("merge %s failed: %s%s" % (tid, p.stdout, p.stderr))
+    conductor(r, "next")                          # the run stops once nothing is ready
     if finish:
         r["finish"] = conductor(r, "finish")
     return r

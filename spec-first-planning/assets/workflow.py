@@ -1553,7 +1553,80 @@ def check_conductor(ctx):
         return False, evidence, (
             "NEXT: conductor factory-conductor usage: record each dispatch conductor status "
             "lists as STATUS: unmetered, then conductor resume, then run workflow.py next")
+    line = no_commits_line(ctx, run)
+    if line:
+        return False, "no-commits", line
     return True, "stopped:%s:%s" % (rid, reason), None     # R27: routes to finish
+
+
+def no_commits_tasks(data):
+    """Tasks parked no-commits whose verify and review passed (R3): a check-only task."""
+    out = []
+    for tid in data.get("order") or []:
+        t = (data.get("tasks") or {}).get(tid) or {}
+        runs = t.get("verify_runs") or []
+        if (t.get("status") == "parked" and t.get("park_reason") == "no-commits" and runs
+                and all(r.get("ok") for r in runs)
+                and (t.get("review") or {}).get("verdict") == "pass"):
+            out.append(tid)
+    return out
+
+
+def pinned_steps(data, tid):
+    """The task's verify steps from the run's pinned plan file, which must still hash to
+    the run's plan_sha256 (the conductor's own rule), else Unready."""
+    path = data.get("plan_envelope") or ""
+    try:
+        with open(path, "rb") as f:
+            raw = f.read()
+    except OSError as e:
+        raise Unready("conductor no-commits cannot read the pinned plan: %s" % e)
+    if hashlib.sha256(raw).hexdigest() != data.get("plan_sha256"):
+        raise Unready("conductor no-commits the pinned plan changed since init")
+    for t in json.loads(raw)["predicate"]["payload"]["tasks"]:
+        if t.get("id") == tid:
+            return t.get("verify") or []
+    raise Unready("conductor no-commits the pinned plan has no task %s" % tid)
+
+
+def no_commits_line(ctx, run):
+    """None when every no-commits task's re-run passed at the run branch head, else the
+    WAIT or STOP line. Each result is an observation keyed by run, task and head, written
+    before the run starts, so an earlier run's or an earlier head's result is never used."""
+    rid, data, _d = run
+    tids = no_commits_tasks(data)
+    if not tids:
+        return None
+    head = git(ctx["root"], "rev-parse", "--verify", "-q",
+               "refs/heads/%s^{commit}" % data.get("run_branch")).stdout.strip()
+    if not head:
+        return "STOP: human conductor no-commits the run branch %s is missing" % data.get(
+            "run_branch")
+    obs = ctx["wf"]["observations"].setdefault("no_commits", {})
+    for tid in tids:
+        key = "%s/%s" % (rid, tid)
+        entry = obs.get(key) or {}
+        if entry.get("head") == head and entry.get("result") == "ok":
+            continue
+        if entry.get("head") == head and entry.get("result"):
+            return "STOP: human integration-incomplete %s no-commits %s" % (tid, entry["result"])
+        if entry.get("head") != head:
+            obs[key] = {"head": head, "result": None}
+            remember(ctx, ctx["wf"])
+        steps = pinned_steps(data, tid)
+        out = {}
+        line = detached_line(ctx, "conductor", ["no-commits", rid, tid, head],
+                             ["job", "no-commits", ctx["root"], head, json.dumps(steps),
+                              sibling("factory-conductor", "conductor.py")],
+                             ["no-commits", tid, head[:12]], out)
+        if line and not out.get("result"):
+            return line                                   # WAIT, lost or timeout
+        obs[key] = {"head": head, "result": out["result"],
+                    "commands": [r["command"] for r in out.get("runs") or [] if r.get("ok")]}
+        remember(ctx, ctx["wf"])
+        if out["result"] != "ok":
+            return "STOP: human integration-incomplete %s no-commits %s" % (tid, out["result"])
+    return None
 
 
 def run_of(ctx):
@@ -1651,15 +1724,22 @@ def check_finish(ctx):
         first = (report["violations"] or report["stale"])[0]
         return False, "envelope", "STOP: human finish check-envelope %s" % (
             str(first).split("\n")[0])
+    rechecked = []
+    nc = ctx["wf"]["observations"].get("no_commits") or {}
     for tid in data.get("order") or []:
         task = data["tasks"].get(tid) or {}
+        entry = nc.get("%s/%s" % (run[0], tid)) or {}
+        if (task.get("status") != "proven" and tid in no_commits_tasks(data)
+                and entry.get("result") == "ok" and entry.get("head") == integ.get("head")):
+            rechecked += entry.get("commands") or []      # R3: its re-run at this head passed
+            continue
         if task.get("status") != "proven":
             reason = task.get("park_reason") or task.get("status")
             hint = (" (verify-maintain verification-skill-forge)"
                     if reason == "feature-unmapped" else "")
             return False, "incomplete", "STOP: human integration-incomplete %s %s%s" % (
                 tid, reason, hint)
-    ran = [x.get("command") for x in integ.get("runs") or [] if x.get("ok")]
+    ran = [x.get("command") for x in integ.get("runs") or [] if x.get("ok")] + rechecked
     for name, argv in [("rail-" + k, planned(v)) for k, v in sorted(rails_of(ctx).items())] + [
             ("audit", AUDIT_ARGV)]:
         if argv not in ran:
