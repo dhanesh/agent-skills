@@ -1362,7 +1362,8 @@ def check_push(ctx):
     block = grant_of(ctx)["block"]
     work, granted = block["work_branch"], block["grant_commit"]
     run = feature_run(ctx)
-    if run is not None and (run[1].get("finished") or {}).get("pr"):
+    if run is not None and ((run[1].get("finished") or {}).get("pr") or (
+            ctx["wf"]["observations"].get("run_pr") or {}).get("run") == run[0]):
         # the run's PR exists on the pushed base: later moves of the work branch (a
         # deletion after the merge) are the merge step's to judge
         return True, "pr:" + run[0], None
@@ -1668,7 +1669,10 @@ def check_finish(ctx):
                 name, show(argv))
     if not fin.get("pushed"):
         return False, evidence, remote_line(ctx, run, "push", "push_branch") or retry
-    if not fin.get("pr"):
+    number, problem = run_pr(ctx, run)
+    if problem:
+        return False, "pr-view", "STOP: human pr-view %s" % problem
+    if number is None:
         return False, evidence, remote_line(ctx, run, "pr", "open_pr") or retry
     root = ctx["root"]
     block = grant_of(ctx)["block"]
@@ -1711,6 +1715,15 @@ def check_finish(ctx):
         problem = forge_lint_at(root, head, skill)
         if problem:
             return False, "lint", "STOP: human finish forge-lint %s" % problem
+    touched = {p for p in git(root, "diff", "--name-only", grant, head).stdout.split("\n") if p}
+    facts = {"head": head, "old_files_edited": sorted(touched & set(out.get("old_files") or [])),
+             "where_files_edited": sorted(p for p in touched if p not in (out.get("old_files") or [])
+                                          and OLD_TEST_RE.search(p) is None and where_names(
+                                              p, [t.get("where") for t in payload.get("tasks") or []
+                                                  if t.get("where")]))}
+    if ctx["wf"]["observations"].get("finish") != facts:
+        ctx["wf"]["observations"]["finish"] = facts      # an observation for the PR section
+        remember(ctx, ctx["wf"])
     return True, "finish:" + head, None
 
 
@@ -1771,12 +1784,198 @@ def finish_changes_tests(ctx):
     return sorted(paths)
 
 
+# ---------------------------------------------------------------- retarget, merge (R3)
+
+SECTION_MARKER = "<!-- workflow: how to run -->"
+GH_TIMEOUT = 60
+
+
+def gh_json(root, argv):
+    """(parsed JSON, None) | (None, "none") when gh says no pull requests found (matched in
+    its stderr text, which also carries hint: lines) | (None, <first stderr line that is not
+    a hint>)."""
+    try:
+        p = subprocess.run(["gh"] + list(argv), cwd=root, capture_output=True, text=True,
+                           timeout=GH_TIMEOUT, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return None, str(exc).splitlines()[0][:200] if str(exc) else "gh failed"
+    if p.returncode != 0:
+        if "no pull requests found" in p.stderr:
+            return None, "none"
+        lines = [l for l in p.stderr.splitlines() if l.strip() and not l.lstrip().startswith(
+            ("hint:", "-"))]
+        return None, (lines[0] if lines else "exit %d" % p.returncode)[:200]
+    try:
+        return json.loads(p.stdout), None
+    except ValueError:
+        return None, "unreadable gh output"
+
+
+def run_pr(ctx, run):
+    """(PR number or None, problem): the run's PR from its finished record, else from the
+    stored observation, else (R3) an open PR from the run branch whose head is the
+    integration head, found with gh pr view and then stored (a gh pr create that timed out
+    after the host made the PR)."""
+    fin = run[1].get("finished") or {}
+    if fin.get("pr"):
+        if isinstance(fin.get("pr_number"), int):
+            return fin["pr_number"], None
+        m = re.search(r"/pull/([1-9][0-9]*)\b", str(fin.get("pr")))
+        if m:
+            return int(m.group(1)), None
+    obs = ctx["wf"]["observations"]
+    if obs.get("run_pr", {}).get("run") == run[0]:
+        return obs["run_pr"]["number"], None
+    if not fin:
+        return None, None
+    data, problem = gh_json(ctx["root"], ["pr", "view", str(run[1].get("run_branch")),
+                                          "--json", "number,state,headRefOid"])
+    if problem == "none":
+        return None, None
+    if problem:
+        return None, problem
+    head = (fin.get("integration") or {}).get("head")
+    if data.get("state") == "OPEN" and head and data.get("headRefOid") == head:
+        obs["run_pr"] = {"run": run[0], "number": data["number"]}
+        remember(ctx, ctx["wf"])
+        return data["number"], None
+    return None, None
+
+
+def pr_view(ctx):
+    if "pr_view" not in ctx:
+        run = run_of(ctx)
+        number, problem = run_pr(ctx, run)
+        if problem or number is None:
+            ctx["pr_view"] = (None, problem or "no-pr")
+        else:
+            data, problem = gh_json(ctx["root"], [
+                "pr", "view", str(number), "--json",
+                "number,state,baseRefName,body,headRefOid,mergeCommit"])
+            ctx["pr_view"] = (data, "pr %d not found" % number if problem == "none" else problem)
+    return ctx["pr_view"]
+
+
+def pr_section(ctx):
+    """The section workflow.py appends to the run PR's body (R3, S4): how to run the change
+    and every human record, from durable state only, every list sorted, no clock."""
+    wf = ctx["wf"]
+    lines = [SECTION_MARKER, "## How to run this change", "", "```sh"]
+    for stack, rail in sorted(rails_of(ctx).items()):
+        lines.append(shlex.join(rail))
+    lines += ["```", ""]
+    recs = sorted(wf.get("human_records") or [],
+                  key=lambda r: (r.get("kind", ""), r.get("by", ""), json.dumps(r, sort_keys=True)))
+    lines.append("### Human records")
+    if recs:
+        for r in recs:
+            detail = {k: v for k, v in sorted(r.items()) if k not in ("kind", "by", "at")}
+            lines.append("- %s by %s: %s" % (r.get("kind"), r.get("by"),
+                                             json.dumps(detail, sort_keys=True)))
+    else:
+        lines.append("- none")
+    facts = wf["observations"].get("finish") or {}
+    for title, key in (("Old test files the run edited", "old_files_edited"),
+                       ("Files a [where:] names that the run edited (the head's copy)",
+                        "where_files_edited")):
+        lines += ["", "### " + title]
+        lines += ["- %s" % p for p in facts.get(key) or []] or ["- none"]
+    allowed = finish_changes_tests(ctx)
+    lines += ["", "### [changes-tests:] files (their old ids were not required to pass)"]
+    lines += ["- %s" % p for p in allowed] or ["- none"]
+    return "\n".join(lines) + "\n"
+
+
+def normalised(text):
+    return "\n".join(l.rstrip() for l in (text or "").replace("\r\n", "\n").split("\n")).strip()
+
+
+def section_present(body, section):
+    """Byte for byte up to edge and line-end whitespace (how a host stores a body after
+    gh pr edit is not checked offline)."""
+    return normalised(section) in normalised(body)
+
+
+def body_with_section(body, section):
+    """The PR body cut at the marker, plus the section: a second retarget never appends a
+    second section."""
+    head = (body or "").split(SECTION_MARKER)[0].rstrip()
+    return (head + "\n\n" if head else "") + section
+
+
+def check_retarget(ctx):
+    data, problem = pr_view(ctx)
+    if problem:
+        return False, "pr-view", "STOP: human pr-view %s" % problem
+    if data.get("state") != "OPEN":
+        return True, "pr:" + str(data.get("state")), None     # merge judges a closed PR
+    section = pr_section(ctx)
+    evidence = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()[:16]
+    if data.get("baseRefName") == ctx["default"] and section_present(data.get("body"), section):
+        return True, evidence, None
+    cc = sibling_module("spec-first-planning", "contract_check.py", "_wf_contract_check")
+    rep = cc.check_grant(ctx["root"], "open_pr", subject=plan_of(ctx)["path"])
+    if rep.get("status") != "COVERED":
+        return False, "grant", "STOP: human push %s %s (open_pr, retarget)" % (
+            str(rep.get("status")).lower(), rep.get("reason"))
+    d = os.path.join(ctx["root"], ".skill-contract", "workflow", ctx["wf"]["slug"])
+    os.makedirs(d, exist_ok=True)
+    path = os.path.join(d, "pr-body.md")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(body_with_section(data.get("body"), section))
+    return False, evidence, (
+        "NEXT: retarget gh pr edit %d --base %s --body-file %s, then run workflow.py next"
+        % (data["number"], ctx["default"], shlex.quote(path)))
+
+
+def merge_verdict(ctx):
+    """(done, line) for the run PR (R3 merge)."""
+    data, problem = pr_view(ctx)
+    if problem:
+        return False, "STOP: human pr-view %s" % problem
+    head = ((run_of(ctx)[1].get("finished") or {}).get("integration") or {}).get("head")
+    state = data.get("state")
+    if state == "MERGED":
+        if data.get("baseRefName") != ctx["default"]:
+            return False, ("STOP: human merged-off-default (remedy: open a PR from the work "
+                           "branch to %s)" % ctx["default"])
+        if data.get("headRefOid") != head:
+            return False, ("STOP: human merge-head-changed (a push after integration shipped "
+                           "commits nobody tested; unverified)")
+        return True, None
+    if state == "CLOSED":
+        return False, "STOP: human pr-closed"
+    if data.get("headRefOid") != head:
+        return False, ("STOP: human head-moved (reset the run branch to the integration head "
+                       "%s, or workflow.py restart-run)" % (head or "")[:12])
+    return False, "STOP: human merge"
+
+
+def check_merge(ctx):
+    done, line = merge_verdict(ctx)
+    return done, "merge", line
+
+
+def terminal_done(ctx, gpath, genv):
+    """True when the run PR is merged into the default branch at the integration head:
+    judged before the wrong-branch guard, so a human back on the default branch, or with
+    the work and run branches deleted, gets DONE."""
+    try:
+        if granted_ctx(ctx, gpath, genv):
+            return False
+        if feature_run(ctx) is None:
+            return False
+        return merge_verdict(ctx)[0]
+    except (Unready, Refused, OSError, KeyError, TypeError):
+        return False
+
+
 CHECKS = {"work-branch": check_work_branch, "spec": check_spec, "lint": check_lint,
           "verify-loop": check_verify_loop, "safety-net": check_safety_net,
           "security-baseline": check_security_baseline, "plan": check_plan,
           "verify-skill": check_verify_skill, "gate-plan": check_gate_plan,
           "grant": check_grant, "push": check_push, "conductor": check_conductor,
-          "finish": check_finish}
+          "finish": check_finish, "retarget": check_retarget, "merge": check_merge}
 
 
 # ---------------------------------------------------------------- human records
@@ -1861,6 +2060,9 @@ def cmd_next(a):
                    .get("plan", {}).get("run_branch")) if gpath else None
     allowed = {b for b in (ident.get("work_branch"), ident.get("run_branch"), granted_run) if b}
     if allowed and ctx["branch"] not in allowed:
+        if gpath and terminal_done(ctx, gpath, genv):
+            print("DONE")
+            return 0
         return emit_stop("wrong-branch %s" % (ctx["branch"] or "HEAD"))
 
     bad = tamper_line(wf)

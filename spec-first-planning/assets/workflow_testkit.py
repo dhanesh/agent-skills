@@ -250,6 +250,25 @@ def conductor(r, *argv):
                           capture_output=True, text=True, cwd=r["root"], env=conductor_env(r))
 
 
+def set_pr(r, number, **fields):
+    """Change PR `number`'s record in the bench gh shim's log (state, base, headRefOid,
+    mergeCommit, body ...), as a host would after a merge or a close."""
+    import json
+    path = conductor_env(r)["BENCH_PR_LOG"]
+    with open(path, encoding="utf-8") as f:
+        recs = [json.loads(line) for line in f if line.strip()]
+    recs[number - 1].update(fields)
+    with open(path, "w", encoding="utf-8") as f:
+        for rec in recs:
+            f.write(json.dumps(rec) + "\n")
+
+
+def gh(r, *argv):
+    """Run the bench gh shim in the repo, as the agent would."""
+    return subprocess.run(["gh", *argv], capture_output=True, text=True, cwd=r["root"],
+                          env=conductor_env(r))
+
+
 def finished_repo(root=None, finish=True, edit=None, **kw):
     """granted_repo, the work branch pushed, conductor init, every task driven through
     start, a real commit, verify, review, evidence and merge, then (finish=True) conductor

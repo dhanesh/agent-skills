@@ -27,14 +27,20 @@ def git(root, *args):
                           text=True).stdout.strip()
 
 
+GH_SHIM_DIR = os.path.join(os.path.dirname(os.path.dirname(HERE)), "scripts", "bench", "shims")
+# the bench gh shim comes first on PATH in every test, so no test can reach the real gh
+# (with no BENCH_PR_LOG it refuses every PR command)
 ENV = dict(os.environ, SPEC_LINT_SKILL_ROOTS="", WORKFLOW_WAIT_S="60",
+           PATH=GH_SHIM_DIR + os.pathsep + os.environ.get("PATH", ""),
            SKILL_CONTRACT_PATH=os.environ.get("SKILL_CONTRACT_PATH")
            or os.path.dirname(os.path.dirname(HERE)))  # no installed-copy staleness in tests
 
 
 def run(root, *args, env=None):
+    # the PR log conductor_env uses, so gh pr view in workflow.py sees the run's PRs
+    env = env or dict(ENV, BENCH_PR_LOG=os.path.join(root, ".git", "prs.jsonl"))
     p = subprocess.run([sys.executable, TOOL, args[0], "--root", root, *args[1:]],
-                       capture_output=True, text=True, env=env or ENV)
+                       capture_output=True, text=True, env=env)
     return p.returncode, p.stdout, p.stderr
 
 
@@ -1951,7 +1957,7 @@ class RenewTest(GrantedBase):
 
 
 
-FINISH_REST = "STOP: human retarget unmapped"   # finish passed; retarget is not built yet
+FINISH_REST = "NEXT: retarget gh pr edit 1 --base main"   # finish passed
 
 
 class FinishTest(unittest.TestCase):
@@ -1981,6 +1987,9 @@ class FinishTest(unittest.TestCase):
         st["finished"].update(finished)
         with open(path, "w") as f:
             json.dump(st, f)
+        prs = os.path.join(self.root, ".git", "prs.jsonl")
+        if finished.get("pr") is False and os.path.exists(prs):
+            os.remove(prs)                        # and the host has no PR either
         return st
 
     def log(self, event, **fields):
@@ -2242,6 +2251,146 @@ class FinishLintTest(unittest.TestCase):
         r = K.finished_repo(edit=edit)
         code, out, err = run(r["root"], "next", "--feature", "x")
         self.assertTrue(out.startswith("STOP: human finish forge-lint"), out)
+
+
+
+MARKER = "<!-- workflow: how to run -->"
+
+
+class RetargetMergeTest(unittest.TestCase):
+    """R3 retarget and merge on a run that conductor really finished, with the bench gh
+    shim as the host."""
+
+    def setUp(self):
+        sys.path.insert(0, HERE)
+        import workflow_testkit as K
+        self.K = K
+        self.r = K.finished_repo()
+        self.root = self.r["root"]
+        st = os.path.join(self.root, ".skill-contract", "runs", self.r["run_id"], "state.json")
+        with open(st) as f:
+            self.head = json.load(f)["finished"]["integration"]["head"]
+
+    def next(self):
+        code, out, err = run(self.root, "next", "--feature", "x",
+                             env=dict(ENV, **self.K.conductor_env(self.r)))
+        return code, out.strip()
+
+    def retarget(self):
+        code, line = self.next()
+        self.assertTrue(line.startswith("NEXT: retarget gh pr edit 1 --base main --body-file "),
+                        line)
+        argv = shlex.split(line[len("NEXT: retarget "):].split(", then")[0])
+        p = self.K.gh(self.r, *argv[1:])
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return argv[-1]
+
+    def body(self):
+        return json.loads(self.K.gh(self.r, "pr", "view", "1", "--json", "body").stdout)["body"]
+
+    def test_retarget_line_and_body_file(self):
+        code, line = self.next()
+        self.assertEqual(code, 0, line)
+        self.assertTrue(line.startswith("NEXT: retarget gh pr edit 1 --base main --body-file "),
+                        line)
+        path = shlex.split(line[len("NEXT: retarget "):].split(", then")[0])[-1]
+        with open(path) as f:
+            text = f.read()
+        old = self.body()
+        self.assertTrue(text.startswith(old.rstrip("\n")), text[:200])
+        self.assertEqual(text.count(MARKER), 1)
+        self.assertIn("```sh\n" + "python3 -m unittest discover" + "\n```", text)
+
+    def test_after_retarget_the_merge_waits_for_the_human(self):
+        self.retarget()
+        self.assertEqual(self.next(), (3, "STOP: human merge"))
+
+    def test_a_second_body_never_adds_a_second_section(self):
+        self.retarget()
+        self.K.set_pr(self.r, 1, base="feat")        # someone set the base back
+        code, line = self.next()
+        path = shlex.split(line[len("NEXT: retarget "):].split(", then")[0])[-1]
+        with open(path) as f:
+            self.assertEqual(f.read().count(MARKER), 1)
+
+    def test_a_base_change_without_the_section_repeats_retarget(self):
+        self.K.gh(self.r, "pr", "edit", "1", "--base", "main")
+        self.assertTrue(self.next()[1].startswith("NEXT: retarget gh pr edit 1"))
+
+    def test_retarget_under_a_revoked_grant_asks(self):
+        subprocess.run([sys.executable, os.path.join(HERE, "contract_check.py"),
+                        "revoke-grant", "--root", self.root], check=True, capture_output=True)
+        code, line = self.next()
+        self.assertEqual(code, 3)
+        self.assertTrue(line.startswith("STOP: human push ask revoked"), line)
+
+    def test_a_grant_revoked_after_retarget_does_not_stop_merge(self):
+        self.retarget()
+        subprocess.run([sys.executable, os.path.join(HERE, "contract_check.py"),
+                        "revoke-grant", "--root", self.root], check=True, capture_output=True)
+        self.assertEqual(self.next(), (3, "STOP: human merge"))
+
+    def test_merge_outcomes(self):
+        self.retarget()
+        rows = [({"state": "MERGED", "headRefOid": self.head, "mergeCommit": {"oid": "m"}},
+                 (0, "DONE")),
+                ({"state": "MERGED", "headRefOid": "0" * 40, "mergeCommit": {"oid": "m"}},
+                 (3, "STOP: human merge-head-changed")),
+                ({"state": "CLOSED", "headRefOid": self.head, "mergeCommit": None},
+                 (3, "STOP: human pr-closed")),
+                ({"state": "OPEN", "headRefOid": "0" * 40, "mergeCommit": None},
+                 (3, "STOP: human head-moved")),
+                ({"state": "MERGED", "base": "feat", "headRefOid": self.head,
+                  "mergeCommit": {"oid": "m"}}, (3, "STOP: human merged-off-default"))]
+        for fields, want in rows:
+            with self.subTest(fields):
+                self.K.set_pr(self.r, 1, **dict({"base": "main"}, **fields))
+                code, line = self.next()
+                self.assertEqual((code, line.split(" (")[0]), want, line)
+
+    def test_a_human_back_on_main(self):
+        self.retarget()
+        git(self.root, "checkout", "-q", "main")
+        self.assertEqual(self.next(), (3, "STOP: wrong-branch main"))
+        self.K.set_pr(self.r, 1, state="MERGED", headRefOid=self.head, mergeCommit={"oid": "m"})
+        self.assertEqual(self.next(), (0, "DONE"))
+        git(self.root, "branch", "-D", "factory/x", "feat")
+        self.assertEqual(self.next(), (0, "DONE"))
+
+    def test_a_closed_pr_is_not_adopted(self):
+        path = os.path.join(self.root, ".skill-contract", "runs", self.r["run_id"], "state.json")
+        with open(path) as f:
+            st = json.load(f)
+        st["finished"]["pr"] = False
+        with open(path, "w") as f:
+            json.dump(st, f)
+        self.K.set_pr(self.r, 1, state="CLOSED")
+        code, line = self.next()
+        self.assertTrue(line.startswith("NEXT: finish factory-conductor finish --retry-remote"),
+                        line)
+
+    def test_a_pr_the_run_did_not_record_is_found(self):
+        path = os.path.join(self.root, ".skill-contract", "runs", self.r["run_id"], "state.json")
+        with open(path) as f:
+            st = json.load(f)
+        st["finished"]["pr"] = False
+        with open(path, "w") as f:
+            json.dump(st, f)
+        log = self.K.conductor_env(self.r)["BENCH_PR_LOG"]
+        self.K.set_pr(self.r, 1, headRefOid="0" * 40)    # not at the integration head
+        code, line = self.next()
+        self.assertTrue(line.startswith("NEXT: finish factory-conductor finish --retry-remote"),
+                        line)
+        self.K.set_pr(self.r, 1, headRefOid=self.head)
+        os.rename(log, log + ".away")             # gh pr view <run branch>: no PR found
+        code, line = self.next()
+        self.assertTrue(line.startswith("NEXT: finish factory-conductor finish --retry-remote"),
+                        line)
+        os.rename(log + ".away", log)             # the host made the PR after all
+        code, line = self.next()
+        self.assertTrue(line.startswith("NEXT: retarget gh pr edit 1"), line)
+        os.remove(log)                            # a PR found once and then gone
+        self.assertEqual(self.next(), (3, "STOP: human pr-view pr 1 not found"))
 
 
 if __name__ == "__main__":
