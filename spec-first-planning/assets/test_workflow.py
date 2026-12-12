@@ -1921,7 +1921,7 @@ class RenewTest(GrantedBase):
 
 
 
-FINISH_REST = "STOP: human finish unmapped the uncovered"   # checks not in this build yet
+FINISH_REST = "STOP: human retarget unmapped"   # finish passed; retarget is not built yet
 
 
 class FinishTest(unittest.TestCase):
@@ -2139,6 +2139,62 @@ class ChangesTestsSummaryTest(unittest.TestCase):
                 lines = [l for l in p.stdout.splitlines() if l.startswith("CHANGES_TESTS: ")]
                 self.assertEqual(lines, ["CHANGES_TESTS: b/test_b.py",
                                          "CHANGES_TESTS: test_tally.py"])
+
+
+
+class UncoveredTest(unittest.TestCase):
+    """R3 finish: a unit outside rank_risk's covered, in a file the run touched, that
+    existed at grant_commit, gives uncovered (workflow.uncovered_units)."""
+
+    def setUp(self):
+        sys.path.insert(0, HERE)
+        import workflow
+        self.W = workflow
+        self.d, self.g = pt_repo()
+        for p in os.listdir(self.d):
+            if p != ".git":
+                path = os.path.join(self.d, p)
+                shutil.rmtree(path) if os.path.isdir(path) else os.remove(path)
+        self.g = pt_commit(self.d, {
+            "tally.py": "def f(x):\n    return x + 1\n",
+            "other.py": "def g(x):\n    return x * 2\n",
+            "test_tally.py": "import unittest\nimport tally\n\n\nclass T(unittest.TestCase):\n"
+                             "    def test_f(self):\n        self.assertEqual(tally.f(1), 2)\n"})
+
+    def units(self, edits):
+        h = pt_commit(self.d, edits)
+        return self.W.uncovered_units(self.d, self.g, h, ["python"])
+
+    def test_a_touched_old_unit_with_no_test(self):
+        self.assertEqual(self.units({"other.py": "def g(x):\n    return x * 3\n"}),
+                         (["other.py::g"], None))
+
+    def test_a_new_unit_is_not_judged(self):
+        self.assertEqual(self.units({"new.py": "def h(x):\n    return x\n"}), ([], None))
+
+    def test_a_covered_unit_passes(self):
+        self.assertEqual(self.units({"tally.py": "def f(x):\n    return 1 + x\n"}), ([], None))
+
+    def test_an_untouched_uncovered_unit_passes(self):
+        self.assertEqual(self.units({"tally.py": "def f(x):\n    return 1 + x\n"})[0], [])
+
+
+class FinishLintTest(unittest.TestCase):
+    """R3 finish: forge.py lint re-runs on the verify skill at the integration head."""
+
+    def test_a_task_that_breaks_the_verify_skill_stops(self):
+        sys.path.insert(0, HERE)
+        import workflow_testkit as K
+
+        def edit(wt, tid):
+            with open(os.path.join(wt, ".claude", "skills", "verify-notes", "SKILL.md"),
+                      "a") as f:
+                f.write("\nTODO: fill in the drive steps.\n")
+            with open(os.path.join(wt, "t.txt"), "w") as f:
+                f.write("x\n")
+        r = K.finished_repo(edit=edit)
+        code, out, err = run(r["root"], "next", "--feature", "x")
+        self.assertTrue(out.startswith("STOP: human finish forge-lint"), out)
 
 
 if __name__ == "__main__":

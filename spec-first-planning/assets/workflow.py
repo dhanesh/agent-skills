@@ -644,8 +644,13 @@ def in_scope(path, paths):
 
 def rank_at_head(ctx, stack):
     """rank_risk.py --stack <stack> on a clean clone of HEAD: (dict, problem)."""
+    return rank_at(ctx["root"], ctx["head"], stack)
+
+
+def rank_at(root, commit, stack):
+    """rank_risk.py --stack <stack> on a clean clone of `commit`: (dict, problem)."""
     runs = sibling_runs()
-    clone = runs.clean_clone(ctx["root"], ctx["head"], "rank-%s-%s" % (stack, ctx["head"][:12]))
+    clone = runs.clean_clone(root, commit, "rank-%s-%s" % (stack, commit[:12]))
     try:
         p = run_tool([sys.executable, sibling("test-safety-net", "rank_risk.py"), "--stack",
                       stack, clone], clone)
@@ -1694,8 +1699,65 @@ def check_finish(ctx):
             "STOP: human protected-changed %s (remedy: workflow.py restart-run with a "
             "corrected [where:], or, for a test whose behaviour change is intended, "
             "workflow.py changes-tests --by <name> <path>)" % ",".join(changed))
-    return False, "finished", ("STOP: human finish unmapped the uncovered and forge-lint "
-                               "checks are not in this build")
+    waived_all, waived_units = finish_waivers(ctx["wf"])
+    if not waived_all:
+        units, problem = uncovered_units(root, grant, head, sorted(rails_of(ctx)))
+        if problem:
+            return False, "rank", "STOP: human finish rank %s" % problem
+        units = [u for u in units if u not in waived_units]
+        if units:
+            return False, "uncovered", "STOP: human uncovered %s" % units[0]
+    if skill:
+        problem = forge_lint_at(root, head, skill)
+        if problem:
+            return False, "lint", "STOP: human finish forge-lint %s" % problem
+    return True, "finish:" + head, None
+
+
+def finish_waivers(wf):
+    """(all units waived, the set of waived unit ids): a verify-loop waiver waives the net
+    and so this check for every unit; a safety-net waiver covers the units it names."""
+    recs = [r for r in wf.get("human_records") or [] if r.get("kind") == "waive"]
+    return (any(r.get("step") == "verify-loop" for r in recs),
+            {u for r in recs if r.get("step") == "safety-net" for u in r.get("units") or []})
+
+
+def uncovered_units(root, grant, head, stacks):
+    """(sorted unit ids, problem): units outside rank_risk's `covered` at the head, in files
+    that `git diff grant head` touches, that also exist at grant (a new unit is the
+    evidence gate's to prove). rank_risk's covered means named by a test, not run."""
+    touched = {p for p in git(root, "diff", "--name-only", grant, head).stdout.split("\n") if p}
+    out = set()
+    for stack in stacks:
+        at_head, problem = rank_at(root, head, stack)
+        if problem:
+            return None, problem
+        at_grant, problem = rank_at(root, grant, stack)
+        if problem:
+            return None, problem
+        old = set(at_grant.get("covered") or []) | {
+            u["id"] for k in ("ranked", "remainder", "not_netted") for u in at_grant.get(k) or []}
+        out |= {u["id"] for k in ("ranked", "remainder", "not_netted")
+                for u in at_head.get(k) or [] if u.get("path") in touched and u["id"] in old}
+    return sorted(out), None
+
+
+def forge_lint_at(root, head, skill):
+    """None when forge.py lint passes on the verify skill in a clean clone of `head`, else
+    the first FAIL line (forge counts a feature-map edit as success, so the skill is not
+    frozen, but it must still lint at the integration head)."""
+    forge = sibling("verification-skill-forge", "forge.py")
+    clone = sibling_runs().clean_clone(root, head, "flint-" + head[:12])
+    try:
+        p = run_tool([sys.executable, forge, "lint", os.path.join(clone, skill)], clone)
+    finally:
+        shutil.rmtree(clone, ignore_errors=True)
+    if p is None:
+        return "timeout"
+    if p.returncode == 0:
+        return None
+    fails = [l for l in p.stdout.splitlines() if l.startswith("FAIL")]
+    return (fails[0] if fails else "exit=%d" % p.returncode)[:200]
 
 
 def finish_changes_tests(ctx):
