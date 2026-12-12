@@ -141,7 +141,8 @@ import spec_lint  # noqa: E402  (shared parser lives beside this script)
 import spec_to_tasks  # noqa: E402
 
 USAGE = ("usage: write_grant.py --root DIR --spec REL_SPEC --plan PLAN_ENVELOPE_PATH "
-        "--answers ANSWERS.json (--accepted-by NAME | --check-answers) [--ontology FILE]")
+        "--answers ANSWERS.json (--accepted-by NAME | --check-answers) [--ontology FILE] "
+        "[--renew GRANT_ID]")
 PIPELINE_USAGE = ("usage: write_grant.py --pipeline --root DIR --answers ANSWERS.json "
                   "--accepted-by NAME")
 
@@ -1376,10 +1377,43 @@ def build_parser():
                          "and write nothing; prints CHECK_ANSWERS: PASS")
     ap.add_argument("--accepted-by", default=None, dest="accepted_by",
                     help="the human who said yes (not needed with --check-answers)")
+    ap.add_argument("--renew", default=None, metavar="GRANT_ID",
+                    help="renew this feature's lapsed workflow grant mid-run: re-check only "
+                         "the answers and the plan pin, copy its workflow block, run no "
+                         "pre-grant step check")
     ap.add_argument("--ontology", default=None,
                     help="the durable ontology file the spec's USE bullets import from "
                          "(the repo's docs/ontology.md), relative to --root or absolute")
     return ap
+
+
+def renew_block(root, slug, plan_rel, answers, gid):
+    """(refusal, stop) or (None, block): the workflow block of grant `gid`, when it is an
+    autonomy grant of this feature that pins this plan, and the answers pass the workflow's
+    answer check against it."""
+    import contract_check
+    import workflow
+    if not contract_check.ID_RE.match(gid or ""):
+        return "--renew %s is not a grant id" % gid, True
+    path = os.path.join(contract_check.envelope_dir(root), gid + ".json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            env = json.load(f)
+        block = env["predicate"]["payload"]["workflow"]
+        kind = env.get("predicateType")
+    except (OSError, ValueError, KeyError, TypeError):
+        return "--renew %s names no workflow grant in %s" % (
+            gid, contract_check.envelope_dir(root)), True
+    if kind != workflow.GRANT_KIND or not isinstance(block, dict) or block.get("slug") != slug:
+        return "--renew %s is not a workflow grant of feature %s" % (gid, slug), True
+    pinned = (block.get("plan") or {}).get("path")
+    if os.path.normpath(str(pinned)) != os.path.normpath(plan_rel):
+        return "--renew %s pins plan %s, not --plan %s" % (gid, pinned, plan_rel), True
+    problem = workflow.workflow_answer_problem(answers, block.get("work_branch"),
+                                               (block.get("plan") or {}).get("run_branch"))
+    if problem:
+        return problem, False
+    return None, block
 
 
 def main(argv=None):
@@ -1447,14 +1481,27 @@ def main(argv=None):
     except GrantRefused as exc:
         return refuse(str(exc), True)
 
-    # The workflow's pre-grant checks (spec R8): run fresh, and no flag skips them.
-    try:
-        refusal, block = workflow.grant_gate(root, spec_rel, plan_rel, answers,
-                                             ontology=a.ontology, write=not a.check_answers)
-    except workflow.Refused as exc:
-        refusal, block = str(exc), True
-    if refusal:
-        return refuse(refusal, block is True)
+    if a.renew:
+        # R8 --renew: the tree is on the run branch with merged tasks, where the posture
+        # keys or the branch check would fail for no fault; the old block (grant_commit,
+        # human records) is copied, so every later check keeps the original baseline
+        refusal, block = renew_block(root, slug, plan_rel, answers, a.renew)
+        if refusal:
+            return refuse(refusal, block is True)
+        print("RENEW: %s grant_commit=%s work_branch=%s" % (
+            a.renew, block["grant_commit"], block["work_branch"]))
+        for rec in block.get("human_records") or []:
+            print("RENEW: record %s by %s" % (rec.get("kind"), rec.get("by")))
+    else:
+        # The workflow's pre-grant checks (spec R8): run fresh, and no flag skips them.
+        try:
+            refusal, block = workflow.grant_gate(root, spec_rel, plan_rel, answers,
+                                                 ontology=a.ontology,
+                                                 write=not a.check_answers)
+        except workflow.Refused as exc:
+            refusal, block = str(exc), True
+        if refusal:
+            return refuse(refusal, block is True)
     if a.check_answers:
         print("CHECK_ANSWERS: PASS")
         return 0

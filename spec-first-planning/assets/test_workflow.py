@@ -1556,6 +1556,26 @@ class PushTest(GrantedBase):
         self.assertEqual(code, 3)
         self.assertTrue(line.startswith("STOP: human push remote-differs"), line)
 
+    def test_init_without_a_push_does_not_drive_the_run(self):
+        p = subprocess.run([sys.executable, CONDUCTOR, "init", "--plan", self.r["plan"],
+                            "--root", self.root], capture_output=True, text=True, env=ENV,
+                           cwd=self.root)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        code, line = self.next()
+        self.assertEqual(step_of(line), "push", line)
+
+    def test_a_work_branch_commit_after_init_still_stops(self):
+        self.push()
+        p = subprocess.run([sys.executable, CONDUCTOR, "init", "--plan", self.r["plan"],
+                            "--root", self.root], capture_output=True, text=True, env=ENV,
+                           cwd=self.root)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        git(self.root, "update-ref", "refs/heads/feat",
+            git(self.root, "commit-tree", "-p", "feat", "-m", "late",
+                git(self.root, "rev-parse", "feat^{tree}").strip()).strip())
+        code, line = self.next()
+        self.assertTrue(line.startswith("STOP: human post-grant-commit"), line)
+
     def test_the_push_line_repeats_into_no_progress(self):
         lines = [self.next()[1] for _ in range(3)]
         self.assertTrue(lines[2].startswith("STOP: human push no-progress"), lines)
@@ -1683,6 +1703,112 @@ class ConductorStepTest(GrantedBase):
                         run_branch="factory/other")
         code, line = self.next()
         self.assertEqual(line, "STOP: human other-run other")
+
+
+
+class RenewTest(GrantedBase):
+    """R8 --renew: on the run branch with a run in flight, the renewed grant carries the
+    old workflow block and runs no pre-grant check; answers that fail are refused."""
+
+    def setUp(self):
+        super().setUp()
+        self.push()
+        p = subprocess.run([sys.executable, CONDUCTOR, "init", "--plan", self.r["plan"],
+                            "--root", self.root], capture_output=True, text=True, env=ENV,
+                           cwd=self.root)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.run_id = [l for l in p.stdout.splitlines() if l.startswith("RUN: ")][0][5:]
+        self.old_id = os.path.basename(self.r["grant"])[:-len(".json")]
+
+    def renew(self, answers=None, gid=None):
+        # contract_check ranks grant chains by their original grant's second, and at the
+        # same second a revoked grant beats a live one (fail closed): a renewal a human
+        # makes is never in that second, so the test waits it out
+        import time
+        with open(self.r["grant"]) as f:
+            made = json.load(f)["predicate"]["generatedAtTime"]
+        while time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()) <= made:
+            time.sleep(0.05)
+        sys.path.insert(0, HERE)
+        import workflow_testkit as K
+        path = os.path.join(tempfile.mkdtemp(), "a.json")
+        with open(path, "w") as f:
+            json.dump(answers or K.good_answers(self.r), f)
+        return subprocess.run([sys.executable, os.path.join(HERE, "write_grant.py"), "--root",
+                               self.root, "--spec", self.r["spec"], "--plan", self.r["plan"],
+                               "--answers", path, "--accepted-by", "Dana",
+                               "--renew", gid or self.old_id],
+                              capture_output=True, text=True, env=ENV)
+
+    def block(self, path):
+        with open(path) as f:
+            return json.load(f)["predicate"]["payload"]["workflow"]
+
+    def test_renew_on_the_run_branch_copies_the_block(self):
+        tasks = os.path.join(self.root, "late.txt")
+        with open(tasks, "w") as f:
+            f.write("a merged task\n")
+        git(self.root, "add", "late.txt")
+        git(self.root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "task")
+        p = self.renew()
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        new = [l for l in p.stdout.splitlines() if l.startswith("GRANT: ")][-1][7:]
+        self.assertEqual(self.block(new), self.block(self.r["grant"]))
+        self.assertIn("RENEW: ", p.stdout)
+        self.assertNotIn("workflow step", p.stdout)
+
+    def test_renew_after_revoke_resumes_the_stopped_run(self):
+        subprocess.run([sys.executable, os.path.join(HERE, "contract_check.py"),
+                        "revoke-grant", "--root", self.root], check=True, capture_output=True)
+        path = os.path.join(self.root, ".skill-contract", "runs", self.run_id, "state.json")
+        with open(path) as f:
+            st = json.load(f)
+        st["stopped"] = {"reason": "grant_ask", "at": "2000-01-01T00:00:00Z"}
+        with open(path, "w") as f:
+            json.dump(st, f)
+        self.assertEqual(self.next()[1], "STOP: human grant")
+        p = self.renew()
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        code, line = self.next()
+        self.assertTrue(line.startswith("NEXT: conductor factory-conductor resume"), line)
+
+    def test_renew_refuses_answers_that_fail(self):
+        sys.path.insert(0, HERE)
+        import workflow_testkit as K
+        bad = K.good_answers(self.r)
+        bad["gate_policy"]["push_branch"] = "ask"
+        p = self.renew(bad)
+        self.assertEqual(p.returncode, 1, p.stdout)
+        self.assertIn("REFUSED: ", p.stdout)
+        self.assertIn("push_branch", p.stdout)
+
+    def test_renew_refuses_a_grant_that_is_not_this_features(self):
+        p = self.renew(gid="autonomy-grant-v1-20000101T000000Z-000000")
+        self.assertEqual(p.returncode, 1, p.stdout)
+        self.assertIn("REFUSED: ", p.stdout)
+
+    def test_renew_refuses_another_features_grant(self):
+        with open(self.r["grant"]) as f:
+            env = json.load(f)
+        env["predicate"]["payload"]["workflow"]["slug"] = "other"
+        gid = "autonomy-grant-v1-20000101T000000Z-0000aa"
+        with open(os.path.join(os.path.dirname(self.r["grant"]), gid + ".json"), "w") as f:
+            json.dump(env, f)
+        p = self.renew(gid=gid)
+        self.assertEqual(p.returncode, 1, p.stdout)
+        self.assertIn("not a workflow grant of feature x", p.stdout)
+
+    def test_without_renew_the_run_branch_is_still_refused(self):
+        sys.path.insert(0, HERE)
+        import workflow_testkit as K
+        path = os.path.join(tempfile.mkdtemp(), "a.json")
+        with open(path, "w") as f:
+            json.dump(K.good_answers(self.r), f)
+        p = subprocess.run([sys.executable, os.path.join(HERE, "write_grant.py"), "--root",
+                            self.root, "--spec", self.r["spec"], "--plan", self.r["plan"],
+                            "--answers", path, "--accepted-by", "Dana"],
+                           capture_output=True, text=True, env=ENV)
+        self.assertEqual(p.returncode, 1, p.stdout)
 
 
 if __name__ == "__main__":

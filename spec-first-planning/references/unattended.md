@@ -389,6 +389,15 @@ It prints `CHECK_ANSWERS: PASS` when the grant would be written. The grant carri
 `workflow` block (the slug, the grant commit, the work branch, the plan and the rails),
 and `workflow.py next` reads it, so the steps before the grant do not run again.
 
+**Renew a lapsed grant mid-run.** When the grant expires or is revoked after
+`conductor init`, `workflow.py next` prints `STOP: human grant`. Show the human the
+summary again. After their yes, run `write_grant.py` with the same arguments and add
+`--renew <old grant id>` (the old grant's file name without `.json`). It checks only the
+answers and the plan pin. It runs no workflow step check, because the tree is on the run
+branch with merged tasks. It copies the old grant's `workflow` block, so the grant commit
+and the human records stay the same, and prints them on `RENEW:` lines. Then `next`
+prints `NEXT: conductor factory-conductor resume`.
+
 `write_grant.py` accepts exactly these 9 keys and refuses any other:
 `branch_pattern` (one glob, or a list of globs), `gate_policy` and `expires_at` are
 required, and `budget`,

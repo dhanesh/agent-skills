@@ -1260,10 +1260,10 @@ def check_push(ctx):
     block = grant_of(ctx)["block"]
     work, granted = block["work_branch"], block["grant_commit"]
     run = feature_run(ctx)
-    if run is not None and run[1].get("base_branch") == work:
-        # conductor init ran on the pushed base: push is behind the run, and a grant that
-        # lapses later must not stop retarget or merge, which need no grant
-        return True, "run:" + run[0], None
+    if run is not None and (run[1].get("finished") or {}).get("pr"):
+        # the run's PR exists on the pushed base: later moves of the work branch (a
+        # deletion after the merge) are the merge step's to judge
+        return True, "pr:" + run[0], None
     p = git(root, "rev-parse", "--verify", "-q", "refs/heads/%s^{commit}" % work, check=False)
     head = p.stdout.strip()
     if p.returncode != 0 or not head:
@@ -1272,7 +1272,10 @@ def check_push(ctx):
         # a commit after the grant would become the run's base unseen by any reviewer
         return False, head, "STOP: human post-grant-commit %s %s" % (work, head[:12])
     cc = sibling_module("spec-first-planning", "contract_check.py", "_wf_contract_check")
-    for action in ("local_reversible", "push_branch", "open_pr"):
+    # once conductor init ran, a grant that lapses later is the conductor's to meet (its
+    # gate asks), and must not stop retarget or merge, which need no grant
+    started = run is not None and run[1].get("base_branch") == work
+    for action in () if started else ("local_reversible", "push_branch", "open_pr"):
         rep = cc.check_grant(root, action, subject=block["plan"]["path"])
         if rep.get("status") != "COVERED":
             return False, "grant", "STOP: human push %s %s (%s)" % (
