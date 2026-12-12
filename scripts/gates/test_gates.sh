@@ -198,6 +198,26 @@ else
   bad "ab-report unit suite"
 fi
 
+# ── check_dropped_rows: a lean body names what replaces each dropped rule ────
+# workflow-file spec R17. The unit suite builds a small register, body and log.
+CDR="$GATES/test_check_dropped_rows.py"
+if out="$(python3 "$CDR" 2>&1)"; then
+  ok "check_dropped_rows drop table and refusals ($(printf '%s\n' "$out" | sed -n 's/^Ran \([0-9]*\) tests.*/\1/p') tests)"
+else
+  printf '%s\n' "$out" | tail -20 | sed 's/^/  /'
+  bad "check_dropped_rows unit suite"
+fi
+
+# ── install-factory: pinned sha256, every harness, never ~/.continue ─────────
+# workflow-file spec R21. A temporary HOME, fake harness folders, a local tarball.
+INST="$GATES/../test_install_factory.sh"
+if out="$(sh "$INST" 2>&1)"; then
+  ok "install-factory.sh pins, targets and doctor ($(printf '%s\n' "$out" | grep -c '^ok:') checks)"
+else
+  printf '%s\n' "$out" | grep -v '^ok:' | tail -20 | sed 's/^/  /'
+  bad "install-factory suite"
+fi
+
 # ── ab-validate: the row lifecycle must survive its own merges ──────────────
 # When a delta lands in the baseline its row measures identically in both arms.
 # If that reported UNPROVEN, `make ab-validate` would fail forever the moment

@@ -29,3 +29,4 @@ One file per user-facing CLI surface, in sweep order.
 - [postmortem-ontology](postmortem-ontology.md) — a post-mortem names the ontology rule that broke or was missing, and proposals are listed, never written (ontology-step run)
 - [bench-harness](bench-harness.md) — grade benchmark tasks, stage skills, prepare workdirs and compute the stop-rule statistic with scripts/bench (bench-and-briefs run); run a session with the fake claude and collect run records (launcher run)
 - [skill-gate](skill-gate.md) — run make gate-skill and the PP-5 base-to-head check for each skill folder a diff touches (launcher run)
+- [workflow-next](workflow-next.md) — sequence the factory steps with workflow.py init, next and amend, with the tamper STOP and the verify-skill step (workflow-file run)
