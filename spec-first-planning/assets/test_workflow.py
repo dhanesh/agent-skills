@@ -2505,6 +2505,36 @@ class RankRiskExitTest(unittest.TestCase):
             W.run_tool = saved
 
 
+class NetFilesTest(unittest.TestCase):
+    """R3 safety-net: which changed files must have a passing id."""
+
+    def repo(self, files):
+        root = tempfile.mkdtemp()
+        git(root, "init", "-q", "-b", "main")
+        git(root, "-c", "user.name=t", "-c", "user.email=t@x.invalid", "commit", "-q",
+            "--allow-empty", "-m", "base")
+        base = git(root, "rev-parse", "HEAD")
+        for n, t in files.items():
+            os.makedirs(os.path.dirname(os.path.join(root, n)) or root, exist_ok=True)
+            with open(os.path.join(root, n), "w") as f:
+                f.write(t)
+        git(root, "add", "-A")
+        git(root, "-c", "user.name=t", "-c", "user.email=t@x.invalid", "commit", "-qm", "net")
+        return root, base, git(root, "rev-parse", "HEAD")
+
+    def test_a_node_helper_that_registers_no_test_is_not_a_net_file(self):
+        sys.path.insert(0, HERE)
+        import workflow as W
+        js = "const {test}=require('node:test');\ntest('x', () => {});\n"
+        root, base, head = self.repo({
+            "test/helpers.js": "exports.make = () => ({id: 1});\n",
+            "test/a.test.js": js,
+            "test/register.js": "const {test}=require('node:test');\n"
+                                "module.exports = (n) => test(n, () => {});\n"})
+        self.assertEqual(sorted(W.changed_test_files(root, base, head, "node")),
+                         ["test/a.test.js", "test/register.js"])
+
+
 class StdinClosedTest(unittest.TestCase):
     """R11: every checker and tool run that workflow.py, its runner or write_grant.py starts
     has stdin closed, so a command that reads stdin gets EOF and never hangs."""
@@ -3092,6 +3122,40 @@ class RestartRunTest(unittest.TestCase):
             wf = json.load(f)
         self.assertEqual([x["kind"] for x in wf["human_records"]][-1], "restart-run")
         self.assertIsNone(wf["identity"]["run_id"])
+
+    def test_a_restart_is_listed_in_the_next_grants_payload(self):
+        sys.path.insert(0, HERE)
+        import workflow_testkit as K
+        r = K.finished_repo()
+        root = r["root"]
+        env = dict(ENV, **K.conductor_env(r))
+        git(root, "checkout", "-q", "feat")
+        self.assertEqual(self.restart(root)[0], 0)
+        with open(os.path.join(root, r["spec"])) as f:
+            text = f.read()
+        with open(os.path.join(root, r["spec"]), "w") as f:
+            f.write(text.replace("# Spec: x", "# Spec: x again", 1))
+        git(root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "retitle")
+        p = subprocess.run([sys.executable, os.path.join(HERE, "spec_to_tasks.py"), r["spec"],
+                            "--envelope", "."], cwd=root, check=True, capture_output=True,
+                           text=True, env=ENV)
+        plan = [l for l in p.stdout.splitlines() if l.startswith("ENVELOPE: ")][-1][10:]
+        code, line, err = run(root, "next", "--feature", "x", env=env)
+        self.assertTrue(line.startswith("NEXT: grant spec-first-planning "), line)
+        answers = os.path.join(tempfile.mkdtemp(), "answers.json")
+        with open(answers, "w") as f:
+            json.dump(K.good_answers(dict(r, plan=plan)), f)
+        p = subprocess.run([sys.executable, os.path.join(HERE, "write_grant.py"), "--root", root,
+                            "--spec", r["spec"], "--plan", plan, "--answers", answers,
+                            "--accepted-by", "alice"], capture_output=True, text=True,
+                           env=dict(K.pin_skills(), SPEC_LINT_SKILL_ROOTS=""))
+        grant = [l for l in p.stdout.splitlines() if l.startswith("GRANT: ")]
+        self.assertTrue(grant, p.stdout + p.stderr)
+        with open(grant[-1][len("GRANT: "):]) as f:
+            records = json.load(f)["predicate"]["payload"]["workflow"]["human_records"]
+        self.assertIn("restart-run", [x["kind"] for x in records])
+        code, line, err = run(root, "next", "--feature", "x", env=env)
+        self.assertTrue(line.startswith("NEXT: push spec-first-planning "), line)
 
     def test_an_unfinished_run_refuses(self):
         sys.path.insert(0, HERE)

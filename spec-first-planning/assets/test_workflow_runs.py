@@ -87,6 +87,9 @@ if shutil.which("node"):
          ["node", "--test"], "zero-tests"),
         ("node file throws at import is red", {"a.test.js": "throw new Error('x');\n"},
          ["node", "--test"], "red"),
+        ("node failing assert prints # fail 1 and is red",
+         {"a.test.js": "const {test}=require('node:test');const a=require('assert');\n"
+                       "test('x',()=>{a.strictEqual(1,2);});\n"}, ["node", "--test"], "red"),
     ]
 
 
@@ -109,6 +112,47 @@ class RailCheckTest(unittest.TestCase):
         self.assertEqual(W.rail_summary("# tests 2\n"), [2])
         self.assertEqual(W.rail_summary("ℹ tests 4\n"), [4])
         self.assertEqual(W.rail_summary("nothing\n"), [])
+
+
+class ListingKeysTest(unittest.TestCase):
+    """R3: the listing keys every id by its file path, from the runner's API."""
+
+    JS = "const {test}=require('node:test');test('x',()=>{});\n"
+
+    def listed(self, files, argv):
+        d = tree(files)
+        try:
+            counts, problem = W.listing(d, argv)
+            return problem or sorted(f for f, _i in counts)
+        finally:
+            shutil.rmtree(d)
+
+    def test_a_node_file_that_exits_at_import_is_not_listed(self):
+        if not shutil.which("node"):
+            self.skipTest("node is not installed")
+        self.assertEqual(self.listed({"a.test.js": self.JS,
+                                      "b.test.js": "process.exit(0);\n" + self.JS},
+                                     ["node", "--test"]), ["a.test.js"])
+
+    def test_a_tests_folder_without_init_is_not_listed(self):
+        self.assertEqual(self.listed({"test_a.py": PY_T, "tests/test_b.py": PY_T},
+                                     U + ["discover"]), ["test_a.py"])
+
+    def test_a_positional_start_folder_is_listed_by_path(self):
+        self.assertEqual(self.listed({"tests/__init__.py": "", "tests/test_b.py": PY_T},
+                                     U + ["discover", "tests"]), ["tests/test_b.py"])
+
+    def test_a_test_under_s_tests_that_imports_a_root_module_keeps_its_id(self):
+        files = {"lib.py": "def f():\n    return 1\n",
+                 "tests/test_b.py": "import unittest, lib\n\n\nclass T(unittest.TestCase):\n"
+                                    "    def test_a(self):\n        self.assertEqual(lib.f(), 1)\n"}
+        self.assertEqual(self.listed(files, U + ["discover", "-s", "tests"]),
+                         ["tests/test_b.py"])
+
+    def test_the_same_file_name_in_two_folders_is_two_keys(self):
+        files = {"a/__init__.py": "", "b/__init__.py": "", "a/test_x.py": PY_T,
+                 "b/test_x.py": PY_T.replace("test_a", "test_b")}
+        self.assertEqual(self.listed(files, U + ["discover"]), ["a/test_x.py", "b/test_x.py"])
 
 
 class JobTest(unittest.TestCase):

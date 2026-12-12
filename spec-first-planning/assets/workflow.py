@@ -1217,11 +1217,25 @@ def units_in_file(root, rel, stack):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+NODE_TEST_CALL = re.compile(r"\b(?:test|it|describe|suite)\s*(?:\.\s*\w+\s*)?\(")
+
+
 def changed_test_files(root, base, head, stack):
+    """The test files the net's commits added or changed. A node file under a test path
+    whose text calls no test(), it(), describe() or suite() is a helper (`node --test` runs
+    every file under test/), so no passing id is asked of it (R3)."""
     p = git(root, "diff", "--name-only", "--diff-filter=AMR", base, head)
     mod = stack_module(stack)
-    return [f for f in p.stdout.split("\n") if f and STACK_EXTS.get(os.path.splitext(f)[1]) == stack
-            and mod.is_test_path(f)]
+    out = []
+    for f in p.stdout.split("\n"):
+        if not (f and STACK_EXTS.get(os.path.splitext(f)[1]) == stack and mod.is_test_path(f)):
+            continue
+        if stack == "node":
+            text = git(root, "show", "%s:%s" % (head, f), check=False).stdout
+            if not NODE_TEST_CALL.search(text):
+                continue
+        out.append(f)
+    return out
 
 
 def check_safety_net(ctx):
