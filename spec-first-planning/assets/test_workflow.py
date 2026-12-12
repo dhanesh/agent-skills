@@ -2794,6 +2794,26 @@ class RetargetMergeTest(unittest.TestCase):
         git(self.root, "checkout", "-q", "main")
         self.assertEqual(self.next(), (0, "DONE"))
 
+    def test_merged_off_default_fetches_a_merge_commit_it_lacks(self):
+        origin = git(self.root, "remote", "get-url", "origin")
+        other = tempfile.mkdtemp()
+        git(other, "clone", "-q", origin, ".")
+        git(other, "checkout", "-q", "feat")
+        git(other, "merge", "-q", "--squash", "origin/factory/x")
+        git(other, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "squash")
+        squash = git(other, "rev-parse", "HEAD")
+        git(other, "push", "-q", "origin", "feat")
+        p = subprocess.run(["git", "-C", self.root, "cat-file", "-e", squash + "^{commit}"],
+                           capture_output=True)
+        self.assertNotEqual(p.returncode, 0, "the local repo must lack the squash commit")
+        self.K.set_pr(self.r, 1, state="MERGED", base="feat", headRefOid=self.head,
+                      mergeCommit={"oid": squash})
+        p = self.K.gh(self.r, "pr", "create", "--head", "feat", "--base", "main",
+                      "--title", "remedy", "--body", "b")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.K.set_pr(self.r, 2, state="MERGED", headRefOid=squash, mergeCommit={"oid": "r"})
+        self.assertEqual(self.next(), (0, "DONE"))
+
     def test_an_inline_gh_timeout_waits_three_times_then_stops(self):
         slow = os.path.join(self.root, ".git", "slow-gh")
         os.makedirs(slow)
