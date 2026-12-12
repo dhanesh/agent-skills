@@ -1,7 +1,7 @@
 # workflow-next: sequence the factory steps with workflow.py init, next and amend
 
 - id: workflow-next
-- proven: no
+- proven: 3dfeeccf164618eab6429487b10935c6031a8ace
 - anchors: docs/factory/2026-12-10-workflow-file-spec.md:R1, docs/factory/2026-12-10-workflow-file-spec.md:R6, spec-first-planning/assets/workflow.py:cmd_next, spec-first-planning/assets/workflow.py:accept
 - cells: StepClass.verified x next, StepClass.attested x amend, StepClass.human x amend, StepClass.setup x amend
 
