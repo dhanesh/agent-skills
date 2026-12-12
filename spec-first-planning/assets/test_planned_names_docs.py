@@ -117,7 +117,9 @@ class Version(unittest.TestCase):
 
     def test_readme_has_an_entry_for_the_version(self):
         readme = read("README.md")
-        entry = readme.find("**%s.**" % skill_version())
+        self.assertGreaterEqual(readme.find("**%s.**" % skill_version()), 0)
+        # the release that added the note: history, not a pin of the current version
+        entry = readme.find("**2.15.0.**")
         self.assertGreaterEqual(entry, 0)
         self.assertIn("planned-code note", flat(readme[entry:entry + 2000]))
 

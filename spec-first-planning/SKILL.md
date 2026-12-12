@@ -16,7 +16,7 @@ license: MIT
 compatibility: Requires Python 3.10+ (`python3`, `python`, `py -3` or `$SKILL_PYTHON`), stdlib only, and a POSIX-like shell; fully offline, no network.
 metadata:
   author: dhanesh
-  version: "2.18.0"
+  version: "2.19.0"
   skill-contract: "1"
   tags: "planning,spec,requirements,acceptance-criteria,task-decomposition,verification,coverage"
 ---
@@ -375,6 +375,23 @@ passes and before `check-grant`, whether or not a consumer exists.
 **Say up front that one more yes is coming.** When you choose unattended mode, you MUST tell the user, in the message that asks the decision sweep, that you will need one more explicit yes after the plan exists, on the grant summary, because the grant pins a plan that does not exist yet. A user who wants to step away has to stay for that yes, or come back for it. Ask for the name that goes on the grant in the same message.
 
 **No grant, no unattended label.** If you cannot write the grant (the user gave no name, did not say yes to the summary, or is gone), you MUST NOT call the work unattended or hand it to factory-conductor, because without a grant nothing bounds the run. Tell the user that no grant was written and why. Then wait for the missing answer, or, when the user has asked you to build anyway, build in this session as attended work and say so in your report.
+
+**The workflow file.** When you pick unattended mode, run
+`python3 "$SKILL_DIR/assets/workflow.py" init --mode unattended --template feature-unattended --spec <spec> --root <repo>`.
+Then run `python3 "$SKILL_DIR/assets/workflow.py" next --feature <slug> --root <repo>` after
+each step, and after each `NEXT: run workflow.py next` line from any skill (`<slug>` is the
+spec file name without `.md`). It prints one line: `NEXT: <step> <skill> <hint>` (do that
+step, then run `next` again), `WAIT: ...` (a check runs in the background: run `next` again),
+`STOP: <reason>` (report it to the user and stop) or `DONE`. Where its line and this skill's
+text differ, the workflow's line wins, because it checks the repository state: for example,
+this skill goes on without verification-skill-forge, while the workflow prints
+`STOP: checker-missing`. Before you ask for the yes on the grant summary, run
+`python3 "$SKILL_DIR/assets/workflow.py" summary --feature <slug> --root <repo>` and show its
+output in the summary, so the user's yes covers every step state, waiver and approval. The
+human records (`waive`, `set-rail`, `approve-commands`, `clear-progress`, `changes-tests`,
+`restart-run`) take the user's name in `--by`. You MUST NOT run one of them with your own id or
+for a decision the user did not make, because each record stands for the user's own decision
+and can narrow what the run proves.
 
 **Gate the plan first.** Before you show the grant summary, run verification-skill-forge's gate-plan
 on the plan envelope, so a plan defect shows up before the user says yes and not as a parked

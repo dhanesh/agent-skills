@@ -57,6 +57,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -982,7 +983,36 @@ def money_ledger_arms():
           "hits=%r" % hits)
 
 
+CONDUCTOR_WORKFLOW_LINES = ("NEXT: run workflow.py next",
+                            "run `workflow.py next` before `conductor finish`",
+                            "the workflow's line wins",
+                            "`gh pr edit <n> --base <default branch> --body-file <file>`",
+                            "`git push origin <work branch>`")
+
+
+def conductor_workflow_lines_missing(text):
+    flat = " ".join(text.split())
+    return [w for w in CONDUCTOR_WORKFLOW_LINES if w not in flat]
+
+
+def workflow_lines_arm():
+    """R9: under a workflow file, SKILL.md says to run workflow.py next before finish,
+    that the workflow line wins, and which two steps outside conductor are allowed."""
+    with open(os.path.join(SKILL, "SKILL.md"), encoding="utf-8") as f:
+        text = f.read()
+    missing = conductor_workflow_lines_missing(text)
+    check("SKILL.md carries the workflow lines (R9)", not missing, "missing: %s" % missing)
+    cut = re.sub(r"\*\*Under a workflow file\.\*\*.*?(?=\*\*Ending the run\.\*\*)", "",
+                 text, flags=re.S)
+    cut = re.sub(r"Under a workflow file, two steps outside.*?(?=## Resume after a crash)", "",
+                 cut, flags=re.S)
+    check("NEGATIVE: a SKILL.md without the workflow lines fails the check",
+          cut != text and len(conductor_workflow_lines_missing(cut)) == len(
+              CONDUCTOR_WORKFLOW_LINES), "")
+
+
 def main():
+    workflow_lines_arm()
     dep_order_and_finish_arm()
     decision_parks_and_run_continues_arm()
     spend_request_parks_only_that_task_arm()

@@ -2830,5 +2830,19 @@ class RestartRunTest(unittest.TestCase):
         self.assertEqual(code, 0, out + err)
 
 
+
+class SiblingWorkflowLinesTest(unittest.TestCase):
+    """R9: each skill a workflow line can name says that the workflow's line wins."""
+
+    def test_each_sibling_says_the_workflow_line_wins(self):
+        skills = os.path.dirname(os.path.dirname(HERE))
+        for name in ("verifier-installer", "test-safety-net", "verification-skill-forge",
+                     "security-posture-audit", "spec-first-planning", "factory-conductor"):
+            with self.subTest(name):
+                with open(os.path.join(skills, name, "SKILL.md"), encoding="utf-8") as f:
+                    flat = " ".join(f.read().split())
+                self.assertIn("the workflow's line wins", flat)
+
+
 if __name__ == "__main__":
     unittest.main()

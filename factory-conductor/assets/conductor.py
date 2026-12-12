@@ -278,7 +278,7 @@ DEFAULT_REPAIRS = 2  # max_repairs_per_task when neither the grant nor --budget 
 TASK_PLAN_KIND = "https://github.com/dhanesh/agent-skills/skill-contract/task-plan/v1"
 RUN_RESULT_KIND = "https://github.com/dhanesh/agent-skills/skill-contract/run-result/v1"
 CONDUCTOR_SKILL = "factory-conductor"
-CONDUCTOR_VERSION = "1.10.0"
+CONDUCTOR_VERSION = "1.11.0"
 # The task-plan/v1 fields this conductor knows (spec-first-planning's task-plan schema
 # properties, plus the top-level `critical` list). An installed conductor cannot read
 # the planner's schema, so the list lives here; docs/skill-contract/task-plan-fields.md
@@ -2649,6 +2649,13 @@ Escape hatches: when the diff touches a Rust (.rs) file, search its added lines 
 `assume(`, `admit(` and `external_body`. Each one tells a prover to trust a claim without
 proof, so a proof of that code proves less than it says. Name each hit as <path>:<line>.
 The answer to 1 is no for a diff that adds one, unless the requirement asks for it.
+
+Security pass: read the diff for four classes of hole. Injection: a value from outside
+reaches a shell, a query, a path or a template. Authorization: an action or a record is
+reached without the check the rest of the code makes. Input handling: a size, type or
+encoding the code does not check. Secrets in the diff: a key, a token or a password. Start
+your detail line with `security:`, then "none" or each hit as <path>:<line>. A hit makes
+the answer to 2 yes, unless the requirement asks for that change.
 
 Answer two questions about the diff:
 1. Does it satisfy the requirement?

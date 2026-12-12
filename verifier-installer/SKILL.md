@@ -15,7 +15,7 @@ license: MIT
 compatibility: Requires Python 3.10+ (`python3`, `python`, `py -3` or `$SKILL_PYTHON`) and a POSIX shell. The target repo's own toolchain (npm, go, cargo, make, pytest) is needed only to run the verifiers it already implies; detection itself is offline and stdlib-only.
 metadata:
   author: dhanesh
-  version: "1.2.5"
+  version: "1.2.6"
   skill-contract: "1"
   tags: "verifiers,ci,github-actions,agent-readiness,test-loop,scaffolding"
 ---
@@ -186,6 +186,11 @@ change-detecting tests.
 - **Stay off the style battlefield.** Wire checks for whatever
   formatter/tooling the repo already implies; you MAY propose, but SHOULD NOT impose, new
   tools.
+
+## Under a workflow file
+
+When spec-first-planning's `workflow.py next` names this skill in a `NEXT:` line, the workflow's line wins where it and this skill differ, because the workflow checks the repository state for the whole factory run. In particular, this skill's grant rule reads the newest grant in the repository, which can
+be another feature's; the workflow reads its own feature's grant.
 
 ## Contract
 

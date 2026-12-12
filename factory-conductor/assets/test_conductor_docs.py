@@ -114,6 +114,19 @@ class ReviewerBrief(unittest.TestCase):
             self.assertIn("`%s`" % token, text)
 
 
+class ReviewerSecurityPass(unittest.TestCase):
+    """R36: the reviewer brief adds a security pass over four classes, and the review's
+    detail line names it."""
+
+    def test_the_brief_names_the_four_security_classes(self):
+        brief = section(read("SKILL.md"), "The reviewer brief")
+        text = flat(re.search(r"```text\n(.*?)```", brief, re.S).group(1))
+        self.assertIn("Security pass:", text)
+        for cls in ("injection", "authorization", "input handling", "secrets in the diff"):
+            self.assertIn(cls, text.lower())
+        self.assertIn("`security:`", text)       # the detail line names the pass
+
+
 class EvidenceGateDocs(unittest.TestCase):
     def test_skill_md_lists_escape_hatch_as_a_repair(self):
         text = flat(read("SKILL.md"))

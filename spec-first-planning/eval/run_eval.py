@@ -593,6 +593,13 @@ def grant_arm():
           all(c in skill_md for c in ("`merge`", "`deploy`", "`spend`", "`external_message`",
                                       "`delete`", "always ask"))
           and "MUST push only the current branch" in skill_md, "")
+    missing = workflow_lines_missing(skill_md)
+    check("SKILL.md runs workflow.py init, next and summary, and the workflow line wins (R9)",
+          not missing, "missing: %s" % missing)
+    cut = re.sub(r"\*\*The workflow file\.\*\*.*?(?=\*\*Gate the plan first)", "", skill_md,
+                 flags=re.S)
+    check("NEGATIVE: a SKILL.md without the workflow paragraph fails the workflow-lines check",
+          cut != skill_md and workflow_lines_missing(cut), "")
     check("NEGATIVE: SKILL.md offers no signing step (A8)",
           "ssh-keygen" not in skill_md and "require_signature" not in skill_md
           and "SIGNED" not in skill_md, "")
@@ -1122,6 +1129,17 @@ def pins_arm():
     check("pins: NEGATIVE: a spec that uses no gate field gets no critical key",
           p is not None and "critical" not in p and "verification" not in p,
           "keys=%s" % (None if p is None else sorted(p)))
+
+
+WORKFLOW_LINES = ('"$SKILL_DIR/assets/workflow.py" init', '"$SKILL_DIR/assets/workflow.py" next',
+                  '"$SKILL_DIR/assets/workflow.py" summary', "NEXT: run workflow.py next",
+                  "the workflow's line wins")
+
+
+def workflow_lines_missing(text):
+    """The R9 workflow lines a SKILL.md text lacks (line breaks count as spaces)."""
+    flat = " ".join(text.split())
+    return [w for w in WORKFLOW_LINES if w not in flat]
 
 
 def main():

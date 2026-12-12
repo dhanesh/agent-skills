@@ -28,7 +28,7 @@ compatibility: >-
   under `RUSTUP_AUTO_INSTALL=0`, so no toolchain or crate is ever fetched.
 metadata:
   author: dhanesh
-  version: "1.5.0"
+  version: "1.5.1"
   skill-contract: "1"
   tags: "testing,characterization,legacy-code,agent-safety,pytest,node,typescript,go,rust"
 ---
@@ -566,6 +566,11 @@ the user already has a real call-graph tool, it computes that half of the score 
 **optional** upgrade, never a dependency — nothing here or in the eval requires one.
 
 **Output style.** Write reports and explanations for the user in about 80% ASD-STE100 Simplified Technical English. Use short sentences, common words, active voice and one action per step. This style is for prose to the user, not for the code, prompts or files that this skill makes.
+
+## Under a workflow file
+
+When spec-first-planning's `workflow.py next` names this skill in a `NEXT:` line, the workflow's line wins where it and this skill differ, because the workflow checks the repository state for the whole factory run. Its safety-net step names the units to net and then checks that the rail runs the net's
+tests: net those units, commit the tests on the work branch, and run `workflow.py next`.
 
 ## Contract
 

@@ -5,7 +5,7 @@ license: MIT
 compatibility: Requires Python 3.10+ (`python3`, `python`, `py -3` or `$SKILL_PYTHON`), stdlib only, and a POSIX-like shell. Fully offline — no network, no pip; file-mode checks are POSIX-only.
 metadata:
   author: dhanesh
-  version: "1.0.6"
+  version: "1.0.7"
   tags: "security,audit,posture,hygiene,dependency-pinning,ci-security,defensive"
 ---
 
@@ -150,6 +150,12 @@ cannot prove, severity rationale, remediation pattern):
 - `eval/run_eval.py` — outcome eval: builds hardened and leaky fixture repos in a
   tempdir and grades the audit against both, including false-positive negatives.
 - `references/checks.md` — the adjudication rubric for step 3.
+
+## Under a workflow file
+
+When spec-first-planning's `workflow.py next` names this skill in a `NEXT:` line, the workflow's line wins where it and this skill differ, because the workflow checks the repository state for the whole factory run. This audit is read-only, but the workflow's security-baseline step asks you to write and
+commit `.security/posture-baseline.json`: under a workflow file, do that step as its line
+says.
 
 ## Edge cases
 

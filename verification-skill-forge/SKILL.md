@@ -17,7 +17,7 @@ license: MIT
 compatibility: Requires Python 3.10+ (`python3`, `python`, `py -3` or `$SKILL_PYTHON`), stdlib only, and git; offline. The generated skill runs whatever the target app needs (a browser driver, a PTY, curl).
 metadata:
   author: dhanesh
-  version: "1.4.0"
+  version: "1.4.1"
   tags: "verification,runtime-evidence,feature-map,manifold,factory"
 ---
 
@@ -296,6 +296,11 @@ the code, and merging to the default branch stays with a human. The same holds f
 `--cell`: a record's cells are the verifier's claim, as `--observed` is. The evidence format and
 how the conductor checks it: `references/evidence.md`.
 Proof tiers, tool failure signatures and mutant records: `references/proof-tiers.md`.
+
+## Under a workflow file
+
+When spec-first-planning's `workflow.py next` names this skill in a `NEXT:` line, the workflow's line wins where it and this skill differ, because the workflow checks the repository state for the whole factory run. Its verify-skill and gate-plan steps run this skill's lint and gate-plan themselves, and
+they stop with `STOP: checker-missing` when this skill is not installed.
 
 ## Boundaries
 

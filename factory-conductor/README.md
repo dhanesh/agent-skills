@@ -41,7 +41,7 @@ flowchart LR
   in_spec_first_planning ==>|"when: unattended mode, after the human says yes<br/>why: it runs the plan to an open PR<br/>envelope: task-plan/v1, autonomy-grant/v1"| self_factory_conductor
   self_factory_conductor ==>|"when: a run ends<br/>why: proven merges mark the item built<br/>envelope: run-result/v1"| out_ops_intake
   self_factory_conductor --o|"when: the human merges the run's PR<br/>why: it ships the merged change to production"| out_release_conductor
-  self_factory_conductor -->|"when: the plan has no grant<br/>why: unattended mode asks every decision, then writes the grant"| out_spec_first_planning
+  self_factory_conductor -->|"when: the plan has no grant, or a run under a workflow file stops<br/>why: it writes the grant, and its workflow judges each stop"| out_spec_first_planning
   self_factory_conductor -->|"when: the evidence gate parks a task as feature-unmapped<br/>why: its maintain mode maps the feature"| out_verification_skill_forge
   classDef self stroke-width:4px,font-weight:bold
   class self_factory_conductor self
@@ -49,6 +49,8 @@ flowchart LR
 
 An arrow from A to B means A sends work or data to B. `==>` contract envelope, `-->` required, `--o` handoff (you start the next skill), `-.->` optional (only when installed). The map of all skills is in the [root README](../README.md#how-the-skills-fit-together).
 <!-- skill-graph:end -->
+**1.11.0.** Under a workflow file that names the run or its plan, every `STOP:` line is followed by `NEXT: run workflow.py next`. SKILL.md says to run `workflow.py next` before `conductor finish`, and allows two steps outside `conductor` under a workflow file: the work-branch push and `gh pr edit` at the retarget step. The reviewer brief adds a security pass (injection, authorization, input handling, secrets in the diff), and the review detail starts with `security:`.
+
 **1.10.0.** `conductor brief verifier` lists the derived features. It fills the features slot with the task's declared features in plan order, then every other feature whose anchor the diff touches, sorted. The diff runs from the merge base of `--base` and the head to the head, and the anchors come from the feature map at the head and at that merge base, with the same rule as the evidence gate. So the brief names every feature that the gate checks. It exits 2 naming the ref when git cannot read the feature map at the head or the diff. The conductor fills a verifier brief by hand only when that brief lists the same features as `brief verifier` prints.
 
 **1.9.0.** `init` checks the plan's field names before any other plan check. For each field that it does not know, it prints `WARN: plan field <path> is unknown to factory-conductor <version>; ...` with a link to the [field registry](../docs/skill-contract/task-plan-fields.md) and a hint to reinstall the skill, and the run starts. The plan's new `critical` list names the gate fields that the plan uses (`verification`, `tasks[].cells`, `tasks[].min_tier`, `tasks[].clauses`). When `critical` names a field that the conductor does not know, `init` refuses the plan: `FAIL: plan field <path> is critical and unknown to factory-conductor <version>; ...`, exit 2, with no run directory and no branch. A plan with no `critical` key and only known fields starts as before. To fix either line, read the registry, reinstall factory-conductor and run `init` again.
