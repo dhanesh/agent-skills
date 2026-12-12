@@ -181,12 +181,14 @@ def ready_repo(root=None, slug="x", work_branch="feat", env=None, edit_spec=None
             "work_branch": work_branch, "slug": slug}
 
 
-def granted_repo(root=None, slug="x", work_branch="feat", by="Dana", **kw):
+def granted_repo(root=None, slug="x", work_branch="feat", by="Dana", pre_grant=None, **kw):
     """A ready repo with a local bare origin (main pushed, the work branch not) and a grant
-    written by the real write_grant.py. Returns ready_repo's dict plus "origin" and
-    "grant" (the envelope path)."""
+    written by the real write_grant.py. pre_grant(r) runs just before the grant (a human
+    record, say). Returns ready_repo's dict plus "origin" and "grant" (the envelope path)."""
     import json
     r = ready_repo(root=root, slug=slug, work_branch=work_branch, **kw)
+    if pre_grant is not None:
+        pre_grant(r)
     root = r["root"]
     origin = tempfile.mkdtemp(prefix="wf-origin-") + "/origin.git"
     git(root, "init", "-q", "--bare", origin)

@@ -825,6 +825,14 @@ def build_grant(root, spec_rel, plan_rel, answers, accepted_by, now=None, ontolo
         **({"release_defaults": answers["release_defaults"]}
            if "release_defaults" in answers else {}),
         **({"workflow": workflow} if workflow else {}),
+        # R19: the human's yes covers these records; a later one is workflow-tampered
+        **({"workflow_waivers": [r for r in workflow.get("human_records") or []
+                                 if r.get("kind") == "waive"],
+            "workflow_attestations": [r for r in workflow.get("human_records") or []
+                                      if r.get("kind") == "attest"],
+            "workflow_approvals": [r for r in workflow.get("human_records") or []
+                                   if r.get("kind") == "approve-commands"]}
+           if workflow else {}),
     }
     accepted = {"test": "grant-accepted", "assertedBy": {"human": accepted_by.strip()},
                 "result": {"outcome": "passed"},

@@ -484,6 +484,8 @@ def recorded_rail(wf, stack):
 
 def check_verify_loop(ctx):
     root, wf = ctx["root"], ctx["wf"]
+    if waived(wf, "verify-loop"):
+        return True, "waived", None          # R19: a named human's waiver, before the grant
     with open(os.path.join(root, wf["spec"]), encoding="utf-8", errors="replace") as f:
         paths = where_paths(f.read())
     if nested_dependencies(root, paths):
@@ -688,6 +690,9 @@ def changed_test_files(root, base, head, stack):
 
 def check_safety_net(ctx):
     root, wf, head = ctx["root"], ctx["wf"], ctx["head"]
+    waived_all, waived_ids = finish_waivers(wf)
+    if waived_all:
+        return True, "waived", None          # a verify-loop waiver waives the net (R19)
     obs = wf["observations"]
     with open(os.path.join(root, wf["spec"]), encoding="utf-8", errors="replace") as f:
         paths = where_paths(f.read())
@@ -704,7 +709,8 @@ def check_safety_net(ctx):
             return False, problem, "STOP: human safety-net %s" % problem
         evidence.append(json.dumps(rank, sort_keys=True))
         for u in rank["not_netted"]:
-            if in_scope(u["path"], paths) and not u.get("covered_by"):
+            if (in_scope(u["path"], paths) and not u.get("covered_by")
+                    and u["id"] not in waived_ids):
                 return False, u["id"], "STOP: human safety-net not-netted %s" % u["id"]
         claimed = {u["path"] for k in ("ranked", "remainder", "not_netted") for u in rank[k]}
         claimed |= {c.split("::")[0] for c in rank["covered"]}
@@ -715,7 +721,7 @@ def check_safety_net(ctx):
                     and path not in claimed and units_in_file(root, path, stack) > 0):
                 return False, path, "STOP: human safety-net unclaimed %s" % path
         todo += [(stack, u["id"]) for k in ("ranked", "remainder") for u in rank[k]
-                 if in_scope(u["path"], paths)]
+                 if in_scope(u["path"], paths) and u["id"] not in waived_ids]
     digest = hashlib.sha256("\n".join(evidence).encode()).hexdigest()
     last = obs.get("net_last")
     if todo:
@@ -757,7 +763,10 @@ BASELINE = ".security/posture-baseline.json"
 def check_security_baseline(ctx):
     """The audit of a clean clone of HEAD (so an uncommitted deletion of a tracked .env
     cannot hide a finding, and a git-ignored one adds no key) must give exactly the keys
-    of the committed baseline, and no high finding."""
+    of the committed baseline, and no high finding. A named human's waiver (R19) passes
+    the step; finish still runs the audit command."""
+    if waived(ctx["wf"], "security-baseline"):
+        return True, "waived", None
     root, head = ctx["root"], ctx["head"]
     tool = conductor_tool("security-posture-audit", "assets/audit_posture.py", root)
     runs = sibling_runs()
@@ -1125,11 +1134,19 @@ def workflow_answer_problem(answers, work_branch, run_branch):
 
 def find_workflow_grant(root, slug):
     """(path, envelope) of the newest grant whose payload carries this feature's workflow
-    block, whatever its later revisions say (R2); (None, None) when there is none."""
+    block, whatever its later revisions say (R2); (None, None) when there is none. A grant
+    that a restart-run record ended (R27) is skipped."""
     folder = os.path.join(root, ".skill-contract", "envelopes")
+    ended = set()
+    try:
+        for rec in load(root, slug).get("human_records") or []:
+            if rec.get("kind") == "restart-run":
+                ended.update(rec.get("grants") or [])
+    except (OSError, ValueError, KeyError, TypeError, Refused):
+        pass
     best = None
     for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
-        if not name.startswith("autonomy-grant"):
+        if not name.startswith("autonomy-grant") or name[:-len(".json")] in ended:
             continue
         try:
             with open(os.path.join(folder, name), encoding="utf-8") as f:
@@ -1185,6 +1202,11 @@ def granted_ctx(ctx, path, env):
         "branch_pattern")), block.get("work_branch"), block["plan"].get("run_branch"))
     if problem:
         return "STOP: human grant %s" % problem
+    held = [json.dumps(r, sort_keys=True) for r in block.get("human_records") or []]
+    for rec in ctx["wf"].get("human_records") or []:
+        if rec.get("kind") in PRE_GRANT_KINDS and json.dumps(rec, sort_keys=True) not in held:
+            return "STOP: workflow-tampered a %s record by %s is not in the grant" % (
+                rec.get("kind"), rec.get("by"))
     # R3's grant check is structural; whether the grant still covers (revoked, expired,
     # stale, ci-config) is the push step's check-grant, per action class, so a lapse
     # after the PR is open never stops retarget or merge, which need no grant
@@ -1773,8 +1795,15 @@ def check_finish(ctx):
     rails = [rail for _k, rail in sorted(rails_of(ctx).items())]
     job = [grant, head, json.dumps(rails), json.dumps(allowed), json.dumps(where)]
     out = {}
-    line = detached_line(ctx, "finish", ["old-tests"] + job, ["job", "old-tests", root] + job,
-                         ["old-tests", head[:12]], out)
+    if finish_waivers(ctx["wf"])[0] or not rails:
+        # R19: a verify-loop waiver waives the test-id checks; old test files are still
+        # protected, read from the tree at grant_commit
+        listing = git(root, "ls-tree", "-r", "--name-only", grant).stdout.split("\n")
+        out = {"result": "ok", "old_files": sorted(p for p in listing if p and OLD_TEST_RE.search(p))}
+        line = None
+    else:
+        line = detached_line(ctx, "finish", ["old-tests"] + job, ["job", "old-tests", root] + job,
+                             ["old-tests", head[:12]], out)
     if line:
         if line.startswith("STOP: human finish tests-lost "):
             line += (" (remedy: a product fix through workflow.py restart-run, or, when the "
@@ -1872,8 +1901,10 @@ def finish_changes_tests(ctx):
     commit, plus changes-tests records made after the grant (R27)."""
     wf, block = ctx["wf"], grant_of(ctx)["block"]
     paths = set(changes_tests_at(ctx["root"], block["grant_commit"], wf["spec"]))
+    run = feature_run(ctx)
     for rec in wf.get("human_records") or []:
-        if rec.get("kind") == "changes-tests" and rec.get("path"):
+        if rec.get("kind") == "changes-tests" and rec.get("path") and (
+                not rec.get("run") or (run is not None and rec["run"] == run[0])):
             paths.add(rec["path"])
     return sorted(paths)
 
@@ -2174,6 +2205,181 @@ CHECKS = {"work-branch": check_work_branch, "spec": check_spec, "lint": check_li
 
 # ---------------------------------------------------------------- human records
 
+PRE_GRANT_KINDS = ("waive", "attest", "approve-commands", "set-rail")
+WAIVABLE = ("safety-net", "verify-loop", "security-baseline")
+
+
+def waived(wf, step):
+    return any(r.get("kind") == "waive" and r.get("step") == step
+               for r in wf.get("human_records") or [])
+
+
+def before_grant(root, wf, what):
+    """R27: waive, attest, approve-commands and set-rail come before the grant."""
+    if find_workflow_grant(root, wf["slug"])[0]:
+        raise Refused("%s comes before the grant: the human's yes at the grant covers it. "
+                      "After the grant, renew with write_grant.py --renew, or start again with "
+                      "workflow.py restart-run" % what)
+
+
+def now_utc():
+    return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+
+
+def cmd_waive(a):
+    wf = load(a.root, a.feature)
+    by = human_name(a.by)
+    if a.step not in WAIVABLE:
+        raise Refused("only %s findings can be waived, never %s, because the other steps "
+                      "are gates a waiver would remove" % (", ".join(WAIVABLE), a.step))
+    units = [u.strip() for u in (a.units or "").split(",") if u.strip()]
+    if a.step == "safety-net" and not units:
+        raise Refused("a safety-net waiver needs --units <unit>,...: it names the units it "
+                      "covers, so the rest are still netted")
+    if a.step != "safety-net" and units:
+        raise Refused("--units is for a safety-net waiver only")
+    if not a.reason.strip():
+        raise Refused("give --reason")
+    before_grant(a.root, wf, "a waiver")
+    rec = {"kind": "waive", "by": by, "step": a.step, "reason": a.reason.strip(), "at": now_utc()}
+    if units:
+        rec["units"] = sorted(set(units))
+    wf["human_records"].append(rec)
+    save(a.root, wf)
+    print("WAIVE: %s by %s%s" % (a.step, by, " units " + ",".join(rec["units"]) if units else ""))
+    return 0
+
+
+def cmd_attest(a):
+    load(a.root, a.feature)
+    human_name(a.by)
+    raise Refused("%s is a verified gate step of the %s template; attest applies only to an "
+                  "attested step, and this template has none (R28 adds attested steps)"
+                  % (a.step, "feature-unattended"))
+
+
+def cmd_clear_progress(a):
+    wf = load(a.root, a.feature)
+    by = human_name(a.by)
+    gpath = find_workflow_grant(a.root, wf["slug"])[0]
+    wf["observations"]["last"] = None
+    rec = {"kind": "clear-progress", "by": by, "at": now_utc()}
+    if gpath:
+        rec["grant"] = os.path.basename(gpath)[:-len(".json")]
+    wf["human_records"].append(rec)
+    save(a.root, wf)
+    print("CLEAR-PROGRESS: by %s" % by)
+    return 0
+
+
+def cmd_changes_tests(a):
+    wf = load(a.root, a.feature)
+    by = human_name(a.by)
+    path = a.path.strip().replace("\\", "/")
+    while path.startswith("./"):
+        path = path[2:]
+    if not path or path.startswith("/") or ".." in path.split("/"):
+        raise Refused("give a path relative to the repository root")
+    rec = {"kind": "changes-tests", "by": by, "path": path, "at": now_utc()}
+    gpath, genv = find_workflow_grant(a.root, wf["slug"])
+    if gpath:
+        ctx = make_ctx(a.root, wf, readonly=True)
+        granted_ctx(ctx, gpath, genv)
+        run = feature_run(ctx)
+        if run is not None:
+            rec["run"] = run[0]       # R27: for the run it was made in only
+    wf["human_records"].append(rec)
+    save(a.root, wf)
+    print("CHANGES-TESTS: %s by %s" % (path, by))
+    return 0
+
+
+def feature_grants(root, slug):
+    """Every grant id whose workflow block names this feature."""
+    folder = os.path.join(root, ".skill-contract", "envelopes")
+    out = []
+    for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+        if not name.startswith("autonomy-grant"):
+            continue
+        try:
+            with open(os.path.join(folder, name), encoding="utf-8") as f:
+                block = json.load(f)["predicate"]["payload"].get("workflow") or {}
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue
+        if block.get("slug") == slug:
+            out.append(name[:-len(".json")])
+    return out
+
+
+def cmd_restart_run(a):
+    """R27: a named human on the work branch, after this feature's run finished (or stopped
+    with a failed no-commits re-run), reopens plan to finish. The earlier steps keep their
+    own re-checks (no done flag is stored)."""
+    root = a.root
+    wf = load(root, a.feature)
+    by = human_name(a.by)
+    gpath, genv = find_workflow_grant(root, wf["slug"])
+    if not gpath:
+        raise Refused("there is no grant to restart from: run workflow.py next")
+    ctx = make_ctx(root, wf, readonly=True)
+    stop = granted_ctx(ctx, gpath, genv)
+    if stop:
+        raise Refused("the grant cannot stand for the earlier steps (%s)" % stop)
+    block = ctx["grant"]["block"]
+    if ctx["branch"] != block["work_branch"]:
+        raise Refused("restart-run needs HEAD on the work branch %s (it is on %s)"
+                      % (block["work_branch"], ctx["branch"] or "a detached HEAD"))
+    run = feature_run(ctx)
+    if run is None:
+        raise Refused("this feature has no conductor run to restart")
+    rid, data, _d = run
+    nc = wf["observations"].get("no_commits") or {}
+    failed = any(k.startswith(rid + "/") and v.get("result") not in (None, "ok")
+                 for k, v in nc.items())
+    if not data.get("finished") and not (data.get("stopped") and failed):
+        raise Refused("run %s has not finished: the conductor acts on the newest run, and "
+                      "two live runs would split it; end it with conductor finish first" % rid)
+    wf["human_records"] = [r for r in wf["human_records"]
+                           if not (r.get("kind") == "changes-tests" and r.get("run"))]
+    wf["human_records"].append({"kind": "restart-run", "by": by, "run": rid,
+                                "grants": feature_grants(root, wf["slug"]), "at": now_utc()})
+    wf["identity"].update(run_id=None, run_branch=None, plan_envelope=None)
+    for key in ("last", "run_pr", "finish"):
+        wf["observations"].pop(key, None)
+    save(root, wf)
+    print("RESTART: run %s by %s; next: a new plan (retitle the spec), grant and run" % (rid, by))
+    return 0
+
+
+def cmd_summary(a):
+    """R19: each step's state, then every human record."""
+    root = a.root
+    wf = load(root, a.feature)
+    ctx = make_ctx(root, wf, readonly=True)
+    gpath, genv = find_workflow_grant(root, wf["slug"])
+    after = None
+    if gpath and not granted_ctx(ctx, gpath, genv):
+        after = "grant"
+    sid, _evidence, line = evaluate(ctx, after=after)
+    seen = False
+    for step in wf["steps"]:
+        name = step["id"]
+        if name == sid:
+            print("STEP: %s next %s" % (name, line))
+            seen = True
+        elif seen:
+            print("STEP: %s pending" % name)
+        else:
+            how = [r.get("by") for r in wf["human_records"]
+                   if r.get("kind") == "waive" and r.get("step") == name]
+            print("STEP: %s done%s" % (name, " (waived by %s)" % ", ".join(how) if how else ""))
+    for r in wf["human_records"]:
+        detail = {k: v for k, v in sorted(r.items()) if k not in ("kind", "by")}
+        print("RECORD: %s by %s: %s" % (r.get("kind"), r.get("by"),
+                                         json.dumps(detail, sort_keys=True)))
+    return 0
+
+
 def human_name(by):
     if not by or by.startswith("agent:") or not by.strip():
         raise Refused("--by must name a named human, never agent:<id>, because a human "
@@ -2185,6 +2391,7 @@ def human_name(by):
 def cmd_set_rail(a):
     wf = load(a.root, a.feature)
     by = human_name(a.by)
+    before_grant(a.root, wf, "set-rail")
     argv = list(a.argv)
     if argv and argv[0] == "--":
         argv = argv[1:]
@@ -2223,6 +2430,7 @@ def plan_commands(payload):
 def cmd_approve_commands(a):
     wf = load(a.root, a.feature)
     by = human_name(a.by)
+    before_grant(a.root, wf, "approve-commands")
     path, env = find_plan(a.root, wf["spec"])
     if path is None:
         raise Refused("no plan for the current spec text: run spec_to_tasks.py --envelope first")
@@ -2398,11 +2606,43 @@ def main(argv=None):
     p.add_argument("--by", required=True)
     p.add_argument("--root", required=True)
     p.add_argument("argv", nargs=argparse.REMAINDER)
+    p = sub.add_parser("waive")
+    p.add_argument("step")
+    p.add_argument("--feature", required=True)
+    p.add_argument("--by", required=True)
+    p.add_argument("--reason", required=True)
+    p.add_argument("--units")
+    p.add_argument("--root", required=True)
+    p = sub.add_parser("attest")
+    p.add_argument("step")
+    p.add_argument("--feature", required=True)
+    p.add_argument("--by", required=True)
+    p.add_argument("--note", required=True)
+    p.add_argument("--root", required=True)
+    p = sub.add_parser("clear-progress")
+    p.add_argument("--feature", required=True)
+    p.add_argument("--by", required=True)
+    p.add_argument("--root", required=True)
+    p = sub.add_parser("changes-tests")
+    p.add_argument("path")
+    p.add_argument("--feature", required=True)
+    p.add_argument("--by", required=True)
+    p.add_argument("--root", required=True)
+    p = sub.add_parser("restart-run")
+    p.add_argument("--feature", required=True)
+    p.add_argument("--by", required=True)
+    p.add_argument("--root", required=True)
+    p = sub.add_parser("summary")
+    p.add_argument("--feature", required=True)
+    p.add_argument("--root", required=True)
     a = ap.parse_args(argv)
     a.root = os.path.abspath(a.root)
     try:
         return {"init": cmd_init, "next": cmd_next, "amend": cmd_amend,
-                "set-rail": cmd_set_rail, "approve-commands": cmd_approve_commands}[a.cmd](a)
+                "set-rail": cmd_set_rail, "approve-commands": cmd_approve_commands,
+                "waive": cmd_waive, "attest": cmd_attest, "clear-progress": cmd_clear_progress,
+                "changes-tests": cmd_changes_tests, "summary": cmd_summary,
+                "restart-run": cmd_restart_run}[a.cmd](a)
     except Refused as e:
         print("workflow.py: %s" % e, file=sys.stderr)
         return 2

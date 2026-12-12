@@ -2134,6 +2134,36 @@ class FinishTestsRuleTest(unittest.TestCase):
                                       "        self.assertEqual(tally.f(2), 3)\n", "a"))
         self.assertTrue(line.startswith(FINISH_REST), line)
 
+    def test_a_changes_tests_record_after_the_grant_lets_the_change_pass(self):
+        sys.path.insert(0, HERE)
+        import workflow_testkit as K
+
+        def edit(wt, tid):
+            self.put("tally.py", "def f(x):\n    return x + 2\n")(wt, tid)
+            self.put("test_tally.py", open(os.path.join(wt, "test_tally.py")).read()
+                     .replace("tally.f(1), 2", "tally.f(1), 3"))(wt, tid)
+        r = K.finished_repo(edit=edit)
+        root = r["root"]
+        nxt = lambda: run(root, "next", "--feature", "x")[1].strip()
+        self.assertTrue(nxt().startswith("STOP: human finish tests-lost"))
+        # a record from another run counts for nothing here
+        path = os.path.join(root, ".skill-contract", "workflow", "x", "workflow.json")
+        with open(path) as f:
+            wf = json.load(f)
+        wf["human_records"].append({"kind": "changes-tests", "by": "alice",
+                                    "path": "test_tally.py", "run": "run-other", "at": "x"})
+        with open(path, "w") as f:
+            json.dump(wf, f)
+        self.assertTrue(nxt().startswith("STOP: human finish tests-lost"))
+        code, out, err = run(root, "changes-tests", "./test_tally.py", "--feature", "x",
+                             "--by", "agent:x")
+        self.assertEqual(code, 2, out + err)
+        code, out, err = run(root, "changes-tests", "./test_tally.py", "--feature", "x",
+                             "--by", "alice")
+        self.assertEqual(code, 0, out + err)
+        line = nxt()
+        self.assertTrue(line.startswith(FINISH_REST), line)
+
     def test_a_behaviour_change_that_edits_the_old_test_loses_ids(self):
         def edit(wt, tid):
             self.put("tally.py", "def f(x):\n    return x + 2\n")(wt, tid)
@@ -2574,17 +2604,14 @@ class PrSectionTest(unittest.TestCase):
                 text = f.read()
             with open(os.path.join(wt, "tally.py"), "w") as f:
                 f.write(text.replace("def f(x):\n", "def f(x):\n    x = int(x)\n", 1))
-        r = K.finished_repo(edit=edit, files={
+        def waive(r):
+            code, out, err = run(r["root"], "waive", "security-baseline", "--feature", "x",
+                                 "--by", "alice", "--reason", "pinned by npm test @scope/pkg")
+            self.assertEqual(code, 0, out + err)
+        r = K.finished_repo(edit=edit, pre_grant=waive, files={
             "other.py": "def h(x):\n    return x\n",
             "test_other.py": ("import unittest\nimport other\n\n\nclass O(unittest.TestCase):\n"
                               "    def test_h(self):\n        self.assertEqual(other.h(1), 1)\n")})
-        path = os.path.join(r["root"], ".skill-contract", "workflow", "x", "workflow.json")
-        with open(path) as f:
-            wf = json.load(f)
-        wf["human_records"].append({"kind": "approve-commands", "by": "alice",
-                                    "commands": ["npm test @scope/pkg"], "at": "x"})
-        with open(path, "w") as f:
-            json.dump(wf, f)
         code, out, err = run(r["root"], "next", "--feature", "x",
                              env=dict(ENV, **K.conductor_env(r)))
         self.assertTrue(out.startswith("NEXT: retarget gh pr edit 1"), out)
@@ -2592,7 +2619,7 @@ class PrSectionTest(unittest.TestCase):
         with open(body) as f:
             text = f.read()
         section = text[text.index("<!-- workflow: how to run -->"):]
-        self.assertIn("- `approve-commands` by `alice`: `{", section)
+        self.assertIn("- `waive` by `alice`: `{", section)
         import re as _re
         self.assertNotIn("@", _re.sub(r"`[^`\n]*`", "", section))   # every @ is in a span
         self.assertIn("@scope/pkg", section)
@@ -2601,6 +2628,206 @@ class PrSectionTest(unittest.TestCase):
         named = section[section.index("### Units a test names"):]
         self.assertIn("- tally.py::f", named.split("\n\n")[0])
         self.assertNotIn("other.py::h", named.split("\n\n")[0])   # covered, but out of scope
+
+
+
+class WaiveTest(SafetyNetTest):
+    """R19 and R27: waive is a named human's record, before the grant, for safety-net,
+    verify-loop and security-baseline findings only; next honours it; summary shows it."""
+
+    def waive(self, step, *extra, by="alice"):
+        return run(self.root, "waive", step, "--feature", "x", "--by", by,
+                   "--reason", "legacy code", *extra)
+
+    def test_refusals(self):
+        self.next()
+        for args, kw in ((("safety-net", "--units", "tally.py::g"), {"by": "agent:x"}),
+                         (("verify-skill",), {}), (("grant",), {}), (("merge",), {}),
+                         (("safety-net",), {}),                       # no --units
+                         (("verify-loop", "--units", "tally.py::g"), {})):
+            with self.subTest(args):
+                code, out, err = self.waive(*args, **kw)
+                self.assertEqual(code, 2, out + err)
+                self.assertNotIn("usage:", err)            # the tool's refusal, not argparse
+        self.assertFalse([r for r in self.wf()["human_records"] if r["kind"] == "waive"])
+
+    def test_a_safety_net_waiver_for_the_unit_passes_the_step(self):
+        code, line = self.next()
+        self.assertIn("tally.py::g", line)
+        code, out, err = self.waive("safety-net", "--units", "tally.py::g")
+        self.assertEqual(code, 0, out + err)
+        code, line = self.next()
+        self.past_verify_loop(line)
+        self.assertFalse(line.startswith("NEXT: safety-net") or
+                         line.startswith("STOP: human safety-net"), line)
+
+    def test_a_waiver_for_another_unit_does_not(self):
+        self.next()
+        self.waive("safety-net", "--units", "tally.py::f")
+        code, line = self.next()
+        self.assertTrue(line.startswith("NEXT: safety-net test-safety-net "), line)
+
+    def test_summary_lists_step_states_and_the_waiver(self):
+        self.next()
+        self.waive("safety-net", "--units", "tally.py::g")
+        code, out, err = run(self.root, "summary", "--feature", "x")
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("STEP: work-branch done", out)
+        self.assertIn("STEP: safety-net done", out)
+        self.assertIn("RECORD: waive by alice: ", out)
+        self.assertIn('"units": ["tally.py::g"]', out)
+
+    def test_attest_has_no_attested_step_in_this_template(self):
+        code, out, err = run(self.root, "attest", "safety-net", "--feature", "x", "--by", "alice",
+                             "--note", "checked by hand")
+        self.assertEqual(code, 2, out + err)
+        self.assertIn("attested", err)
+
+
+class VerifyLoopWaiverTest(RailBase):
+    """R19: a verify-loop waiver passes verify-loop and the safety-net with no rail."""
+
+    def test_a_verify_loop_waiver_passes_both_steps(self):
+        self.next()
+        self.assertEqual(self.next()[1], "STOP: human verify-loop no-rail python")
+        code, out, err = run(self.root, "waive", "verify-loop", "--feature", "x", "--by",
+                             "alice", "--reason", "no tests yet")
+        self.assertEqual(code, 0, out + err)
+        code, line = self.next()
+        for earlier in ("NEXT: verify-loop", "STOP: human verify-loop", "NEXT: safety-net",
+                        "STOP: human safety-net"):
+            self.assertFalse(line.startswith(earlier), line)
+
+
+class GrantedRecordsTest(unittest.TestCase):
+    """R19 and R27 after the grant: the payload carries the pre-grant records, a waiver
+    added later is tampering, and clear-progress and changes-tests are allowed."""
+
+    def setUp(self):
+        sys.path.insert(0, HERE)
+        import workflow_testkit as K
+        self.K = K
+        self.r = K.granted_repo()
+        self.root = self.r["root"]
+
+    def next(self):
+        code, out, err = run(self.root, "next", "--feature", "x")
+        return code, out.strip()
+
+    def test_the_grant_payload_carries_the_three_lists(self):
+        with open(self.r["grant"]) as f:
+            payload = json.load(f)["predicate"]["payload"]
+        for key in ("workflow_waivers", "workflow_attestations", "workflow_approvals"):
+            self.assertIn(key, payload)
+            self.assertIsInstance(payload[key], list)
+
+    def test_a_waiver_before_the_grant_is_in_the_payload_and_honoured(self):
+        def waive(r):
+            code, out, err = run(r["root"], "waive", "security-baseline", "--feature", "x",
+                                 "--by", "alice", "--reason", "accepted risk")
+            self.assertEqual(code, 0, out + err)
+        r = self.K.granted_repo(pre_grant=waive)
+        with open(r["grant"]) as f:
+            payload = json.load(f)["predicate"]["payload"]
+        self.assertEqual([(w["step"], w["by"]) for w in payload["workflow_waivers"]],
+                         [("security-baseline", "alice")])
+        code, out, err = run(r["root"], "next", "--feature", "x")
+        self.assertTrue(out.startswith("NEXT: push"), out)       # not workflow-tampered
+
+    def test_a_waiver_added_after_the_grant_is_tampering(self):
+        code, out, err = run(self.root, "waive", "safety-net", "--feature", "x", "--by", "alice",
+                             "--reason", "r", "--units", "tally.py::f")
+        self.assertEqual(code, 2, out + err)           # the command refuses after the grant
+        path = os.path.join(self.root, ".skill-contract", "workflow", "x", "workflow.json")
+        with open(path) as f:
+            wf = json.load(f)
+        wf["human_records"].append({"kind": "waive", "by": "alice", "step": "safety-net",
+                                    "units": ["tally.py::f"], "reason": "r", "at": "x"})
+        with open(path, "w") as f:
+            json.dump(wf, f)
+        code, line = self.next()
+        self.assertEqual(code, 3, line)
+        self.assertTrue(line.startswith("STOP: workflow-tampered"), line)
+
+    def test_clear_progress_after_the_grant(self):
+        lines = [self.next()[1] for _ in range(3)]
+        self.assertTrue(lines[0].startswith("NEXT: push"), lines)
+        self.assertEqual(lines[2], "STOP: human push no-progress")
+        code, out, err = run(self.root, "clear-progress", "--feature", "x", "--by", "agent:x")
+        self.assertEqual(code, 2, out + err)
+        code, out, err = run(self.root, "clear-progress", "--feature", "x", "--by", "alice")
+        self.assertEqual(code, 0, out + err)
+        self.assertTrue(self.next()[1].startswith("NEXT: push"))
+
+
+
+class RestartRunTest(unittest.TestCase):
+    """R27 restart-run: a named human on the work branch, after the run finished, reopens
+    plan to finish; the reused slug gives "retitle the spec"; a new plan's run branch is
+    accepted."""
+
+    def restart(self, root, by="alice"):
+        return run(root, "restart-run", "--feature", "x", "--by", by)
+
+    def test_after_a_finished_run(self):
+        sys.path.insert(0, HERE)
+        import workflow_testkit as K
+        r = K.finished_repo()
+        root = r["root"]
+        self.assertEqual(self.restart(root)[0], 2)                  # off the work branch
+        git(root, "checkout", "-q", "feat")
+        self.assertEqual(self.restart(root, by="agent:x")[0], 2)
+        self.assertEqual(run(root, "changes-tests", "test_tally.py", "--feature", "x",
+                             "--by", "alice")[0], 0)     # after the grant: for this run only
+        code, out, err = self.restart(root)
+        self.assertEqual(code, 0, out + err)
+        with open(os.path.join(root, ".skill-contract", "workflow", "x", "workflow.json")) as f:
+            self.assertFalse([x for x in json.load(f)["human_records"]
+                              if x["kind"] == "changes-tests"])   # dropped by the restart
+        code, line, err = run(root, "next", "--feature", "x")
+        self.assertEqual(line.strip(), "NEXT: plan spec-first-planning retitle the spec")
+        with open(os.path.join(root, r["spec"])) as f:
+            text = f.read()
+        with open(os.path.join(root, r["spec"]), "w") as f:
+            f.write(text.replace("# Spec: x", "# Spec: x again", 1))
+        git(root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "retitle")
+        subprocess.run([sys.executable, os.path.join(HERE, "spec_to_tasks.py"), r["spec"],
+                        "--envelope", "."], cwd=root, check=True, capture_output=True,
+                       env=ENV)
+        code, line, err = run(root, "next", "--feature", "x")
+        for earlier in ("NEXT: plan", "STOP: human plan", "STOP: wrong-branch",
+                        "STOP: workflow-tampered"):
+            self.assertFalse(line.startswith(earlier), line)
+        with open(os.path.join(root, ".skill-contract", "workflow", "x", "workflow.json")) as f:
+            wf = json.load(f)
+        self.assertEqual([x["kind"] for x in wf["human_records"]][-1], "restart-run")
+        self.assertIsNone(wf["identity"]["run_id"])
+
+    def test_an_unfinished_run_refuses(self):
+        sys.path.insert(0, HERE)
+        import workflow_testkit as K
+        r = K.finished_repo(finish=False)
+        git(r["root"], "checkout", "-q", "feat")
+        code, out, err = self.restart(r["root"])
+        self.assertEqual(code, 2, out + err)
+        self.assertNotIn("usage:", err)
+
+    def test_after_a_failed_no_commits_rerun(self):
+        sys.path.insert(0, HERE)
+        import workflow_testkit as K
+        r = K.finished_repo(finish=False, no_commit=("T1",))
+        root = r["root"]
+        with open(os.path.join(root, "test_broken.py"), "w") as f:
+            f.write("import unittest\n\n\nclass B(unittest.TestCase):\n"
+                    "    def test_b(self):\n        self.fail('broken')\n")
+        git(root, "add", "test_broken.py")
+        git(root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "broken")
+        code, line, err = run(root, "next", "--feature", "x",
+                              env=dict(ENV, **K.conductor_env(r)))
+        self.assertTrue(line.startswith("STOP: human integration-incomplete T1 no-commits"), line)
+        git(root, "checkout", "-q", "feat")
+        code, out, err = self.restart(root)
+        self.assertEqual(code, 0, out + err)
 
 
 if __name__ == "__main__":
