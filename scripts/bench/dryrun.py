@@ -201,6 +201,13 @@ class Dry:
     def task(self, tid):
         out = self.cond("start", tid, "--owner", "executor-1").stdout
         wt = re.search(r"^START: %s (.+)$" % re.escape(tid), out, re.M).group(1).strip()
+        # R10: next refuses the real task worktree that conductor start made.
+        r = self.sh([sys.executable, os.path.join(self.sfp, "workflow.py"), "next",
+                     "--feature", FEATURE, "--root", wt], check=False)
+        if r.returncode != 2 or "task worktree" not in r.stderr:
+            raise RuntimeError("next --root <task worktree> gave exit %d: %s%s"
+                               % (r.returncode, r.stdout, r.stderr))
+        self.say("conductor", "next refuses the task worktree %s (exit 2)" % tid)
         tree = os.path.join(self.solution, "tree")
         for name in os.listdir(tree):
             src = os.path.join(tree, name)

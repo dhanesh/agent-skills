@@ -105,7 +105,7 @@ class WorkflowSchema(unittest.TestCase):
 
     def test_save_refuses_a_field_known_fields_lacks(self):
         wf = {"version": 1, "slug": "x", "observations": {"new_field": 1}}
-        with self.assertRaises(RuntimeError) as cm:
+        with self.assertRaises(W.Refused) as cm:
             W.save(tempfile.mkdtemp(), wf)
         self.assertIn("observations.new_field", str(cm.exception))
 

@@ -393,6 +393,8 @@ SINCE_SKILLOPT = "1086e5d"  # SkillOpt trigger run (owner decision 2026-12-09, s
 # takes the description that the run found.
 SINCE_REQ_REVIEW = "9353a02"  # requirements-review 0.1.0 (2026-12-10): the commit that
 # adds the skill, its scanner and its report checker.
+SINCE_WORKFLOW = "0fc5c3e"  # workflow.py slice 1 (workflow-file spec R15): the commit that
+# adds spec-first-planning/assets/workflow.py with its gate-skip refusal.
 SINCE_BENCH_LOGIN = "a78555f"  # bench subscription login: the commit that passes USER and
 # LOGNAME to a subscription session (spike check 18 canary, 2026-12-07).
 
@@ -554,6 +556,7 @@ CHECK_LABELS = {
     "check_skill_trigger": ("scripts (bench)", "spec-first-planning"),
     "check_conductor_handoff": ("scripts (bench)", "spec-first-planning"),
     "check_requirements_review": ("requirements-review",),
+    "check_workflow_file": ("spec-first-planning",),
 }
 
 _CURRENT_CHECK = [None]   # the check function whose rows row() is recording
@@ -14534,6 +14537,40 @@ _RR_ROWS = [
 ]
 
 
+def _wf_gate_skip_refused(tree):
+    """1 when the tree's workflow.py refuses `amend skip lint` (a gate) with exit 2, 0 when
+    the tree has no workflow.py or the skip is accepted."""
+    tool = os.path.join(tree, "spec-first-planning", "assets", "workflow.py")
+    if not os.path.isfile(tool):
+        return 0
+    root = tempfile.mkdtemp(prefix="ab-wf-")
+    try:
+        env = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", SPEC_LINT_SKILL_ROOTS="")
+        for args in (["init", "-q", "-b", "main"], ["config", "user.name", "ab"],
+                     ["config", "user.email", "ab@x.invalid"],
+                     ["commit", "-q", "--allow-empty", "-m", "base"]):
+            subprocess.run(["git", "-C", root] + args, check=True, capture_output=True, env=env)
+        subprocess.run([sys.executable, tool, "init", "--mode", "unattended", "--template",
+                        "feature-unattended", "--spec", "docs/x.md", "--root", root],
+                       check=True, capture_output=True, env=env)
+        p = subprocess.run([sys.executable, tool, "amend", "skip", "lint", "--reason", "ab",
+                            "--feature", "x", "--root", root], capture_output=True, text=True,
+                           env=env)
+        return 1 if p.returncode == 2 else 0
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def check_workflow_file(old, new):
+    a, b = _wf_gate_skip_refused(old), _wf_gate_skip_refused(new)
+    row("spec-first-planning",
+        "workflow.py refuses an amendment that skips a gate step (higher=better)", a, b,
+        a == 0 and b == 1,
+        "`amend skip lint` on a feature-unattended workflow exits 2 on the head; the "
+        "baseline has no workflow.py, an honest 0 -> 1 (workflow-file spec R15)",
+        kind="delta", since=SINCE_WORKFLOW)
+
+
 def check_requirements_review(old, new):
     s = "requirements-review"
     if not os.path.isfile(os.path.join(new, s, "assets", "req_review.py")):
@@ -14870,6 +14907,7 @@ def _run(base, explicit, report_dir, only):
         check_skill_trigger(old, REPO)
         check_conductor_handoff(old, REPO)
         check_requirements_review(old, REPO)
+        check_workflow_file(old, REPO)
         if report_dir:
             # The evals need the baseline tree, so they run before it is removed.
             import ab_report

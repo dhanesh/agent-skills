@@ -196,8 +196,9 @@ def unknown_fields(wf):
 def save(root, wf):
     bad = unknown_fields(wf)
     if bad:
-        raise RuntimeError("workflow.py wrote field(s) %s that KNOWN_WF_FIELDS lacks; add "
-                           "them there and to assets/schemas/workflow.v1.json" % ", ".join(bad))
+        raise Refused("workflow.json would hold field(s) %s that KNOWN_WF_FIELDS lacks: a "
+                      "hand edit, or a workflow.py change that must add them there and to "
+                      "assets/schemas/workflow.v1.json" % ", ".join(bad))
     p = wf_path(root, wf["slug"])
     os.makedirs(os.path.dirname(p), exist_ok=True)
     tmp = p + ".tmp"
@@ -2568,6 +2569,9 @@ def cmd_approve_commands(a):
 def cmd_next(a):
     root = a.root
     wf = load(root, a.feature)
+    foreign = unknown_fields(wf)        # before any path can save the file (R14)
+    if foreign:
+        return emit_stop("workflow-tampered unknown field %s" % ", ".join(foreign))
     ident = wf["identity"]
     ctx = make_ctx(root, wf)
     head = ctx["head"]

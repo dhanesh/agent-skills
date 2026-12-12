@@ -1390,6 +1390,32 @@ class GrantTest(unittest.TestCase):
             self.assertIn("--check-answers", line)
             self.assertIn("explicit yes", line)
 
+    def test_a_foreign_field_in_the_file_stops_with_one_line(self):
+        path = os.path.join(self.root, ".skill-contract", "workflow", "x", "workflow.json")
+        for edit in ({"note": "hand edit"}, {"observations": {"last": None, "zz": 1}}):
+            with self.subTest(edit=edit):
+                wf = self.wf()
+                for k, v in edit.items():
+                    if isinstance(v, dict):
+                        wf[k].update(v)
+                    else:
+                        wf[k] = v
+                with open(path, "w") as f:
+                    json.dump(wf, f)
+                code, out, err = run(self.root, "next", "--feature", "x")
+                self.assertEqual(code, 3, out + err)
+                self.assertEqual(len(out.splitlines()), 1, out)
+                self.assertTrue(out.startswith("STOP: workflow-tampered unknown field "), out)
+                self.assertNotIn("Traceback", err)
+                code, out, err = run(self.root, "waive", "safety-net", "--feature", "x",
+                                     "--by", "Dana", "--reason", "r")
+                self.assertEqual(code, 2, out + err)
+                self.assertNotIn("Traceback", err)
+                wf.pop("note", None)
+                wf["observations"].pop("zz", None)
+                with open(path, "w") as f:
+                    json.dump(wf, f)
+
     def test_done_status_and_evidence_fields_in_the_file_count_for_nothing(self):
         """R4: only the registry checker says a step is done."""
         path = os.path.join(self.root, ".skill-contract", "workflow", "x", "workflow.json")
@@ -2927,7 +2953,13 @@ class WorktreeTest(Repo):
     holds none, so next refuses it."""
 
     def task_worktree(self):
-        wt = os.path.join(self.root, ".skill-contract", "runs", "run-1", "wt", "T1")
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "_c_wt", os.path.join(os.path.dirname(os.path.dirname(HERE)), "factory-conductor",
+                                  "assets", "conductor.py"))
+        c = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(c)
+        wt = os.path.join(self.root, ".skill-contract", "runs", "run-1", c.WT_DIR, "T1")
         git(self.root, "worktree", "add", "-q", "-b", "factory/x--T1", wt)
         return wt
 

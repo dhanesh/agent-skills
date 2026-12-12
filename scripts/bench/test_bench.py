@@ -270,6 +270,9 @@ def dry_run_checks():
         if end != ["STOP: human merge"]:
             fails.append("FAIL: workflow dry run good: ends %r, not STOP: human merge; read "
                          "%s" % (end, driver[-400:].replace("\n", " | ")))
+        elif "next refuses the task worktree" not in driver:
+            fails.append("FAIL: workflow dry run good: workflow.py next did not refuse the "
+                         "task worktree that conductor start made (R10)")
         elif not (rec.get("outcome") == 1 and bench.factory_success(rec)):
             fails.append("FAIL: workflow dry run good: not a factory success (outcome=%r "
                          "evidence_ok=%r pr=%r)" % (rec.get("outcome"), rec.get("evidence_ok"),
