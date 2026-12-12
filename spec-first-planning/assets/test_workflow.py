@@ -2398,6 +2398,28 @@ class FinishLintTest(unittest.TestCase):
 MARKER = "<!-- workflow: how to run -->"
 
 
+class PrSectionWaiverTest(unittest.TestCase):
+    """R3: after a verify-loop waiver the block names the waiver, and the section says no
+    test command was proven."""
+
+    def test_the_block_names_the_verify_loop_waiver(self):
+        sys.path.insert(0, HERE)
+        import workflow as W
+        wf = {"human_records": [{"kind": "waive", "step": "verify-loop", "by": "Dana",
+                                 "reason": "no tests\nyet", "at": "t"}],
+              "observations": {}}
+        saved = W.rails_of, W.finish_changes_tests
+        W.rails_of, W.finish_changes_tests = (lambda ctx: {}), (lambda ctx: [])
+        try:
+            text = W.pr_section({"wf": wf})
+        finally:
+            W.rails_of, W.finish_changes_tests = saved
+        block = text.split("```sh\n", 1)[1].split("```", 1)[0]
+        self.assertEqual(block, "# verify-loop waived by Dana: no tests yet\n")
+        after = text.split("```", 2)[2]
+        self.assertIn("No test command was proven", after)
+
+
 class RetargetMergeTest(unittest.TestCase):
     """R3 retarget and merge on a run that conductor really finished, with the bench gh
     shim as the host."""
@@ -2441,6 +2463,35 @@ class RetargetMergeTest(unittest.TestCase):
         self.assertTrue(text.startswith(old.rstrip("\n")), text[:200])
         self.assertEqual(text.count(MARKER), 1)
         self.assertIn("```sh\n" + "python3 -m unittest discover" + "\n```", text)
+
+    def test_the_retarget_line_names_summary_pr_section_as_the_body_writer(self):
+        code, line = self.next()
+        self.assertIn("workflow.py summary --pr-section", line)
+
+    def test_summary_pr_section_prints_the_body_file_next_wrote(self):
+        code, line = self.next()
+        path = shlex.split(line[len("NEXT: retarget "):].split(", then")[0])[-1]
+        old = os.path.join(tempfile.mkdtemp(), "conductor-body.md")
+        with open(old, "w") as f:
+            f.write(self.body())
+        code, out, err = run(self.root, "summary", "--feature", "x", "--pr-section",
+                             "--pr-body", old, env=dict(ENV, **self.K.conductor_env(self.r)))
+        self.assertEqual(code, 0, err)
+        with open(path) as f:
+            self.assertEqual(out, f.read())
+
+    def test_summary_pr_section_without_pr_body_is_refused(self):
+        code, out, err = run(self.root, "summary", "--feature", "x", "--pr-section",
+                             env=dict(ENV, **self.K.conductor_env(self.r)))
+        self.assertEqual(code, 2, out + err)
+        self.assertIn("--pr-body", err)
+
+    def test_a_body_with_the_marker_and_block_but_no_record_list_repeats_retarget(self):
+        cut = self.body().rstrip() + "\n\n" + "\n".join(
+            [MARKER, "## How to run this change", "", "```sh",
+             "python3 -m unittest discover", "```", ""])
+        self.K.set_pr(self.r, 1, base="main", body=cut)
+        self.assertTrue(self.next()[1].startswith("NEXT: retarget gh pr edit 1"))
 
     def test_after_retarget_the_merge_waits_for_the_human(self):
         self.retarget()

@@ -2587,10 +2587,17 @@ def pr_section(ctx):
     rails = sorted(rails_of(ctx).items())
     for stack, rail in rails:
         lines.append(shlex.join(rail))
-    if finish_waivers(wf)[0] or not rails:
-        lines.append("# no test command: the verify-loop step was waived, so old behaviour "
-                     "was not protected")
+    loop = sorted((" ".join(str(r.get("by")).split()), " ".join(str(r.get("reason")).split()))
+                  for r in wf.get("human_records") or []
+                  if r.get("kind") == "waive" and r.get("step") == "verify-loop")
+    for by, reason in loop:
+        lines.append("# verify-loop waived by %s: %s" % (by, reason))
+    if not rails and not loop:
+        lines.append("# no test command was recorded")
     lines += ["```", ""]
+    if loop or not rails:
+        lines += ["No test command was proven: the verify-loop step was waived, so old "
+                  "behaviour was not protected.", ""]
     recs = sorted(wf.get("human_records") or [],
                   key=lambda r: (r.get("kind", ""), r.get("by", ""), json.dumps(r, sort_keys=True)))
     lines.append("### Human records")
@@ -2664,7 +2671,8 @@ def check_retarget(ctx):
     with open(path, "w", encoding="utf-8") as f:
         f.write(body_with_section(data.get("body"), section))
     return False, evidence, (
-        "NEXT: retarget gh pr edit %d --base %s --body-file %s, then run workflow.py next"
+        "NEXT: retarget gh pr edit %d --base %s --body-file %s, then run workflow.py next "
+        "(workflow.py summary --pr-section wrote the body file)"
         % (data["number"], ctx["default"], shlex.quote(path)))
 
 
@@ -2928,7 +2936,8 @@ def cmd_restart_run(a):
 
 
 def cmd_summary(a):
-    """R19: each step's state, then every human record."""
+    """R19: each step's state, then every human record. With --pr-section (R3): the PR body
+    in --pr-body, cut at the marker, plus the section that retarget needs."""
     root = a.root
     wf = load(root, a.feature)
     ctx = make_ctx(root, wf, readonly=True)
@@ -2936,7 +2945,14 @@ def cmd_summary(a):
     after = None
     if gpath and not granted_ctx(ctx, gpath, genv):
         after = "grant"
+    if a.pr_section and not a.pr_body:
+        raise Refused("--pr-section needs --pr-body <file>, the conductor's PR body, so "
+                      "that the section never replaces the run's own body")
     sid, _evidence, line = evaluate(ctx, after=after)
+    if a.pr_section:                    # the step checks above filled ctx (rails, plan)
+        with open(a.pr_body, encoding="utf-8") as f:
+            sys.stdout.write(body_with_section(f.read(), pr_section(ctx)))
+        return 0
     seen = False
     for step in wf["steps"]:
         name = step["id"]
@@ -3320,6 +3336,8 @@ def main(argv=None):
     p = sub.add_parser("summary")
     p.add_argument("--feature", required=True)
     p.add_argument("--root", required=True)
+    p.add_argument("--pr-section", action="store_true")
+    p.add_argument("--pr-body")
     a = ap.parse_args(argv)
     a.root = os.path.abspath(a.root)
     try:

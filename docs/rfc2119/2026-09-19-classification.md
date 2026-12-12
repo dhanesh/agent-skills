@@ -306,6 +306,17 @@ Line numbers refreshed in the factory-conductor final fix wave (2026-09-23, spec
 | c35 | 377 | If you cannot write the grant (the user gave no name, did not say yes to the summary, or is gone), you MUST NOT call the work unattended or hand it to factory-conductor, because… | Jev MUST (1.00), 2026-12-08 | MUST | new in 2.17.0, conductor-handoff option A: without a grant nothing bounds the run; in the value-given-use runs all three skill sessions built the change themselves while still calling the work unattended |
 | c36 | 392 | You MUST NOT run one of them with your own id or for a decision the user did not make, because each… | MUST (1.00, harm 2.98/3) | MUST | workflow-file spec R27 (one human-record rule): `workflow.py` refuses an `agent:<id>` name with exit 2 (`WaiveTest`, `GrantedRecordsTest`, `RestartRunTest` in test_workflow.py), but no tool can tell the user's own decision from a real name the agent types, so the rule also binds the agent; new in the workflow-file build |
 
+### Dropped by the lean body
+
+The lean body (`bench/lean-sfp`) drops these rule rows. Each line names the test that fails when the rule's behaviour breaks (`check:`) or the owner decision that accepts the drop (`decision:`). `scripts/gates/check_dropped_rows.py spec-first-planning` checks this table (workflow-file spec R17). Rows without a line wait for the owner.
+
+| c2 | check: spec-first-planning/assets/test_spec_lint.py::test_missing_non_goals_rejected |
+| c3 | check: spec-first-planning/assets/test_spec_to_tasks.py::test_cli_uncovered_exits_nonzero |
+| c18 | check: spec-first-planning/assets/test_workflow.py::test_answers_that_block_a_later_step_are_refused |
+| c23 | check: spec-first-planning/assets/test_spec_lint.py::test_tests_pass_is_not_a_predicate |
+| c30 | check: spec-first-planning/assets/test_workflow.py::test_a_feature_map_fail_is_the_agents_fix |
+| c31 | check: verification-skill-forge/assets/test_gate_plan_time.py::test_intake_plan_exits_2 |
+
 ## bug-autopsy (4 candidates · 2 MUST · 1 SHOULD · 0 MAY · 1 plain · 1 departure)
 
 | id | line | sentence | Jev level (conf, harm) | final | departure reason |

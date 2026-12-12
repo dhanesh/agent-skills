@@ -394,10 +394,19 @@ this skill goes on without verification-skill-forge, while the workflow prints
 `STOP: checker-missing`. Before you ask for the yes on the grant summary, run
 `python3 "$SKILL_DIR/assets/workflow.py" summary --feature <slug> --root <repo>` and show its
 output in the summary, so the user's yes covers every step state, waiver and approval. The
-human records (`waive`, `set-rail`, `approve-commands`, `clear-progress`, `changes-tests`,
-`restart-run`) take the user's name in `--by`. You MUST NOT run one of them with your own id or
+human records (`waive`, `attest`, `set-rail`, `approve-commands`, `clear-progress`,
+`changes-tests`, `restart-run`) take the user's name in `--by`. You MUST NOT run one of them with your own id or
 for a decision the user did not make, because each record stands for the user's own decision
 and can narrow what the run proves.
+
+Change the step list only with `workflow.py amend ... --reason <text> --feature <slug> --root <repo>`:
+`amend skip <step>` (a gate step is refused: only the user's `waive` sets one aside),
+`amend insert <after-step> <skill>` (the registry gives the skill's step id and class; an
+attested step, such as requirements-review's `review-spec`, is done only after the user runs
+`workflow.py attest <step> --by <name> --note <text>` before the grant), or `amend stop` (the
+next `next` prints `STOP: <reason>`). A refused amend exits 2 and leaves the file unchanged, and
+a file edited by hand gives `STOP: workflow-tampered`. `workflow.py graph` prints the step waves,
+and `workflow.py coverage` maps each AI-DLC stage to the steps that cover it.
 
 **Gate the plan first.** Before you show the grant summary, run verification-skill-forge's gate-plan
 on the plan envelope, so a plan defect shows up before the user says yes and not as a parked
