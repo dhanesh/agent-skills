@@ -1657,8 +1657,10 @@ class ConductorStepTest(GrantedBase):
         self.edit_state(run_id, stopped={"reason": "no_ready_tasks", "at": "2999-01-01T00:00:00Z"},
                         finished={"envelope": "x.json"})
         code, line = self.next()
-        self.assertEqual(step_of(line), "finish", line)
-        self.assertFalse(line.startswith("NEXT: finish factory-conductor"), line)
+        # the conductor step is done; finish judges this hand-made record (no integration
+        # runs) as red, and FinishTest covers finish on real records
+        self.assertNotEqual(step_of(line), "conductor", line)
+        self.assertEqual(line, "STOP: human integration_red")
 
     def test_a_ci_config_gate_ask_names_restart_run(self):
         run_id = self.init()
@@ -1809,6 +1811,155 @@ class RenewTest(GrantedBase):
                             "--answers", path, "--accepted-by", "Dana"],
                            capture_output=True, text=True, env=ENV)
         self.assertEqual(p.returncode, 1, p.stdout)
+
+
+
+FINISH_REST = "STOP: human finish unmapped"     # the finish checks not in this build yet
+
+
+class FinishTest(unittest.TestCase):
+    """R3 finish, lines 8 and 9, and R27 after finish, on a run that conductor really
+    finished (workflow_testkit.finished_repo); negative rows edit its real records."""
+
+    finish = True
+
+    def setUp(self):
+        sys.path.insert(0, HERE)
+        import workflow_testkit as K
+        self.K = K
+        self.r = K.finished_repo(finish=self.finish)
+        self.root = self.r["root"]
+        self.dir = os.path.join(self.root, ".skill-contract", "runs", self.r["run_id"])
+
+    def next(self):
+        code, out, err = run(self.root, "next", "--feature", "x")
+        return code, out.strip()
+
+    def state(self, change=None, **finished):
+        path = os.path.join(self.dir, "state.json")
+        with open(path) as f:
+            st = json.load(f)
+        if change:
+            change(st)
+        st["finished"].update(finished)
+        with open(path, "w") as f:
+            json.dump(st, f)
+        return st
+
+    def log(self, event, **fields):
+        rec = dict(fields, event=event, at="2999-01-01T00:00:00Z")
+        with open(os.path.join(self.dir, "autonomy-log.jsonl"), "a") as f:
+            f.write(json.dumps(rec) + "\n")
+
+    def test_a_complete_run_passes_lines_8_and_9(self):
+        code, line = self.next()
+        self.assertTrue(line.startswith(FINISH_REST), line)
+
+    def test_a_task_not_proven_is_integration_incomplete(self):
+        def park(st):
+            st["tasks"]["T1"]["status"] = "parked"
+            st["tasks"]["T1"]["park_reason"] = "merge-conflict"
+        self.state(park)
+        code, line = self.next()
+        self.assertEqual(code, 3)
+        self.assertTrue(line.startswith("STOP: human integration-incomplete T1"), line)
+
+    def test_integration_without_the_audit_is_incomplete(self):
+        def drop(st):
+            runs = st["finished"]["integration"]["runs"]
+            st["finished"]["integration"]["runs"] = [
+                x for x in runs if "{skill_dir:security-posture-audit}/assets/audit_posture.py"
+                not in x["command"]]
+        self.state(drop)
+        code, line = self.next()
+        self.assertTrue(line.startswith("STOP: human integration-incomplete"), line)
+        self.assertIn("audit", line)
+
+    def test_a_red_integration_stops(self):
+        self.state(lambda st: st["finished"]["integration"].update(passed=False))
+        self.assertEqual(self.next()[1], "STOP: human integration_red")
+
+    def test_a_skipped_integration_is_grant_lapsed(self):
+        self.state(lambda st: st["finished"].update(
+            integration={"head": None, "passed": False, "skipped": "GATE: ASK revoked",
+                         "runs": []}, pushed=False, pr=False))
+        subprocess.run([sys.executable, os.path.join(HERE, "contract_check.py"),
+                        "revoke-grant", "--root", self.root], check=True, capture_output=True)
+        self.assertTrue(self.next()[1].startswith("STOP: human grant-lapsed"))
+
+    def test_a_skipped_integration_under_a_live_grant_retries(self):
+        self.state(lambda st: st["finished"].update(
+            integration={"head": None, "passed": False, "skipped": "GATE: ASK revoked",
+                         "runs": []}, pushed=False, pr=False))
+        code, line = self.next()
+        self.assertTrue(line.startswith("NEXT: finish factory-conductor finish --retry-remote"),
+                        line)
+
+    def test_a_tampered_run_result_stops(self):
+        with open(self.state()["finished"]["envelope"], "a") as f:
+            f.write(" ")
+        code, line = self.next()
+        self.assertTrue(line.startswith("STOP: human finish check-envelope"), line)
+
+    def test_an_invalid_run_result_with_its_digest_stops(self):
+        import hashlib
+        st = self.state()
+        path = st["finished"]["envelope"]
+        with open(path) as f:
+            env = json.load(f)
+        del env["predicate"]["generatedAtTime"]
+        with open(path, "w") as f:
+            json.dump(env, f)
+        with open(path, "rb") as f:
+            self.state(sha256=hashlib.sha256(f.read()).hexdigest())
+        code, line = self.next()
+        self.assertTrue(line.startswith("STOP: human finish check-envelope"), line)
+        self.assertNotIn("changed since finish", line)
+
+    def test_remote_failures(self):
+        rows = [
+            ([("push_refused", {"reason": "moved"})], "STOP: human push-refused"),
+            ([("gate", {"action": "push_branch", "ok": False,
+                        "result": "GATE: ASK reason=branch (x)"})], "STOP: human wrong-checkout"),
+            ([("push", {"returncode": 1}), ("push", {"returncode": None})], "STOP: human push "),
+            ([("push", {"returncode": 1})], "NEXT: finish factory-conductor finish --retry-remote"),
+            ([("push", {"returncode": 1}), ("push", {"returncode": 0}), ("push", {"returncode": 1})],
+             "NEXT: finish factory-conductor finish --retry-remote"),
+            ([("push_refused", {"reason": "moved"}), ("push", {"returncode": 0})],
+             "NEXT: finish factory-conductor finish --retry-remote"),
+            ([], "NEXT: finish factory-conductor finish --retry-remote"),
+            ([("gate", {"action": "push_branch", "ok": False,
+                        "result": "GATE: ASK reason=branch (x)"}),
+              ("gate", {"action": "push_branch", "ok": True, "result": "GATE: COVERED"})],
+             "NEXT: finish factory-conductor finish --retry-remote"),
+        ]
+        base = os.path.join(self.dir, "autonomy-log.jsonl")
+        with open(base) as f:
+            original = f.read()
+        for events, want in rows:
+            with self.subTest(events=events):
+                with open(base, "w") as f:
+                    f.write(original)
+                self.state(pushed=False, pr=False)
+                for ev, fields in events:
+                    self.log(ev, **fields)
+                code, line = self.next()
+                self.assertTrue(line.startswith(want), line)
+
+    def test_pr_failures(self):
+        self.state(pr=False)
+        self.log("pr", returncode=1)
+        self.log("pr", returncode=1)
+        code, line = self.next()
+        self.assertTrue(line.startswith("STOP: human pr "), line)
+        self.assertIn("--retry-remote", line)
+
+    def test_a_gate_ask_for_open_pr_while_the_grant_asks_stops(self):
+        self.state(pr=False)
+        self.log("gate", action="open_pr", ok=False, result="GATE: ASK revoked")
+        subprocess.run([sys.executable, os.path.join(HERE, "contract_check.py"),
+                        "revoke-grant", "--root", self.root], check=True, capture_output=True)
+        self.assertTrue(self.next()[1].startswith("STOP: human grant"))
 
 
 if __name__ == "__main__":

@@ -205,6 +205,100 @@ def granted_repo(root=None, slug="x", work_branch="feat", by="Dana", **kw):
     return dict(r, origin=origin, grant=lines[-1][len("GRANT: "):])
 
 
+CONDUCTOR = os.path.join(SKILLS, "factory-conductor", "assets", "conductor.py")
+GH_SHIMS = os.path.join(SKILLS, "scripts", "bench", "shims")
+GENV = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t",
+            GIT_COMMITTER_EMAIL="t@t")
+
+
+def record_evidence(root, feature, sha, verifier="verifier", instance="a"):
+    """A verify-evidence/v1 record and its doctor, as verify_evidence.py writes them."""
+    import hashlib
+    import json
+    import time
+    now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    d = os.path.join(root, ".verify", instance, feature, sha)
+    os.makedirs(d, exist_ok=True)
+    body = b'{"status": 201}\n'
+    with open(os.path.join(d, "capture.json"), "wb") as f:
+        f.write(body)
+    with open(os.path.join(d, "evidence.json"), "w", encoding="utf-8") as f:
+        json.dump({"schema": "verify-evidence/v1", "kind": "evidence", "instance": instance,
+                   "feature": feature, "sha": sha, "verifier": verifier, "result": "pass",
+                   "action": "a", "observed": "o", "side_effects": ["s"],
+                   "artifacts": [{"path": "capture.json",
+                                  "sha256": hashlib.sha256(body).hexdigest()}],
+                   "captured_at": now}, f)
+    dd = os.path.join(root, ".verify", instance, "doctor", sha)
+    os.makedirs(dd, exist_ok=True)
+    with open(os.path.join(dd, "doctor.json"), "w", encoding="utf-8") as f:
+        json.dump({"schema": "verify-evidence/v1", "kind": "doctor", "instance": instance,
+                   "sha": sha, "ok": True, "checks": {"port": "pass"},
+                   "verifier": verifier, "captured_at": now}, f)
+
+
+def conductor_env(r):
+    """The env a conductor command runs under in tests: the tree's skills, the bench gh
+    shim first on PATH, and its PR log under the repo's .git."""
+    return dict(pin_skills(), SPEC_LINT_SKILL_ROOTS="",
+                PATH=GH_SHIMS + os.pathsep + os.environ.get("PATH", ""),
+                BENCH_PR_LOG=os.path.join(r["root"], ".git", "prs.jsonl"))
+
+
+def conductor(r, *argv):
+    return subprocess.run([sys.executable, CONDUCTOR, *argv, "--root", r["root"]],
+                          capture_output=True, text=True, cwd=r["root"], env=conductor_env(r))
+
+
+def finished_repo(root=None, finish=True, edit=None, **kw):
+    """granted_repo, the work branch pushed, conductor init, every task driven through
+    start, a real commit, verify, review, evidence and merge, then (finish=True) conductor
+    finish, which integrates, pushes the run branch and opens the PR through the bench gh
+    shim. edit(worktree, task_id) writes each task's change (default: a new <task>.txt).
+    Returns granted_repo's dict plus "run_id" and "finish" (the finish process)."""
+    import json
+    r = granted_repo(root=root, **kw)
+    git(r["root"], "push", "-q", "origin", r["work_branch"])
+    p = conductor(r, "init", "--plan", r["plan"])
+    run_id = [l for l in p.stdout.splitlines() if l.startswith("RUN: ")]
+    if p.returncode != 0 or not run_id:
+        raise RuntimeError("conductor init failed: %s%s" % (p.stdout, p.stderr))
+    r["run_id"] = run_id[0][len("RUN: "):].strip()
+    with open(os.path.join(r["root"], r["plan"]), encoding="utf-8") as f:
+        payload = json.load(f)["predicate"]["payload"]
+    for task in payload["tasks"]:
+        tid = task["id"]
+        p = conductor(r, "start", tid, "--owner", "writer")
+        wt = [l.split(" ", 2)[2].strip() for l in p.stdout.splitlines()
+              if l.startswith("START: %s " % tid)]
+        if not wt:
+            raise RuntimeError("start %s failed: %s%s" % (tid, p.stdout, p.stderr))
+        if edit is not None:
+            edit(wt[0], tid)
+        else:
+            write(wt[0], "%s.txt" % tid.lower(), "done\n")
+        subprocess.run(["git", "-C", wt[0], "add", "-A"], check=True, capture_output=True)
+        subprocess.run(["git", "-C", wt[0], "commit", "-q", "-m", "task %s" % tid],
+                       check=True, capture_output=True, env=GENV)
+        p = conductor(r, "verify", tid)
+        if p.returncode != 0:
+            raise RuntimeError("verify %s failed: %s%s" % (tid, p.stdout, p.stderr))
+        sha = p.stdout.split()[-1]
+        conductor(r, "review", tid, "--verdict", "pass", "--detail", "ok",
+                  "--reviewer", "reviewer")
+        for feature in task.get("features") or []:
+            record_evidence(r["root"], feature, sha)
+        p = conductor(r, "evidence", tid, "--verifier", "verifier")
+        if p.returncode != 0:
+            raise RuntimeError("evidence %s failed: %s%s" % (tid, p.stdout, p.stderr))
+        p = conductor(r, "merge", tid)
+        if p.returncode != 0:
+            raise RuntimeError("merge %s failed: %s%s" % (tid, p.stdout, p.stderr))
+    if finish:
+        r["finish"] = conductor(r, "finish")
+    return r
+
+
 def good_answers(ready=None, days=1):
     """Answers that pass build_grant and the workflow answer checks (R8)."""
     expires = (datetime.datetime.now(datetime.timezone.utc)

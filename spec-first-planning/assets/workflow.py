@@ -1460,14 +1460,116 @@ def run_of(ctx):
     return run
 
 
+def run_events(run):
+    """The run's autonomy-log events, oldest first (a torn or non-object line skipped)."""
+    out = []
+    try:
+        with open(os.path.join(run[2], "autonomy-log.jsonl"), encoding="utf-8") as f:
+            for line in f:
+                try:
+                    ev = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(ev, dict):
+                    out.append(ev)
+    except OSError:
+        pass
+    return out
+
+
+def grant_covers(ctx, action):
+    cc = sibling_module("spec-first-planning", "contract_check.py", "_wf_contract_check")
+    return cc.check_grant(ctx["root"], action, subject=plan_of(ctx)["path"]).get(
+        "status") == "COVERED"
+
+
+RETRY = "fix the cause, then run factory-conductor finish --retry-remote"
+
+
+def remote_line(ctx, run, step, action):
+    """R3 finish line 9 for one remote step (`push` or `pr`): only events since its last
+    success count, and an allowed gate clears an earlier ask or branch event."""
+    events = run_events(run)
+    since = 0
+    for n, ev in enumerate(events):
+        if ev.get("event") == step and ev.get("returncode") == 0:
+            since = n + 1
+    failures, refused, gate = 0, False, None
+    for ev in events[since:]:
+        kind = ev.get("event")
+        if kind == step and ev.get("returncode") != 0:   # None (timeout, OSError) fails
+            failures += 1
+        elif kind == "push_refused" and step == "push":
+            refused = True
+        elif kind == "gate" and ev.get("action") == action:
+            gate = None if ev.get("ok") else ev
+    if refused:
+        return "STOP: human push-refused (a human checks the run branch's new commits; %s)" % RETRY
+    if gate is not None and "reason=branch" in str(gate.get("result")):
+        return ("STOP: human wrong-checkout (check out the run branch %s, then run "
+                "factory-conductor finish --retry-remote)" % run[1].get("run_branch"))
+    if gate is not None and not grant_covers(ctx, action):
+        return "STOP: human grant (%s; renew with write_grant.py --renew)" % action
+    if failures >= 2:
+        return "STOP: human %s (%s)" % (step, RETRY)
+    return None
+
+
 def check_finish(ctx):
     run = run_of(ctx)
     rid, data, _d = run
-    if not data.get("finished"):
+    fin = data.get("finished")
+    if not fin:
         return False, run_evidence(run), (
             "NEXT: finish factory-conductor finish --root . (it integrates, pushes the run "
             "branch and opens the PR under the grant), then run workflow.py next")
-    return False, "finished", "STOP: human finish unmapped the finished-run checks are not in this build"
+    evidence = run_evidence(run)
+    retry = ("NEXT: finish factory-conductor finish --retry-remote --root ., then run "
+             "workflow.py next")
+    integ = fin.get("integration") or {}
+    if integ.get("skipped"):
+        # the gate asked and nothing ran (R27): a live grant makes it the retry
+        if grant_covers(ctx, "local_reversible"):
+            return False, evidence, retry
+        return False, "grant-lapsed", (
+            "STOP: human grant-lapsed (renew with write_grant.py --renew <grant id>)")
+    if integ.get("passed") is not True:
+        return False, "red", "STOP: human integration_red"
+    cc = sibling_module("spec-first-planning", "contract_check.py", "_wf_contract_check")
+    try:
+        same = cc.sha256_file(fin.get("envelope") or "") == fin.get("sha256")
+    except OSError:
+        same = False
+    if not same:
+        return False, "envelope", ("STOP: human finish check-envelope the run-result "
+                                   "changed since finish recorded its sha256")
+    report = cc.check_envelope(fin.get("envelope") or "", root=ctx["root"])
+    if report["violations"] or report["stale"]:
+        first = (report["violations"] or report["stale"])[0]
+        return False, "envelope", "STOP: human finish check-envelope %s" % (
+            str(first).split("\n")[0])
+    for tid in data.get("order") or []:
+        task = data["tasks"].get(tid) or {}
+        if task.get("status") != "proven":
+            reason = task.get("park_reason") or task.get("status")
+            hint = (" (verify-maintain verification-skill-forge)"
+                    if reason == "feature-unmapped" else "")
+            return False, "incomplete", "STOP: human integration-incomplete %s %s%s" % (
+                tid, reason, hint)
+    ran = [x.get("command") for x in integ.get("runs") or [] if x.get("ok")]
+    for name, argv in [("rail-" + k, planned(v)) for k, v in sorted(rails_of(ctx).items())] + [
+            ("audit", AUDIT_ARGV)]:
+        if argv not in ran:
+            # finish re-runs only proven tasks' commands: one that only a parked task
+            # carried never ran at integration
+            return False, "incomplete", "STOP: human integration-incomplete %s %s" % (
+                name, show(argv))
+    if not fin.get("pushed"):
+        return False, evidence, remote_line(ctx, run, "push", "push_branch") or retry
+    if not fin.get("pr"):
+        return False, evidence, remote_line(ctx, run, "pr", "open_pr") or retry
+    return False, "finished", ("STOP: human finish unmapped the old-tests, protected, "
+                               "uncovered and forge-lint checks are not in this build")
 
 
 CHECKS = {"work-branch": check_work_branch, "spec": check_spec, "lint": check_lint,
