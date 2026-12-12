@@ -15,6 +15,7 @@ check is not built yet, or whose result the step table does not list, gives
 Exit codes: 0 for NEXT, WAIT and DONE; 3 for STOP; 2 for a refused or invalid command.
 Standard library only; Python 3.10 or newer."""
 import argparse
+import collections
 import datetime
 import hashlib
 import importlib.util
@@ -126,7 +127,9 @@ def load(root, slug):
 # list it.
 KNOWN_WF_FIELDS = (
     "version", "slug", "spec", "mode", "template.name", "template.version",
-    "steps[].id", "steps[].skill", "steps[].gate", "amendments[]",
+    "steps[].id", "steps[].skill", "steps[].gate",
+    "amendments[].action", "amendments[].reason", "amendments[].at", "amendments[].step",
+    "amendments[].after", "amendments[].skill", "amendments[].id",
     "identity.plan_envelope", "identity.run_branch", "identity.run_id",
     "identity.work_branch",
     "human_records[].kind", "human_records[].by", "human_records[].at",
@@ -134,6 +137,7 @@ KNOWN_WF_FIELDS = (
     "human_records[].argv[]", "human_records[].stack", "human_records[].commands[]",
     "human_records[].plan", "human_records[].plan_sha256", "human_records[].grant",
     "human_records[].grants[]", "human_records[].path", "human_records[].run",
+    "human_records[].note",
     "observations.last.count", "observations.last.evidence", "observations.last.head",
     "observations.last.line", "observations.installer_hint", "observations.net_base",
     "observations.net_last.head",
@@ -267,14 +271,459 @@ def cmd_init(a):
 
 def cmd_amend(a):
     wf = load(a.root, a.feature)
+    want = {"skip": 1, "insert": 2, "stop": 0}[a.action]
+    if len(a.args) != want:
+        raise Refused("amend %s takes %s" % (a.action, {
+            "skip": "<step>", "insert": "<after-step> <skill>", "stop": "no step"}[a.action]))
+    if not a.reason.strip():
+        raise Refused("give --reason")
+    bad = tamper_line(wf)
+    if bad:
+        raise Refused("the workflow file does not derive: %s" % bad)
+    am = {"action": a.action, "reason": a.reason.strip(), "at": now_utc()}
     if a.action == "skip":
-        ids = {s["id"]: s for s in wf["steps"]}
-        if a.step not in ids:
-            raise Refused("unknown step %r" % a.step)
-        if ids[a.step].get("gate"):
-            raise Refused("%s is a gate step of %s: only a named human's waiver (R19) can "
-                          "set it aside" % (a.step, wf["template"]["name"]))
-    raise Refused("amend %s is not built yet" % a.action)
+        am["step"] = a.args[0]
+    elif a.action == "insert":
+        am["after"], am["skill"] = a.args
+    why, steps = accept(wf["steps"], am, wf.get("mode"), wf_waivers(wf))
+    if why:
+        raise Refused(why)
+    if a.action == "insert":
+        am["id"] = REGISTRY[am["skill"]]["step"]
+    wf["amendments"].append(am)
+    wf["steps"] = steps
+    save(a.root, wf)
+    print("AMEND: %s %s" % (a.action, " ".join(a.args) or am["reason"]))
+    return 0
+
+
+# ---------------------------------------------------------------- step contracts (R23)
+# The closed fact vocabulary, one kind each: `env` (a registry checker decides it),
+# `assumed` (the human is present) or `produced` (one step provides it). The contracts
+# are FactoryPlan.lean's, fact names verbatim; `workflow.py lean-export` writes the Lean
+# block from this table (R25). They check the template's ORDER only: a step is done only
+# when its checker says so (R4).
+FACT_KINDS = dict(
+    [(f, "env") for f in ("gitignored", "skillsCurrent", "freshSubagents", "runBranchFree",
+                          "noCiChange")]
+    + [(f, "assumed") for f in ("humanStart", "humanEnd")]
+    + [(f, "produced") for f in (
+        "onWorkBranch", "specWritten", "specLinted", "testLoop", "regressionNet",
+        "securityBaseline", "planEnv", "suiteInPlan", "securityInPlan", "verifySkillExists",
+        "featuresMapped", "planGated", "grantWritten", "pushGranted", "onPatternBranch",
+        "basePushed", "grantCovered", "runInit", "newFeaturesProven", "tasksEvidenced",
+        "verifySkillLive", "regressionsCaught", "integrationGreen", "runResult", "prOpen",
+        "securityChecked", "prRetargeted", "mergedDefault", "netWaived", "loopWaived",
+        "baselineWaived", "specReviewed", "humanReviewed")])
+
+Contract = collections.namedtuple(
+    "Contract", "step lean lean_id human requires provides destroys")
+
+# One contract per Lean step, in template order; factory-conductor has two (the run, then
+# the regression property). The last three are the waiver contracts (R19, R23).
+CONTRACT_TABLE = (
+    Contract('work-branch', 'sWorkBranch', 'workBranch', False, (), ("onWorkBranch",), ()),
+    Contract('spec', 'sSpec', 'spec', True, ("humanStart",), ("specWritten",), ()),
+    Contract('lint', 'sLint', 'lint', False, ("specWritten", "skillsCurrent"), ("specLinted",), ()),
+    Contract('verify-loop', 'sVerifyLoop', 'verifyLoop', False, ("onWorkBranch", "humanStart"), ("testLoop",), ()),
+    Contract('safety-net', 'sSafetyNet', 'safetyNet', False, ("onWorkBranch", "specLinted", "testLoop", "humanStart"), ("regressionNet",), ()),
+    Contract('security-baseline', 'sSecBaseline', 'secBaseline', False, ("humanStart", "onWorkBranch"), ("securityBaseline",), ()),
+    Contract('plan', 'sPlan', 'plan', False, ("specLinted", "testLoop", "securityBaseline"), ("planEnv", "suiteInPlan", "securityInPlan"), ()),
+    Contract('verify-skill', 'sVerifySkill', 'verifySkill', False, ("planEnv", "onWorkBranch"), ("verifySkillExists", "featuresMapped"), ()),
+    Contract('gate-plan', 'sGatePlan', 'gatePlan', False, ("planEnv", "verifySkillExists", "featuresMapped"), ("planGated",), ()),
+    Contract('grant', 'sGrant', 'grant', True, ("planGated", "specLinted", "gitignored", "humanStart", "onWorkBranch", "securityBaseline"), ("grantWritten", "pushGranted", "onPatternBranch"), ("humanStart",)),
+    Contract('push', 'sPush', 'push', False, ("grantWritten", "onPatternBranch", "pushGranted", "noCiChange"), ("basePushed", "grantCovered"), ()),
+    Contract('conductor', 'sConductor', 'conductor', False, ("planEnv", "grantCovered", "onPatternBranch", "basePushed", "verifySkillExists", "featuresMapped", "freshSubagents", "runBranchFree"), ("runInit", "newFeaturesProven", "tasksEvidenced", "verifySkillLive"), ()),
+    Contract('conductor', 'sConductorNet', 'conductor', False, ("runInit", "suiteInPlan", "regressionNet"), ("regressionsCaught",), ()),
+    Contract('finish', 'sFinish', 'finish', False, ("runInit", "tasksEvidenced", "securityInPlan", "pushGranted", "noCiChange"), ("integrationGreen", "runResult", "prOpen", "securityChecked"), ()),
+    Contract('retarget', 'sRetarget', 'retarget', False, ("prOpen", "pushGranted"), ("prRetargeted",), ()),
+    Contract('merge', 'sMerge', 'merge', True, ("prRetargeted", "humanEnd"), ("mergedDefault",), ()),
+    Contract('waive-net', 'sWaiveNet', 'waiveNet', True, ("humanStart", "onWorkBranch"), ("netWaived",), ()),
+    Contract('waive-loop', 'sWaiveLoop', 'waiveLoop', True, ("humanStart", "onWorkBranch"), ("loopWaived", "netWaived"), ()),
+    Contract('plan-loop-waived', 'sPlanLoopWaived', 'planLoopWaived', False, ("specLinted", "loopWaived", "securityBaseline"), ("planEnv", "securityInPlan"), ()),
+)
+DELIVERY_GOAL = ("mergedDefault", "tasksEvidenced", "newFeaturesProven", "regressionsCaught",
+                 "integrationGreen", "specLinted", "planGated", "securityChecked", "runResult",
+                 "verifySkillLive")
+WAIVED_GOAL = tuple("netWaived" if f == "regressionsCaught" else f for f in DELIVERY_GOAL)
+
+
+def template_contracts(step_id):
+    return [c for c in CONTRACT_TABLE if c.step == step_id]
+
+
+def waiver_contract(step_id):
+    return next(c for c in CONTRACT_TABLE if c.step == step_id)
+
+
+# The step registry (R6 seed; R28 completes it in stage 2). A class says how a step is
+# done: verified (a built-in checker), attested (a named human's attest record), human
+# (the same, and only while the human is present) or setup (never a step). `gate` steps
+# are the template's own; an insert of one is refused.
+REGISTRY = {
+    "spec-first-planning": {"class": "verified", "gate": True},
+    "verifier-installer": {"class": "verified", "gate": True},
+    "test-safety-net": {"class": "verified", "gate": True},
+    "security-posture-audit": {"class": "verified", "gate": True},
+    "verification-skill-forge": {"class": "verified", "gate": True},
+    "factory-conductor": {"class": "verified", "gate": True},
+    "human": {"class": "human", "gate": True},             # the merge
+    "requirements-review": {
+        "class": "attested", "gate": False, "step": "review-spec",
+        "hint": "run requirements-review on the spec and fix what it finds",
+        "contracts": (Contract("review-spec", None, None, False, ("specWritten", "humanStart"),
+                               ("specReviewed",), ()),)},
+    "human-review": {
+        "class": "human", "gate": False, "step": "human-review",
+        "hint": "the user reviews the work so far",
+        "contracts": (Contract("human-review", None, None, True, ("humanStart",),
+                               ("humanReviewed",), ()),)},
+    "factory-pipeline": {"class": "opaque", "gate": False},
+    "context-hygiene-kit": {"class": "setup", "gate": False},
+    "world-model-ledger": {"class": "setup", "gate": False},
+    "jev-agent-setup": {"class": "setup", "gate": False},
+    "tmux-agent-herdr-lite": {"class": "setup", "gate": False},
+}
+RESERVED_STEP_IDS = ("goal", "human", "run", "workflow", "done", "waive-net", "waive-loop",
+                     "plan-loop-waived")
+
+
+def inserted_entry(step_id):
+    """The registry entry of an inserted step, or None."""
+    for skill, e in REGISTRY.items():
+        if e.get("step") == step_id:
+            return skill, e
+    return None
+
+
+def validate_contracts(contracts):
+    """R23's data rules over one effective step list; raises Refused (exit 2)."""
+    producers = {}
+    for c in contracts:
+        for f in c.requires + c.provides + c.destroys:
+            if f not in FACT_KINDS:
+                raise Refused("step %s names fact %s, which is not in the fact vocabulary"
+                              % (c.step, f))
+        for f in c.provides:
+            if FACT_KINDS[f] != "produced":
+                raise Refused("step %s provides %s, an %s fact that only a checker or the "
+                              "human decides" % (c.step, f, FACT_KINDS[f]))
+            if f in producers and producers[f] != c.step:
+                raise Refused("fact %s has two producers, %s and %s" % (f, producers[f], c.step))
+            producers[f] = c.step
+    for c in contracts:
+        for f in c.destroys:
+            if f in producers:
+                raise Refused("step %s destroys %s, which step %s provides: a destroys names "
+                              "only a fact no step provides" % (c.step, f, producers[f]))
+
+
+def effective_contracts(steps, waivers):
+    """The contract list that the order check runs, and its goal. A waiver is a human step
+    in the waived step's place that provides <x>Waived, never the step's own facts; a loop
+    or net waiver drops the regression contract and makes the goal the waived goal, as
+    sPlanLoopWaived and waivedGoal in FactoryPlan.lean."""
+    loop, net, base = ("verify-loop" in waivers, "safety-net" in waivers,
+                       "security-baseline" in waivers)
+    out = []
+    for st in steps:
+        sid = st["id"]
+        if sid == "verify-loop" and loop:
+            out.append(waiver_contract("waive-loop"))
+        elif sid == "safety-net" and (loop or net):
+            if not loop:
+                out.append(waiver_contract("waive-net"))
+        elif sid == "plan" and loop:
+            out.append(waiver_contract("plan-loop-waived"))
+        elif sid == "security-baseline" and base:
+            out.append(Contract("security-baseline", None, None, True,
+                                ("humanStart", "onWorkBranch"), ("baselineWaived",), ()))
+        elif template_contracts(sid):
+            out += [c for c in template_contracts(sid)
+                    if not (c.lean == "sConductorNet" and (loop or net))]
+        elif inserted_entry(sid):
+            out += list(inserted_entry(sid)[1]["contracts"])
+    if base:
+        out = [c._replace(requires=tuple("baselineWaived" if f == "securityBaseline" else f
+                                         for f in c.requires)) for c in out]
+    return out, (WAIVED_GOAL if (loop or net) else DELIVERY_GOAL)
+
+
+def order_problem(steps, waivers):
+    """None, or (step, fact) for the first required fact that is not there in order, or
+    ("goal", fact) for a goal fact that does not hold at the end (R23)."""
+    contracts, goal = effective_contracts(steps, waivers)
+    validate_contracts(contracts)
+    avail = {f for f, k in FACT_KINDS.items() if k in ("env", "assumed")}
+    for c in contracts:
+        for f in c.requires:
+            if f not in avail:
+                return c.step, f
+        avail = (avail - set(c.destroys)) | set(c.provides)
+    for f in goal:
+        if f not in avail:
+            return "goal", f
+    return None
+
+
+def wf_waivers(wf):
+    return {r.get("step") for r in wf.get("human_records") or [] if r.get("kind") == "waive"}
+
+
+def accept(steps, amend, mode, waivers):
+    """R6's acceptance rule, one amendment: (None, new steps) or (why refused, steps). A
+    pure function: amend, the tamper check (derive) and the vector test all call it."""
+    ids = [st["id"] for st in steps]
+    act = amend.get("action")
+    if act == "stop":
+        return None, steps
+    if act == "skip":
+        x = amend.get("step")
+        if x not in ids:
+            return "unknown step %r" % x, steps
+        if any(st["id"] == x and st.get("gate") for st in steps):
+            return ("%s is a gate step: only a named human's waiver (R19) can set it aside"
+                    % x), steps
+        return None, [st for st in steps if st["id"] != x]
+    if act != "insert":
+        return "unknown amendment %r" % act, steps
+    skill, after = amend.get("skill"), amend.get("after")
+    e = REGISTRY.get(skill)
+    if e is None:
+        return "%s has no registry entry" % skill, steps
+    if e["class"] == "setup":
+        return ("%s is a setup skill: it writes outside the repository, so it is never a "
+                "workflow step" % skill), steps
+    if e["class"] == "opaque":
+        return ("%s is a sequencer, not a step: run it on its own, never inside a workflow"
+                % skill), steps
+    if e.get("gate"):
+        return "%s is a gate skill of the template, not a step to insert" % skill, steps
+    if after not in ids:
+        return "unknown anchor %r" % after, steps
+    sid = e["step"]
+    if sid in RESERVED_STEP_IDS:
+        return "step id %s is reserved" % sid, steps
+    if sid in ids:
+        return "duplicate step id %s" % sid, steps
+    if (mode == "unattended" and e["class"] == "human" and "grant" in ids
+            and ids.index(after) >= ids.index("grant")):
+        return ("%s is a human-class step after the grant, and the grant ends the human's "
+                "presence" % sid), steps
+    i = ids.index(after) + 1
+    new = steps[:i] + [{"id": sid, "skill": skill, "gate": False}] + steps[i:]
+    bad = order_problem(new, waivers)
+    if bad:
+        return "the insert breaks the step order: %s needs %s" % bad, steps
+    return None, new
+
+
+def derive(wf):
+    """The template with every recorded amendment re-accepted in order, as the Lean
+    `derive`: (steps, stop reason or None, None) or (None, None, why) when one is refused."""
+    t = wf.get("template") or {}
+    steps = [{"id": a, "skill": k, "gate": True} for a, k in TEMPLATES[t["name"]]]
+    stop = None
+    for n, am in enumerate(wf.get("amendments") or [], 1):
+        why, steps = accept(steps, am, wf.get("mode"), wf_waivers(wf))
+        if why:
+            return None, None, "amendment %d (%s) is refused: %s" % (n, am.get("action"), why)
+        if am.get("action") == "stop":
+            stop = stop or am.get("reason")
+    return steps, stop, None
+
+
+# ---------------------------------------------------------------- graph, export, coverage
+# (R24, R25, R26), all from the contract table above.
+
+def step_contracts(steps):
+    """[(step id, [contracts])] for a step list, no waivers."""
+    return [(st["id"], effective_contracts([st], set())[0]) for st in steps]
+
+
+def graph_edges(pairs):
+    """Edges (from, to, fact): provider -> each step that requires the fact, and each step
+    that requires a destroyed fact -> the step that destroys it."""
+    prov, edges = {}, []
+    for sid, cs in pairs:
+        for c in cs:
+            for f in c.provides:
+                prov.setdefault(f, sid)
+    for sid, cs in pairs:
+        need = {f for c in cs for f in c.requires}
+        for f in sorted(need):
+            if f in prov and prov[f] != sid:
+                edges.append((prov[f], sid, f))
+    for did, dcs in pairs:
+        for d in sorted({f for c in dcs for f in c.destroys}):
+            for sid, cs in pairs:
+                if sid != did and any(d in c.requires for c in cs):
+                    edges.append((sid, did, d))
+    return edges
+
+
+def graph_waves(pairs):
+    """The waves of spec_to_tasks.py --waves (the same function), over T<position> ids;
+    raises Refused with the cycle's steps on a cyclic graph."""
+    stt = sibling_module("spec-first-planning", "spec_to_tasks.py", "_wf_spec_to_tasks")
+    ids = [sid for sid, _ in pairs]
+    tid = {sid: "T%d" % (i + 1) for i, sid in enumerate(ids)}
+    back = {v: k for k, v in tid.items()}
+    tasks = {tid[sid]: {"depends_on": sorted({tid[a] for a, b, _ in graph_edges(pairs)
+                                              if b == sid and a != sid})} for sid in ids}
+    try:
+        return [[back[t] for t in w] for w in stt.waves(tasks)]
+    except stt.PlanError as e:
+        cyc = re.findall(r"T\d+", str(e))
+        raise Refused("the step graph has a cycle among: %s" % ", ".join(back[t] for t in cyc))
+
+
+def cmd_graph(a):
+    steps = (load(a.root, a.feature)["steps"] if a.feature else
+             [{"id": x, "skill": k, "gate": True} for x, k in TEMPLATES["feature-unattended"]])
+    pairs = step_contracts(steps)
+    waves = graph_waves(pairs)
+    edges = graph_edges(pairs)
+    if a.format == "mermaid":
+        print("graph TD")
+        for x, y, f in edges:
+            print("  %s -->|%s| %s" % (x.replace("-", "_"), f, y.replace("-", "_")))
+    else:
+        for x, y, f in edges:
+            print("EDGE: %s -> %s %s" % (x, y, f))
+        for n, w in enumerate(waves, 1):
+            print("WAVE: %d %s" % (n, " ".join(w)))
+    return 0
+
+
+LEAN_BEGIN = "-- BEGIN workflow.py lean-export (R25): generated, do not edit by hand"
+LEAN_END = "-- END workflow.py lean-export"
+
+
+def lean_list(fs):
+    return "[%s]" % ", ".join(fs)
+
+
+def lean_block():
+    """The step and template definitions of FactoryPlan.lean, one Lean step per contract."""
+    out = [LEAN_BEGIN]
+    for c in CONTRACT_TABLE:
+        line = "def %s : Step := st %s %s %s %s" % (c.lean, c.lean_id, str(c.human).lower(),
+                                                    lean_list(c.requires), lean_list(c.provides))
+        out.append(line + (" %s" % lean_list(c.destroys) if c.destroys else ""))
+    tmpl = [c.lean for x, _k in TEMPLATES["feature-unattended"] for c in template_contracts(x)]
+    out.append("def featureUnattended : List Step := %s" % lean_list(tmpl))
+    out.append("def deliveryGoal : List Fact := %s" % lean_list(DELIVERY_GOAL))
+    out.append("def waivedGoal : List Fact := %s" % lean_list(WAIVED_GOAL))
+    out.append(LEAN_END)
+    return "\n".join(out) + "\n"
+
+
+def lean_splice(text):
+    """text with its block between the markers replaced by lean_block()."""
+    if text.count(LEAN_BEGIN) != 1 or text.count(LEAN_END) != 1:
+        raise Refused("the Lean file needs exactly one pair of lean-export marker lines")
+    head, rest = text.split(LEAN_BEGIN, 1)
+    tail = rest.split(LEAN_END, 1)[1]
+    return head + lean_block() + (tail[1:] if tail.startswith("\n") else tail)
+
+
+def run_contracts(contracts, goal):
+    avail = {f for f, k in FACT_KINDS.items() if k in ("env", "assumed")}
+    for c in contracts:
+        if any(f not in avail for f in c.requires):
+            return False
+        avail = (avail - set(c.destroys)) | set(c.provides)
+    return all(f in avail for f in goal)
+
+
+def unused_facts(steps, waivers=frozenset()):
+    """`UNUSED: <step> <fact>` for each provided fact that the goal and every later step do
+    without: deleting it once still reaches the goal (R25)."""
+    contracts, goal = effective_contracts(steps, set(waivers))
+    out = []
+    for i, c in enumerate(contracts):
+        for f in c.provides:
+            cut = contracts[:i] + [c._replace(provides=tuple(x for x in c.provides if x != f))] \
+                + contracts[i + 1:]
+            if run_contracts(cut, goal):
+                out.append("UNUSED: %s %s" % (c.step, f))
+    return out
+
+
+def cmd_lean_export(a):
+    with open(a.file, encoding="utf-8") as f:
+        text = f.read()
+    new = lean_splice(text)
+    if new != text:
+        with open(a.file, "w", encoding="utf-8") as f:
+            f.write(new)
+    steps = [{"id": x, "skill": k, "gate": True} for x, k in TEMPLATES["feature-unattended"]]
+    for line in unused_facts(steps):
+        print(line)
+    print("LEAN_EXPORT: %s %s" % (a.file, "updated" if new != text else "unchanged"))
+    return 0
+
+
+# R26: each registry step's repo stage (the README table "Which skills cover which stage")
+# and its AI-DLC stage ids (docs/research/2026-12-11-agent-workflow-adherence/lifecycle_map.md).
+REPO_STAGES = ("Idea validation", "Requirements / spec", "Design / plan", "Build / execute",
+               "Test / verify", "Review", "Release / deploy", "Operate → planning",
+               "Operate / incident", "Support / feedback", "Growth / monetise",
+               "Knowledge / docs", "Stage handoffs", "Governance")
+AIDLC_STAGES = (
+    "0.1", "0.2", "0.3", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7", "2.1", "2.2", "2.3",
+    "2.4", "2.5", "2.6", "2.7", "2.8", "2.9", "3.1", "3.2", "3.3", "3.4", "3.5", "3.6", "3.7",
+    "4.1", "4.2", "4.3", "4.4", "4.5", "4.6", "4.7")
+AIDLC_ALWAYS = (("0.1", "Workspace Scaffold"), ("0.2", "Workspace Detection"),
+                ("0.3", "State Initialization"), ("1.1", "Intent Capture & Framing"),
+                ("1.4", "Scope Definition"), ("1.7", "Approval & Handoff"),
+                ("2.3", "Requirements Analysis"), ("2.7", "Units Generation"),
+                ("2.9", "Delivery Planning"), ("3.5", "Code Generation"),
+                ("3.6", "Build and Test"))
+COVERAGE_TOOLS = {"0.3": "workflow.py init (the tool, not a step)"}
+STEP_TAGS = {
+    "work-branch": ("Requirements / spec", ("0.1",)),
+    "spec": ("Requirements / spec", ("1.1", "2.3")),
+    "review-spec": ("Requirements / spec", ("2.3", "2.4")),
+    "lint": ("Requirements / spec", ("1.4", "2.3")),
+    "verify-loop": ("Test / verify", ("0.2", "3.6")),
+    "safety-net": ("Test / verify", ("2.1",)),
+    "security-baseline": ("Review", ("3.2",)),
+    "plan": ("Design / plan", ("2.7",)),
+    "verify-skill": ("Test / verify", ("2.8",)),
+    "gate-plan": ("Design / plan", ("2.9",)),
+    "grant": ("Design / plan", ("1.7", "2.9")),
+    "push": ("Stage handoffs", ()),
+    "conductor": ("Build / execute", ("3.5", "3.6")),
+    "finish": ("Test / verify", ("3.6",)),
+    "retarget": ("Stage handoffs", ()),
+    "merge": ("Review", ()),
+    "human-review": ("Review", ()),
+}
+
+
+def tag_problems(tags=None):
+    tags = STEP_TAGS if tags is None else tags
+    out = []
+    for sid, (stage, ids) in sorted(tags.items()):
+        if stage not in REPO_STAGES:
+            out.append("step %s: stage %r is not a README stage" % (sid, stage))
+        out += ["step %s: aidlc %r is not an AI-DLC stage id" % (sid, x)
+                for x in ids if x not in AIDLC_STAGES]
+    return out
+
+
+def cmd_coverage(a):
+    bad = tag_problems()
+    if bad:
+        raise Refused("; ".join(bad))
+    steps = [x for x, _k in TEMPLATES["feature-unattended"]]
+    for sid, name in AIDLC_ALWAYS:
+        cov = [x for x in steps if sid in STEP_TAGS.get(x, ("", ()))[1]]
+        what = " ".join(cov) or COVERAGE_TOOLS.get(sid) or "GAP"
+        print("COVERAGE: %s %s: %s" % (sid, name, what))
+    return 0
 
 
 # ---------------------------------------------------------------- step checks
@@ -2369,11 +2818,20 @@ def cmd_waive(a):
 
 
 def cmd_attest(a):
-    load(a.root, a.feature)
-    human_name(a.by)
-    raise Refused("%s is a verified gate step of the %s template; attest applies only to an "
-                  "attested step, and this template has none (R28 adds attested steps)"
-                  % (a.step, "feature-unattended"))
+    wf = load(a.root, a.feature)
+    by = human_name(a.by)
+    ent = inserted_entry(a.step)
+    if a.step not in [st["id"] for st in wf["steps"]] or not ent:
+        raise Refused("%s is not an attested or human step of this workflow; a verified step "
+                      "is done only by its checker" % a.step)
+    before_grant(a.root, wf, "attest")
+    if not a.note.strip():
+        raise Refused("give --note")
+    wf["human_records"].append({"kind": "attest", "by": by, "step": a.step,
+                                "note": a.note.strip(), "at": now_utc()})
+    save(a.root, wf)
+    print("ATTEST: %s by %s (attested, not verified)" % (a.step, by))
+    return 0
 
 
 def cmd_clear_progress(a):
@@ -2595,6 +3053,12 @@ def cmd_next(a):
     bad = tamper_line(wf)
     if bad:
         return emit_stop(bad)
+    stop = derive(wf)[1]
+    if stop:
+        return emit_stop(stop)
+    bad = order_problem(wf["steps"], wf_waivers(wf))
+    if bad:
+        return emit_stop("workflow-invalid %s %s" % bad)
     after = None
     if gpath:
         stop = granted_ctx(ctx, gpath, genv)
@@ -2632,10 +3096,15 @@ def tamper_line(wf):
     if isinstance(steps, list):         # R4: a done, status or evidence field is ignored
         steps = [{k: v for k, v in st.items() if k not in IGNORED_STEP_FIELDS}
                  if isinstance(st, dict) else st for st in steps]
+    try:
+        derived, _stop, refused = derive(wf)
+    except Refused as e:
+        return "workflow-invalid %s" % e
+    if refused:
+        return "workflow-refused %s" % refused
+    want = derived
     if steps != want:
         return "workflow-tampered steps differ from %s" % t["name"]
-    if wf.get("amendments"):
-        return "workflow-tampered an amendment that amend would refuse"
     return None
 
 
@@ -2657,6 +3126,16 @@ def evaluate(ctx, upto=None, after=None):
         if sid == upto:
             break
         check = CHECKS.get(sid)
+        if check is None and inserted_entry(sid):
+            skill, e = inserted_entry(sid)
+            if any(r.get("kind") == "attest" and r.get("step") == sid
+                   for r in wf["human_records"]):
+                continue
+            att = "%s --by <name> --note <text>" % wf_cmd(ctx, "attest " + sid)
+            if e["class"] == "attested":
+                return sid, "attest", ("NEXT: %s %s attested step (not verified): %s, then the "
+                                       "user attests it: %s" % (sid, skill, e["hint"], att))
+            return sid, "attest", "STOP: human %s %s, then attests it: %s" % (sid, e["hint"], att)
         if check is None:
             return sid, sid, "STOP: human %s unmapped no checker in this build" % sid
         ctx["step"] = sid
@@ -2786,8 +3265,8 @@ def main(argv=None):
     p.add_argument("--feature", required=True)
     p.add_argument("--root", required=True)
     p = sub.add_parser("amend")
-    p.add_argument("action", choices=["skip", "insert"])
-    p.add_argument("step")
+    p.add_argument("action", choices=["skip", "insert", "stop"])
+    p.add_argument("args", nargs="*")
     p.add_argument("--reason", required=True)
     p.add_argument("--feature", required=True)
     p.add_argument("--root", required=True)
@@ -2827,6 +3306,15 @@ def main(argv=None):
     p.add_argument("--feature", required=True)
     p.add_argument("--by", required=True)
     p.add_argument("--root", required=True)
+    p = sub.add_parser("graph")
+    p.add_argument("--root", required=True)
+    p.add_argument("--feature")
+    p.add_argument("--format", choices=["text", "mermaid"], default="text")
+    p = sub.add_parser("lean-export")
+    p.add_argument("--file", required=True)
+    p.add_argument("--root", required=True)
+    p = sub.add_parser("coverage")
+    p.add_argument("--root", required=True)
     p = sub.add_parser("doctor")
     p.add_argument("--root", required=True)
     p = sub.add_parser("summary")
@@ -2840,7 +3328,9 @@ def main(argv=None):
                 "set-rail": cmd_set_rail, "approve-commands": cmd_approve_commands,
                 "waive": cmd_waive, "attest": cmd_attest, "clear-progress": cmd_clear_progress,
                 "changes-tests": cmd_changes_tests, "summary": cmd_summary,
-                "restart-run": cmd_restart_run, "doctor": cmd_doctor}[a.cmd](a)
+                "restart-run": cmd_restart_run, "doctor": cmd_doctor,
+                "graph": cmd_graph, "lean-export": cmd_lean_export,
+                "coverage": cmd_coverage}[a.cmd](a)
     except Refused as e:
         print("workflow.py: %s" % e, file=sys.stderr)
         return 2

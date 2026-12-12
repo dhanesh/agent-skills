@@ -1204,10 +1204,17 @@ class LoopTest(RailBase):
         code, line = self.next()
         self.assertTrue(line.startswith("STOP: workflow-tampered "), line)
 
-    def test_an_amendment_record_is_tampering(self):
+    def test_an_amendment_record_the_rule_refuses_stops(self):
         self.edit_wf(lambda wf: wf["amendments"].append({"action": "skip", "step": "lint"}))
         code, line = self.next()
-        self.assertTrue(line.startswith("STOP: workflow-tampered "), line)
+        self.assertTrue(line.startswith("STOP: workflow-refused amendment 1 (skip)"), line)
+
+    def test_an_accepted_amendment_without_its_steps_is_tampering(self):
+        self.edit_wf(lambda wf: wf["amendments"].append(
+            {"action": "insert", "after": "spec", "skill": "requirements-review",
+             "id": "review-spec", "reason": "r"}))
+        code, line = self.next()
+        self.assertTrue(line.startswith("STOP: workflow-tampered steps differ"), line)
 
     def test_another_template_version_is_template_changed(self):
         self.edit_wf(lambda wf: wf["template"].update(version=0))
@@ -3058,6 +3065,86 @@ class DoctorTest(Repo):
             used |= {(skill, "stack_%s.py" % st) for st in ("python", "node", "common")}
         listed = {(k, r) for k, r in W.DOCTOR_TOOLS}
         self.assertEqual(sorted(used - listed), [])
+
+
+
+class AmendTest(RailBase):
+    """R6: amend insert takes its step from the registry; amend stop; attest."""
+
+    def amend(self, *args, reason="r"):
+        return run(self.root, "amend", *args, "--reason", reason, "--feature", "x")
+
+    def test_requirements_review_after_spec_is_an_attested_step_before_lint(self):
+        code, out, err = self.amend("insert", "spec", "requirements-review")
+        self.assertEqual(code, 0, out + err)
+        with open(self.wf_path()) as f:
+            ids = [st["id"] for st in json.load(f)["steps"]]
+        self.assertEqual(ids[ids.index("spec") + 1], "review-spec")
+        self.assertEqual(ids[ids.index("review-spec") + 1], "lint")
+        for _ in range(2):
+            code, line = self.next()
+            self.assertTrue(line.startswith("NEXT: review-spec requirements-review attested "
+                                            "step (not verified)"), line)
+            self.assertNotIn("verified:", line)
+        code, out, err = run(self.root, "attest", "review-spec", "--feature", "x",
+                             "--by", "agent:x", "--note", "n")
+        self.assertEqual(code, 2, out + err)
+        code, out, err = run(self.root, "attest", "lint", "--feature", "x", "--by", "Dana",
+                             "--note", "n")
+        self.assertEqual(code, 2, out + err)
+        code, out, err = run(self.root, "attest", "review-spec", "--feature", "x",
+                             "--by", "Dana", "--note", "read the report")
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("attested, not verified", out)
+        code, line = self.next()
+        self.assertFalse(line.startswith("NEXT: review-spec"), line)
+
+    def test_refused_inserts_exit_2_and_change_nothing(self):
+        self.assertEqual(self.amend("insert", "spec", "requirements-review")[0], 0)
+        with open(self.wf_path()) as f:
+            before = f.read()
+        cases = {
+            "jev-agent-setup": ("insert", "spec", "jev-agent-setup"),
+            "factory-pipeline": ("insert", "spec", "factory-pipeline"),
+            "unregistered": ("insert", "spec", "no-such-skill"),
+            "duplicate": ("insert", "lint", "requirements-review"),
+            "gate": ("insert", "spec", "test-safety-net"),
+            "human after grant": ("insert", "push", "human-review"),
+            "unknown anchor": ("insert", "nowhere", "human-review"),
+            "gate skip": ("skip", "lint"),
+        }
+        for label, args in cases.items():
+            with self.subTest(label):
+                code, out, err = self.amend(*args)
+                self.assertEqual(code, 2, (out, err))
+                self.assertNotIn("Traceback", err)
+                with open(self.wf_path()) as f:
+                    self.assertEqual(f.read(), before)
+
+    def test_a_human_step_before_the_grant_is_accepted_and_skippable(self):
+        self.assertEqual(self.amend("insert", "spec", "human-review")[0], 0)
+        code, out, err = self.amend("skip", "human-review")
+        self.assertEqual(code, 0, out + err)
+        with open(self.wf_path()) as f:
+            self.assertNotIn("human-review", [st["id"] for st in json.load(f)["steps"]])
+
+    def test_amend_stop_gives_stop_with_the_reason(self):
+        code, out, err = self.amend("stop", reason="owner asked to pause")
+        self.assertEqual(code, 0, out + err)
+        code, line = self.next()
+        self.assertEqual((code, line), (3, "STOP: owner asked to pause"))
+
+    def test_a_hand_written_amendment_that_the_rule_refuses_stops(self):
+        with open(self.wf_path()) as f:
+            wf = json.load(f)
+        wf["amendments"].append({"action": "skip", "step": "lint", "reason": "r", "at": "t"})
+        wf["steps"] = [st for st in wf["steps"] if st["id"] != "lint"]
+        with open(self.wf_path(), "w") as f:
+            json.dump(wf, f)
+        code, line = self.next()
+        self.assertEqual(code, 3)
+        self.assertTrue(line.startswith("STOP: workflow-refused amendment 1 (skip) is refused"),
+                        line)
 
 
 if __name__ == "__main__":

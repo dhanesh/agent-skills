@@ -7,8 +7,41 @@
   "properties": {
     "amendments": {
       "type": "array",
+      "description": "R6: each accepted amendment, re-accepted on every load (the tamper check).",
       "items": {
-        "description": "No amendment is accepted in this build (R6 adds them)."
+        "type": "object",
+        "properties": {
+          "action": {
+            "enum": [
+              "skip",
+              "insert",
+              "stop"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string"
+          },
+          "step": {
+            "type": "string"
+          },
+          "after": {
+            "type": "string"
+          },
+          "skill": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "reason"
+        ],
+        "additionalProperties": false
       }
     },
     "done": {
@@ -46,6 +79,9 @@
             }
           },
           "kind": {
+            "type": "string"
+          },
+          "note": {
             "type": "string"
           },
           "path": {},
