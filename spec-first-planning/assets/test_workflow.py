@@ -1881,6 +1881,36 @@ class RenewTest(GrantedBase):
         code, line = self.next()
         self.assertTrue(line.startswith("NEXT: conductor factory-conductor resume"), line)
 
+    def test_renew_after_a_task_creates_a_cited_name(self):
+        # a decision cites `zz_cited_name`; once a merged task defines it, the unattended
+        # lint's [checked:] rule would fire, but a renewal re-checks only the answers and the
+        # plan pin (R8)
+        import shutil as _sh
+        _sh.rmtree(self.root)
+        sys.path.insert(0, HERE)
+        import workflow_testkit as K
+        self.r = K.granted_repo(edit_spec=lambda t: t.replace(
+            "- D1: May the export add a dependency? -> no (source: sweep)",
+            "- D1: May the export add a dependency? -> no (source: sweep)\n"
+            "- D2: Name the helper `zz_cited_name` -> yes (source: sweep)"))
+        self.root = self.r["root"]
+        self.old_id = os.path.basename(self.r["grant"])[:-len(".json")]
+        self.push()
+        p = subprocess.run([sys.executable, CONDUCTOR, "init", "--plan", self.r["plan"],
+                            "--root", self.root], capture_output=True, text=True, env=ENV,
+                           cwd=self.root)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        with open(os.path.join(self.root, "tally.py"), "a") as f:
+            f.write("\n\ndef zz_cited_name():\n    return 1\n")
+        git(self.root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "task")
+        lint = subprocess.run([sys.executable, os.path.join(HERE, "spec_lint.py"), "--unattended",
+                               os.path.join(self.root, self.r["spec"])],
+                              capture_output=True, text=True, env=ENV)
+        self.assertIn("D2 cites `zz_cited_name`", lint.stdout)   # the state is real
+        p = self.renew()
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("GRANT: ", p.stdout)
+
     def test_renew_refuses_answers_that_fail(self):
         sys.path.insert(0, HERE)
         import workflow_testkit as K
@@ -2177,6 +2207,23 @@ class UncoveredTest(unittest.TestCase):
 
     def test_an_untouched_uncovered_unit_passes(self):
         self.assertEqual(self.units({"tally.py": "def f(x):\n    return 1 + x\n"})[0], [])
+
+
+class FinishUncoveredTest(unittest.TestCase):
+    """R3 finish on a real run: an insert-only edit to an untested old unit outside every
+    [where:] passes the protected rule (no deletions) and the pre-grant net (out of scope),
+    so only uncovered stops it."""
+
+    def test_an_insert_into_an_untested_old_unit_stops(self):
+        sys.path.insert(0, HERE)
+        import workflow_testkit as K
+
+        def edit(wt, tid):
+            with open(os.path.join(wt, "other.py"), "w") as f:
+                f.write("def g(x):\n    x = int(x)\n    return x * 2\n")
+        r = K.finished_repo(edit=edit, files={"other.py": "def g(x):\n    return x * 2\n"})
+        code, out, err = run(r["root"], "next", "--feature", "x")
+        self.assertEqual(out.strip(), "STOP: human uncovered other.py::g")
 
 
 class FinishLintTest(unittest.TestCase):

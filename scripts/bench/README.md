@@ -114,7 +114,9 @@ writes it to a file or prints it.
   file that `BENCH_FAKE_SCRIPT` names on each call. It prints stream-json events and
   writes its argv to `calls.jsonl` beside the script.
 - `shims/gh` is a `gh` stand-in. `gh pr create` appends a record to the file that
-  `BENCH_PR_LOG` names. `gh pr list` and `gh pr view` read that file. Every other
+  `BENCH_PR_LOG` names. `gh pr list` and `gh pr view` read that file. `gh pr edit`
+  changes a record's base and body in that file. A record can also carry `state`,
+  `headRefOid` and `mergeCommit`, so a test can model a merged or closed PR. Every other
   subcommand exits 1, so a session cannot reach the network through `gh`.
 
 ### `test_bench.py` — the self-test of the hidden checks

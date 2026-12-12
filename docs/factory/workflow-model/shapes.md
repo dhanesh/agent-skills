@@ -47,3 +47,20 @@ attacked on real tools, and what is still open.
 | finish: protected files and test ids | reviews 16-28 | none known |
 | R8, R19 and R27 read in full | none | all |
 | grant, push, retarget, merge on real tools | read only so far | all (needs workflow.py, write_grant changes and the gh shim's `pr edit`) |
+
+## gh pr view shapes (captured 2026-12-12, gh read-only)
+
+Captured with `gh pr view <n> --json number,state,headRefOid,baseRefName,mergeCommit` on a
+merged PR of this repository and on a closed and an open PR of a public repository. Only
+keys, types and state values were kept.
+
+- Every state returns all five keys. `number` is an int; `headRefOid` and `baseRefName`
+  are strings.
+- `state` is `MERGED`, `CLOSED` or `OPEN`.
+- `mergeCommit` is `{"oid": "<sha>"}` for `MERGED`, and `null` for `CLOSED` and `OPEN`.
+- A branch with no PR: exit 1, stderr `no pull requests found for branch "<branch>"`.
+- For an open PR, gh also writes `hint:` lines to stderr (a suggestion to use
+  `gh event listen`). A rule that reads stderr must search for its text, and must not
+  take the first or last line as the message.
+- Not checked offline, and on the owner's spike list: whether the host returns a PR body
+  byte for byte (CRLF, trailing newline) after `gh pr edit --body-file`.
