@@ -1,0 +1,279 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/dhanesh/agent-skills/spec-first-planning/workflow/v1",
+  "title": "workflow.json (workflow-file spec R1, R14)",
+  "description": "The per-feature workflow file that workflow.py init writes and next reads, at .skill-contract/workflow/<slug>/workflow.json. Generated from workflow.KNOWN_WF_FIELDS; test_workflow_schema.py fails when the two differ.",
+  "type": "object",
+  "properties": {
+    "amendments": {
+      "type": "array",
+      "items": {
+        "description": "No amendment is accepted in this build (R6 adds them)."
+      }
+    },
+    "done": {
+      "description": "R4: kept as written; next reads nothing from it. Only a step's registry checker says it is done."
+    },
+    "evidence": {
+      "description": "R4: kept as written; next reads nothing from it. Only a step's registry checker says it is done."
+    },
+    "human_records": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "argv": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "at": {
+            "type": "string"
+          },
+          "by": {
+            "type": "string"
+          },
+          "commands": {
+            "type": "array",
+            "items": {}
+          },
+          "grant": {},
+          "grants": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "kind": {
+            "type": "string"
+          },
+          "path": {},
+          "plan": {},
+          "plan_sha256": {},
+          "reason": {},
+          "run": {},
+          "stack": {},
+          "step": {},
+          "units": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "identity": {
+      "type": "object",
+      "properties": {
+        "plan_envelope": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "run_branch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "run_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "work_branch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "mode": {
+      "enum": [
+        "attended",
+        "unattended"
+      ]
+    },
+    "observations": {
+      "type": "object",
+      "properties": {
+        "finish": {
+          "type": "object",
+          "properties": {
+            "head": {},
+            "named_not_run": {
+              "type": "array",
+              "items": {}
+            },
+            "old_files_edited": {
+              "type": "array",
+              "items": {}
+            },
+            "where_files_edited": {
+              "type": "array",
+              "items": {}
+            }
+          },
+          "additionalProperties": false
+        },
+        "grant_refused": {
+          "type": "object",
+          "properties": {
+            "head": {},
+            "reason": {},
+            "stop": {}
+          },
+          "additionalProperties": false
+        },
+        "installer_hint": {
+          "type": "boolean"
+        },
+        "last": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "count": {
+              "type": "integer"
+            },
+            "evidence": {},
+            "head": {},
+            "line": {}
+          },
+          "additionalProperties": false
+        },
+        "net_base": {},
+        "net_last": {
+          "type": "object",
+          "properties": {
+            "head": {}
+          },
+          "additionalProperties": false
+        },
+        "no_commits": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "head": {},
+              "result": {},
+              "commands": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "plan_audit": {
+          "type": "object",
+          "properties": {
+            "head": {},
+            "problem": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "tool": {}
+          },
+          "additionalProperties": false
+        },
+        "run_pr": {
+          "type": "object",
+          "properties": {
+            "number": {
+              "type": "integer"
+            },
+            "run": {}
+          },
+          "additionalProperties": false
+        },
+        "timeouts": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "slug": {
+      "type": "string"
+    },
+    "spec": {
+      "type": "string"
+    },
+    "status": {
+      "description": "R4: kept as written; next reads nothing from it. Only a step's registry checker says it is done."
+    },
+    "steps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "done": {
+            "description": "R4: kept as written; next reads nothing from it. Only a step's registry checker says it is done."
+          },
+          "evidence": {
+            "description": "R4: kept as written; next reads nothing from it. Only a step's registry checker says it is done."
+          },
+          "gate": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "skill": {
+            "type": "string"
+          },
+          "status": {
+            "description": "R4: kept as written; next reads nothing from it. Only a step's registry checker says it is done."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "template": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": false
+    },
+    "version": {
+      "const": 1
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "slug",
+    "spec",
+    "mode",
+    "template",
+    "steps",
+    "amendments",
+    "identity",
+    "human_records",
+    "observations"
+  ]
+}

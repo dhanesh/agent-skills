@@ -119,7 +119,85 @@ def load(root, slug):
         return json.load(f)
 
 
+# R14: every field of workflow.json, as a dotted path. `[]` marks a list's items, `*` a
+# map key that is data (a run/task id, a command) and `**` a subtree nobody reads.
+# assets/schemas/workflow.v1.json must name exactly these (test_workflow_schema.py), and
+# save() refuses to write any other field, so a new field fails the suites until both
+# list it.
+KNOWN_WF_FIELDS = (
+    "version", "slug", "spec", "mode", "template.name", "template.version",
+    "steps[].id", "steps[].skill", "steps[].gate", "amendments[]",
+    "identity.plan_envelope", "identity.run_branch", "identity.run_id",
+    "identity.work_branch",
+    "human_records[].kind", "human_records[].by", "human_records[].at",
+    "human_records[].step", "human_records[].reason", "human_records[].units[]",
+    "human_records[].argv[]", "human_records[].stack", "human_records[].commands[]",
+    "human_records[].plan", "human_records[].plan_sha256", "human_records[].grant",
+    "human_records[].grants[]", "human_records[].path", "human_records[].run",
+    "observations.last.count", "observations.last.evidence", "observations.last.head",
+    "observations.last.line", "observations.installer_hint", "observations.net_base",
+    "observations.net_last.head",
+    "observations.finish.head", "observations.finish.named_not_run[]",
+    "observations.finish.old_files_edited[]", "observations.finish.where_files_edited[]",
+    "observations.grant_refused.head", "observations.grant_refused.reason",
+    "observations.grant_refused.stop",
+    "observations.no_commits.*.commands[][]", "observations.no_commits.*.head",
+    "observations.no_commits.*.result",
+    "observations.plan_audit.head", "observations.plan_audit.problem",
+    "observations.plan_audit.tool",
+    "observations.run_pr.number", "observations.run_pr.run",
+    "observations.timeouts.*",
+    # R4: kept as written, read by nothing.
+    "done.**", "status.**", "evidence.**",
+    "steps[].done.**", "steps[].status.**", "steps[].evidence.**",
+)
+
+
+def _field_patterns():
+    return [tuple(p.split(".")) for p in KNOWN_WF_FIELDS]
+
+
+def unknown_fields(wf):
+    """The paths of wf that KNOWN_WF_FIELDS does not name ([] when it names them all)."""
+    pats, out = _field_patterns(), []
+
+    def free(segs):             # inside a `**` subtree
+        return any("**" in p and len(segs) >= p.index("**")
+                   and p[:p.index("**")] == segs[:p.index("**")] for p in pats)
+
+    def known(segs):
+        return free(segs) or any(p[:len(segs)] == segs for p in pats)
+
+    def walk(v, segs, shown):
+        if free(segs):
+            return
+        if isinstance(v, dict):
+            for k, x in v.items():
+                name = shown + "." + k if shown else k
+                segs_try = [(key + m) for key in (k, "*")
+                            for m in (("[]", "[][]") if isinstance(x, list) else ("",))]
+                for seg in segs_try:
+                    if known(segs + (seg,)):
+                        walk(x, segs + (seg,), name)
+                        break
+                else:
+                    out.append(name + ("[]" if isinstance(x, list) else ""))
+        elif isinstance(v, list):
+            for x in v:
+                if isinstance(x, list) and not segs[-1].endswith("[][]"):
+                    out.append(shown + "[][]")
+                    return
+                walk(x, segs, shown + "[]")
+
+    walk(wf, (), "")
+    return sorted(set(out))
+
+
 def save(root, wf):
+    bad = unknown_fields(wf)
+    if bad:
+        raise RuntimeError("workflow.py wrote field(s) %s that KNOWN_WF_FIELDS lacks; add "
+                           "them there and to assets/schemas/workflow.v1.json" % ", ".join(bad))
     p = wf_path(root, wf["slug"])
     os.makedirs(os.path.dirname(p), exist_ok=True)
     tmp = p + ".tmp"
@@ -2532,6 +2610,11 @@ def make_ctx(root, wf, readonly=False):
             "default": default_branch(root), "head": head_commit(root), "readonly": readonly}
 
 
+# R4: only a step's registry checker says it is done. These fields, wherever the file
+# holds them, are read by nothing.
+IGNORED_STEP_FIELDS = ("done", "status", "evidence")
+
+
 def tamper_line(wf):
     """None when the file's template and steps are what init wrote (no amendment is
     accepted in this build), else the STOP reason (R7)."""
@@ -2541,7 +2624,11 @@ def tamper_line(wf):
     if t.get("version") != TEMPLATE_VERSION:
         return "template-changed %s %s" % (t.get("version"), TEMPLATE_VERSION)
     want = [{"id": s, "skill": k, "gate": True} for s, k in TEMPLATES[t["name"]]]
-    if wf.get("steps") != want:
+    steps = wf.get("steps")
+    if isinstance(steps, list):         # R4: a done, status or evidence field is ignored
+        steps = [{k: v for k, v in st.items() if k not in IGNORED_STEP_FIELDS}
+                 if isinstance(st, dict) else st for st in steps]
+    if steps != want:
         return "workflow-tampered steps differ from %s" % t["name"]
     if wf.get("amendments"):
         return "workflow-tampered an amendment that amend would refuse"
@@ -2622,6 +2709,47 @@ def emit_stop(reason):
 
 # ---------------------------------------------------------------- CLI
 
+# R20: every sibling skill tool the unattended template runs, as (skill, file under its
+# assets/). test_workflow.py fails when workflow.py names a sibling tool missing here.
+DOCTOR_TOOLS = (
+    ("spec-first-planning", "spec_lint.py"), ("spec-first-planning", "spec_to_tasks.py"),
+    ("spec-first-planning", "contract_check.py"), ("spec-first-planning", "write_grant.py"),
+    ("spec-first-planning", "workflow_runs.py"),
+    ("verifier-installer", "detect_stack.py"),
+    ("test-safety-net", "rank_risk.py"), ("test-safety-net", "stack_common.py"),
+    ("test-safety-net", "stack_python.py"), ("test-safety-net", "stack_node.py"),
+    ("security-posture-audit", "audit_posture.py"),
+    ("verification-skill-forge", "forge.py"),
+    ("factory-conductor", "conductor.py"),
+)
+DOCTOR_PROGRAMS = ("git", "gh")
+
+
+def cmd_doctor(a):
+    """DOCTOR: ok, or one DOCTOR: missing <skill|tool> line per gap (exit 1). Skills are
+    found as next finds them: side by side with this skill, and security-posture-audit
+    the way factory-conductor resolves {skill_dir:...}."""
+    missing = []
+    for skill in dict.fromkeys(k for k, _ in DOCTOR_TOOLS):
+        if skill == "security-posture-audit":
+            cc = sibling_module("spec-first-planning", "contract_check.py", "_wf_contract_check")
+            d = cc.skill_index(cwd=a.root).get(skill)
+        else:
+            d = os.path.join(SKILLS_DIR, skill)
+            d = d if os.path.isfile(os.path.join(d, "SKILL.md")) else None
+        if not d:
+            missing.append(skill)
+            continue
+        missing += ["%s/assets/%s" % (skill, rel) for k, rel in DOCTOR_TOOLS
+                    if k == skill and not os.path.isfile(os.path.join(d, "assets", rel))]
+    missing += [prog for prog in DOCTOR_PROGRAMS if not shutil.which(prog)]
+    for m in missing:
+        print("DOCTOR: missing %s" % m)
+    if not missing:
+        print("DOCTOR: ok")
+    return 1 if missing else 0
+
+
 def refuse_task_worktree(root):
     """R10: the workflow state lives in the main checkout. A factory-conductor task
     worktree (a linked worktree under <main>/.skill-contract/runs/) has none of it, so every
@@ -2695,6 +2823,8 @@ def main(argv=None):
     p.add_argument("--feature", required=True)
     p.add_argument("--by", required=True)
     p.add_argument("--root", required=True)
+    p = sub.add_parser("doctor")
+    p.add_argument("--root", required=True)
     p = sub.add_parser("summary")
     p.add_argument("--feature", required=True)
     p.add_argument("--root", required=True)
@@ -2706,7 +2836,7 @@ def main(argv=None):
                 "set-rail": cmd_set_rail, "approve-commands": cmd_approve_commands,
                 "waive": cmd_waive, "attest": cmd_attest, "clear-progress": cmd_clear_progress,
                 "changes-tests": cmd_changes_tests, "summary": cmd_summary,
-                "restart-run": cmd_restart_run}[a.cmd](a)
+                "restart-run": cmd_restart_run, "doctor": cmd_doctor}[a.cmd](a)
     except Refused as e:
         print("workflow.py: %s" % e, file=sys.stderr)
         return 2

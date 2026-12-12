@@ -1390,6 +1390,20 @@ class GrantTest(unittest.TestCase):
             self.assertIn("--check-answers", line)
             self.assertIn("explicit yes", line)
 
+    def test_done_status_and_evidence_fields_in_the_file_count_for_nothing(self):
+        """R4: only the registry checker says a step is done."""
+        path = os.path.join(self.root, ".skill-contract", "workflow", "x", "workflow.json")
+        wf = self.wf()
+        wf.update(done=True, status="done", evidence="forged")
+        for step in wf["steps"]:
+            step.update(done=True, status="done", evidence={"verdict": "pass"})
+        with open(path, "w") as f:
+            json.dump(wf, f)
+        self.assertEqual(self.grants(), [])
+        code, line = self.next()
+        self.assertEqual(code, 0, line)
+        self.assertTrue(line.startswith("NEXT: grant spec-first-planning "), line)
+
     def test_a_ready_repo_gets_a_grant_with_a_workflow_block(self):
         code, out, err = self.grant()
         self.assertEqual(code, 0, out + err)
@@ -2944,6 +2958,74 @@ class WorktreeTest(Repo):
                            text=True, env=ENV)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertTrue(p.stdout.startswith("NEXT: work-branch"), p.stdout)
+
+
+
+class DoctorTest(Repo):
+    """R20: doctor names every skill and checker tool the unattended template needs."""
+    SKILLS = ("spec-first-planning", "verifier-installer", "test-safety-net",
+              "security-posture-audit", "verification-skill-forge", "factory-conductor")
+
+    def skills_copy(self, leave_out=()):
+        d = tempfile.mkdtemp()
+        for name in self.SKILLS:
+            if name not in leave_out:
+                shutil.copytree(os.path.join(os.path.dirname(os.path.dirname(HERE)), name),
+                                os.path.join(d, name),
+                                ignore=shutil.ignore_patterns("__pycache__"))
+        return d
+
+    def doctor(self, skills, path=None):
+        env = dict(ENV, SKILL_CONTRACT_PATH=skills)
+        if path is not None:
+            env["PATH"] = path
+        p = subprocess.run([sys.executable, os.path.join(skills, "spec-first-planning",
+                                                         "assets", "workflow.py"),
+                            "doctor", "--root", self.root], capture_output=True, text=True,
+                           env=env)
+        return p.returncode, p.stdout.splitlines()
+
+    def path_with(self, *tools):
+        d = tempfile.mkdtemp()
+        for t in tools:
+            os.symlink(shutil.which(t), os.path.join(d, t))
+        return d
+
+    def test_everything_installed_is_ok(self):
+        code, lines = self.doctor(self.skills_copy(), self.path_with("git", "gh")
+                                  if shutil.which("gh") else None)
+        if not shutil.which("gh"):
+            self.skipTest("no gh on this machine")
+        self.assertEqual((code, lines), (0, ["DOCTOR: ok"]))
+
+    def test_a_missing_skill_is_named_and_exits_1(self):
+        code, lines = self.doctor(self.skills_copy(leave_out=("test-safety-net",)),
+                                  self.path_with("git", "gh") if shutil.which("gh") else None)
+        self.assertEqual(code, 1, lines)
+        self.assertIn("DOCTOR: missing test-safety-net", lines)
+        self.assertNotIn("DOCTOR: ok", lines)
+        self.assertFalse([l for l in lines if "factory-conductor" in l], lines)
+
+    def test_a_missing_tool_file_and_a_missing_gh_are_named(self):
+        skills = self.skills_copy()
+        os.remove(os.path.join(skills, "verification-skill-forge", "assets", "forge.py"))
+        code, lines = self.doctor(skills, self.path_with("git"))
+        self.assertEqual(code, 1, lines)
+        self.assertIn("DOCTOR: missing verification-skill-forge/assets/forge.py", lines)
+        self.assertIn("DOCTOR: missing gh", lines)
+        self.assertNotIn("DOCTOR: missing git", lines)
+
+    def test_every_sibling_tool_workflow_uses_is_on_the_doctor_list(self):
+        import workflow as W
+        with open(TOOL, encoding="utf-8") as f:
+            src = f.read()
+        used = set(re.findall(r'sibling(?:_module)?\("([a-z-]+)", "([^"%]+)"', src))
+        used |= {(k, r.split("/")[-1]) for k, r in
+                 re.findall(r'conductor_tool\("([a-z-]+)", "([^"]+)"', src)}
+        for skill in re.findall(r'sibling(?:_module)?\("([a-z-]+)", "stack_%s\.py"', src):
+            used |= {(skill, "stack_%s.py" % st) for st in ("python", "node", "common")}
+        listed = {(k, r) for k, r in W.DOCTOR_TOOLS}
+        self.assertEqual(sorted(used - listed), [])
 
 
 if __name__ == "__main__":

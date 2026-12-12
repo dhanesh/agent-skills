@@ -379,7 +379,12 @@ passes and before `check-grant`, whether or not a consumer exists.
 
 **The workflow file.** When you pick unattended mode, run
 `python3 "$SKILL_DIR/assets/workflow.py" init --mode unattended --template feature-unattended --spec <spec> --root <repo>`.
-Then run `python3 "$SKILL_DIR/assets/workflow.py" next --feature <slug> --root <repo>` after
+First, `python3 "$SKILL_DIR/assets/workflow.py" doctor --root <repo>` prints `DOCTOR: ok`, or
+one `DOCTOR: missing <skill|tool>` line for each skill or program the run needs that is not
+installed: install it before the spec, not at the step that needs it. The file format is
+`assets/schemas/workflow.v1.json`; `next` reads no `done`, `status` or `evidence` field in it.
+Run `next` from the main checkout, never from a factory-conductor task worktree, which it
+refuses. Then run `python3 "$SKILL_DIR/assets/workflow.py" next --feature <slug> --root <repo>` after
 each step, and after each `NEXT: run workflow.py next` line from any skill (`<slug>` is the
 spec file name without `.md`). It prints one line: `NEXT: <step> <skill> <hint>` (do that
 step, then run `next` again), `WAIT: ...` (a check runs in the background: run `next` again),
