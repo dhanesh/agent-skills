@@ -181,6 +181,30 @@ def ready_repo(root=None, slug="x", work_branch="feat", env=None, edit_spec=None
             "work_branch": work_branch, "slug": slug}
 
 
+def granted_repo(root=None, slug="x", work_branch="feat", by="Dana", **kw):
+    """A ready repo with a local bare origin (main pushed, the work branch not) and a grant
+    written by the real write_grant.py. Returns ready_repo's dict plus "origin" and
+    "grant" (the envelope path)."""
+    import json
+    r = ready_repo(root=root, slug=slug, work_branch=work_branch, **kw)
+    root = r["root"]
+    origin = tempfile.mkdtemp(prefix="wf-origin-") + "/origin.git"
+    git(root, "init", "-q", "--bare", origin)
+    git(root, "remote", "add", "origin", origin)
+    git(root, "push", "-q", "origin", "main")
+    answers = os.path.join(tempfile.mkdtemp(prefix="wf-ans-"), "answers.json")
+    with open(answers, "w", encoding="utf-8") as f:
+        json.dump(good_answers(r), f)
+    p = subprocess.run([sys.executable, os.path.join(HERE, "write_grant.py"), "--root", root,
+                        "--spec", r["spec"], "--plan", r["plan"], "--answers", answers,
+                        "--accepted-by", by], capture_output=True, text=True,
+                       env=dict(pin_skills(), SPEC_LINT_SKILL_ROOTS=""))
+    lines = [l for l in p.stdout.splitlines() if l.startswith("GRANT: ")]
+    if p.returncode != 0 or not lines:
+        raise RuntimeError("write_grant refused the ready repo: %s%s" % (p.stdout, p.stderr))
+    return dict(r, origin=origin, grant=lines[-1][len("GRANT: "):])
+
+
 def good_answers(ready=None, days=1):
     """Answers that pass build_grant and the workflow answer checks (R8)."""
     expires = (datetime.datetime.now(datetime.timezone.utc)

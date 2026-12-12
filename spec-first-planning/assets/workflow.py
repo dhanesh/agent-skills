@@ -1173,6 +1173,7 @@ def granted_ctx(ctx, path, env):
             plan_env = json.load(f)
         ctx["plan"] = dict(block["plan"], payload=plan_env["predicate"]["payload"])
         ctx["rails"] = dict(block["rails"])
+        ctx["grant"] = {"path": path, "block": block}
     except (OSError, ValueError, KeyError, TypeError):
         return "STOP: human grant unmapped the grant's plan cannot be read"
     problem = workflow_answer_problem(dict(p, branch_pattern=p.get("scope", {}).get(
@@ -1243,11 +1244,235 @@ def record_grant(root, slug, refusal=None, block=None, stop=False):
     save(root, wf)
 
 
+# ---------------------------------------------------------------- push (R3)
+
+def grant_of(ctx):
+    g = ctx.get("grant")
+    if not g:
+        raise Unready("grant")
+    return g
+
+
+def check_push(ctx):
+    """The work branch's head is the grant commit, check-grant covers the plan for
+    local_reversible, push_branch and open_pr, and origin's work branch is that head."""
+    root = ctx["root"]
+    block = grant_of(ctx)["block"]
+    work, granted = block["work_branch"], block["grant_commit"]
+    run = feature_run(ctx)
+    if run is not None and run[1].get("base_branch") == work:
+        # conductor init ran on the pushed base: push is behind the run, and a grant that
+        # lapses later must not stop retarget or merge, which need no grant
+        return True, "run:" + run[0], None
+    p = git(root, "rev-parse", "--verify", "-q", "refs/heads/%s^{commit}" % work, check=False)
+    head = p.stdout.strip()
+    if p.returncode != 0 or not head:
+        return False, "no-work-branch", "STOP: human push no-work-branch %s" % work
+    if head != granted:
+        # a commit after the grant would become the run's base unseen by any reviewer
+        return False, head, "STOP: human post-grant-commit %s %s" % (work, head[:12])
+    cc = sibling_module("spec-first-planning", "contract_check.py", "_wf_contract_check")
+    for action in ("local_reversible", "push_branch", "open_pr"):
+        rep = cc.check_grant(root, action, subject=block["plan"]["path"])
+        if rep.get("status") != "COVERED":
+            return False, "grant", "STOP: human push %s %s (%s)" % (
+                str(rep.get("status")).lower(), rep.get("reason"), action)
+    p = git(root, "ls-remote", "origin", "refs/heads/%s" % work, check=False)
+    if p.returncode != 0:
+        line = (p.stderr.strip().splitlines() or ["exit %d" % p.returncode])[-1]
+        return False, "ls-remote", "STOP: human push ls-remote %s" % line
+    remote = (p.stdout.split() or [""])[0]
+    evidence = "%s:%s" % (head, remote)
+    if remote == head:
+        return True, evidence, None
+    if remote and git(root, "merge-base", "--is-ancestor", remote, head,
+                      check=False).returncode != 0:
+        # origin has a commit the work branch lacks: a plain push is refused, and a grant
+        # never covers --force
+        return False, evidence, "STOP: human push remote-differs %s %s" % (work, remote[:12])
+    return False, evidence, (
+        "NEXT: push spec-first-planning git push origin %s (under push_branch: this branch "
+        "only, to the same name, never --force), then run workflow.py next" % work)
+
+
+# ---------------------------------------------------------------- conductor (R3, R27)
+
+def conductor_mod():
+    return sibling_module("factory-conductor", "conductor.py", "_wf_conductor")
+
+
+def run_states(root):
+    """[(run_id, state dict, run dir)] of every run under root whose state.json reads,
+    oldest first (run ids start with their UTC creation time)."""
+    base = os.path.join(root, ".skill-contract", "runs")
+    out = []
+    for name in sorted(os.listdir(base)) if os.path.isdir(base) else []:
+        path = os.path.join(base, name, "state.json")
+        try:
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict):
+            out.append((name, data, os.path.dirname(path)))
+    return out
+
+
+def same_path(root, a, b):
+    if not isinstance(a, str) or not isinstance(b, str):
+        return False
+    j = lambda p: os.path.realpath(p if os.path.isabs(p) else os.path.join(root, p))
+    return j(a) == j(b)
+
+
+def feature_run(ctx):
+    """(run_id, state, dir) of this feature's conductor run: the id recorded at init, else
+    the newest run of this plan (then recorded), else None. Never the
+    newest run under the root, which can be another feature's (R27)."""
+    if "run" in ctx:
+        return ctx["run"]
+    root, wf = ctx["root"], ctx["wf"]
+    block = grant_of(ctx)["block"]
+    runs = run_states(root)
+    rid = wf["identity"].get("run_id")
+    found = None
+    if rid:
+        found = next((r for r in runs if r[0] == rid), None)
+        if found is None:
+            raise Unready("run %s is recorded but its state.json does not read" % rid)
+    else:
+        # match on the plan only: a run of this plan on another base must reach the
+        # wrong-base stop, not a second init that the existing run branch would refuse
+        mine = [r for r in runs if same_path(root, r[1].get("plan_envelope"),
+                                             block["plan"]["path"])]
+        if mine:
+            found = mine[-1]
+            wf["identity"]["run_id"] = found[0]       # an observation (R2)
+            wf["identity"]["run_branch"] = found[1].get("run_branch")
+            remember(ctx, wf)
+    ctx["run"] = found
+    return found
+
+
+def run_evidence(run):
+    """Changes whenever the conductor records a step, so a long run is never no-progress."""
+    rid, _data, d = run
+    h = hashlib.sha256()
+    for name in ("state.json", "autonomy-log.jsonl"):
+        try:
+            with open(os.path.join(d, name), "rb") as f:
+                h.update(f.read())
+        except OSError:
+            pass
+    return "%s:%s" % (rid, h.hexdigest()[:16])
+
+
+def last_gate_event(run, actions=None):
+    """The newest `gate` event of the run's autonomy log (optionally for these actions)."""
+    found = None
+    try:
+        with open(os.path.join(run[2], "autonomy-log.jsonl"), encoding="utf-8") as f:
+            for line in f:
+                try:
+                    ev = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(ev, dict) and ev.get("event") == "gate" and (
+                        actions is None or ev.get("action") in actions):
+                    found = ev
+    except OSError:
+        pass
+    return found
+
+
+def grant_after(ctx, when):
+    """True when a grant generated after `when` covers the plan now (a renewed grant)."""
+    root = ctx["root"]
+    cc = sibling_module("spec-first-planning", "contract_check.py", "_wf_contract_check")
+    rep = cc.check_grant(root, "local_reversible", subject=plan_of(ctx)["path"])
+    if rep.get("status") != "COVERED" or not rep.get("path"):
+        return False
+    try:
+        with open(rep["path"], encoding="utf-8") as f:
+            made = json.load(f)["predicate"]["generatedAtTime"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    return isinstance(when, str) and made > when
+
+
+def check_conductor(ctx):
+    root = ctx["root"]
+    block = grant_of(ctx)["block"]
+    plan = plan_of(ctx)
+    run = feature_run(ctx)
+    for rid, data, _d in run_states(root):
+        if (run is None or rid != run[0]) and not data.get("finished") and not same_path(
+                root, data.get("plan_envelope"), plan["path"]):
+            # conductor's status, next and finish act on the newest run under the root
+            other = str(data.get("run_branch") or rid)
+            return False, "other:" + rid, "STOP: human other-run %s" % (
+                other[len("factory/"):] if other.startswith("factory/") else other)
+    if run is None:
+        return False, "no-run", (
+            "NEXT: conductor factory-conductor init --plan %s --root . from the work branch "
+            "%s (HEAD at the grant commit), then run workflow.py next" % (
+                plan["path"], block["work_branch"]))
+    rid, data, _d = run
+    if data.get("verification") is None:
+        return False, "gate-off", "STOP: evidence-gate-off"
+    if data.get("base_branch") != block["work_branch"]:
+        return False, "base", "STOP: human wrong-base %s" % data.get("base_branch")
+    if data.get("finished"):
+        return True, "finished:" + rid, None
+    stopped = data.get("stopped")
+    evidence = run_evidence(run)
+    if not stopped:
+        return False, evidence, (
+            "NEXT: conductor factory-conductor drive the run %s: conductor next, start, "
+            "verify, review, evidence and merge per its SKILL.md loop until a STOP: line, "
+            "then run workflow.py next" % rid)
+    reason = stopped.get("reason") if isinstance(stopped, dict) else None
+    if reason not in conductor_mod().STOP_REASONS:
+        return False, "unknown", "STOP: unknown-stop %s" % reason
+    if reason == "grant_ask":
+        gate = last_gate_event(run) or {}
+        if "reason=ci-config" in json.dumps(gate):
+            return False, "ci-config", (
+                "STOP: human ci-config (a task added a CI file; remedy: restart-run with a "
+                "plan that leaves CI files to a separate human-merged PR)")
+        if grant_after(ctx, stopped.get("at")):
+            return False, evidence, "NEXT: conductor factory-conductor resume, then run workflow.py next"
+        return False, "grant_ask", "STOP: human grant"
+    if reason == "budget_unmetered":
+        return False, evidence, (
+            "NEXT: conductor factory-conductor usage: record each dispatch conductor status "
+            "lists as STATUS: unmetered, then conductor resume, then run workflow.py next")
+    return True, "stopped:%s:%s" % (rid, reason), None     # R27: routes to finish
+
+
+def run_of(ctx):
+    run = feature_run(ctx)
+    if run is None:
+        raise Unready("conductor")
+    return run
+
+
+def check_finish(ctx):
+    run = run_of(ctx)
+    rid, data, _d = run
+    if not data.get("finished"):
+        return False, run_evidence(run), (
+            "NEXT: finish factory-conductor finish --root . (it integrates, pushes the run "
+            "branch and opens the PR under the grant), then run workflow.py next")
+    return False, "finished", "STOP: human finish unmapped the finished-run checks are not in this build"
+
+
 CHECKS = {"work-branch": check_work_branch, "spec": check_spec, "lint": check_lint,
           "verify-loop": check_verify_loop, "safety-net": check_safety_net,
           "security-baseline": check_security_baseline, "plan": check_plan,
           "verify-skill": check_verify_skill, "gate-plan": check_gate_plan,
-          "grant": check_grant}
+          "grant": check_grant, "push": check_push, "conductor": check_conductor,
+          "finish": check_finish}
 
 
 # ---------------------------------------------------------------- human records
@@ -1325,7 +1550,12 @@ def cmd_next(a):
     ctx = make_ctx(root, wf)
     head = ctx["head"]
 
-    allowed = {b for b in (ident.get("work_branch"), ident.get("run_branch")) if b}
+    gpath, genv = find_workflow_grant(root, wf["slug"])
+    # the run branch is fixed by the grant's plan before conductor init creates it, so
+    # the first next on it (before the conductor step records it) is not wrong-branch
+    granted_run = ((genv or {}).get("predicate", {}).get("payload", {}).get("workflow", {})
+                   .get("plan", {}).get("run_branch")) if gpath else None
+    allowed = {b for b in (ident.get("work_branch"), ident.get("run_branch"), granted_run) if b}
     if allowed and ctx["branch"] not in allowed:
         return emit_stop("wrong-branch %s" % (ctx["branch"] or "HEAD"))
 
@@ -1333,7 +1563,6 @@ def cmd_next(a):
     if bad:
         return emit_stop(bad)
     after = None
-    gpath, genv = find_workflow_grant(root, wf["slug"])
     if gpath:
         stop = granted_ctx(ctx, gpath, genv)
         if stop:

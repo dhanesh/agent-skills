@@ -1485,5 +1485,205 @@ class GrantTest(unittest.TestCase):
         self.assertIn("is not this feature's plan", line)
 
 
+
+def step_of(line):
+    """The step a NEXT:/WAIT:/STOP: human line names."""
+    parts = line.split()
+    return parts[2] if line.startswith("STOP: human ") else parts[1] if len(parts) > 1 else ""
+
+
+class GrantedBase(unittest.TestCase):
+    """A granted repo (workflow_testkit.granted_repo) with a bare origin."""
+
+    def setUp(self):
+        sys.path.insert(0, HERE)
+        import workflow_testkit as K
+        self.r = K.granted_repo()
+        self.root = self.r["root"]
+
+    def next(self):
+        code, out, err = run(self.root, "next", "--feature", "x")
+        return code, out.strip()
+
+    def push(self):
+        git(self.root, "push", "-q", "origin", "feat")
+
+
+class PushTest(GrantedBase):
+    """R3 push: the work branch's head is the grant commit, origin has it, and check-grant
+    covers local_reversible, push_branch and open_pr for the plan."""
+
+    def test_an_unpushed_work_branch_gives_the_push_line(self):
+        code, line = self.next()
+        self.assertEqual(code, 0, line)
+        self.assertTrue(line.startswith("NEXT: push spec-first-planning "), line)
+        self.assertIn("git push origin feat", line)
+        self.assertIn("never --force", line)
+
+    def test_a_pushed_work_branch_passes_push(self):
+        self.push()
+        code, line = self.next()
+        self.assertFalse(line.startswith("NEXT: push") or line.startswith("STOP: human push"),
+                         line)
+        self.assertTrue(line.startswith("STOP: human conductor") or
+                        line.startswith("NEXT: conductor"), line)
+
+    def test_a_commit_after_the_grant_stops(self):
+        git(self.root, "commit", "-q", "--allow-empty", "-m", "late")
+        self.push()
+        code, line = self.next()
+        self.assertEqual(code, 3)
+        self.assertTrue(line.startswith("STOP: human post-grant-commit"), line)
+
+    def test_a_revoked_grant_stops_the_push(self):
+        subprocess.run([sys.executable, os.path.join(HERE, "contract_check.py"),
+                        "revoke-grant", "--root", self.root], check=True, capture_output=True)
+        code, line = self.next()
+        self.assertEqual(code, 3)
+        self.assertTrue(line.startswith("STOP: human push ask revoked"), line)
+
+    def test_a_remote_branch_that_is_not_behind_stops(self):
+        # someone pushed another commit to origin/feat: a plain push is refused, and the
+        # agent never force-pushes
+        other = tempfile.mkdtemp()
+        git(other, "clone", "-q", self.r["origin"], "c")
+        c = os.path.join(other, "c")
+        git(c, "switch", "-qc", "feat")
+        git(c, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty",
+            "-m", "elsewhere")
+        git(c, "push", "-q", "origin", "feat")
+        code, line = self.next()
+        self.assertEqual(code, 3)
+        self.assertTrue(line.startswith("STOP: human push remote-differs"), line)
+
+    def test_the_push_line_repeats_into_no_progress(self):
+        lines = [self.next()[1] for _ in range(3)]
+        self.assertTrue(lines[2].startswith("STOP: human push no-progress"), lines)
+
+
+
+CONDUCTOR = os.path.join(SKILLS, "factory-conductor", "assets", "conductor.py")
+
+
+class ConductorStepTest(GrantedBase):
+    """R3 conductor and R27: the run read by the id the workflow recorded, the evidence gate
+    on, the right base, and each conductor stop mapped to one line."""
+
+    def setUp(self):
+        super().setUp()
+        self.push()
+
+    def init(self):
+        p = subprocess.run([sys.executable, CONDUCTOR, "init", "--plan", self.r["plan"],
+                            "--root", self.root], capture_output=True, text=True, env=ENV,
+                           cwd=self.root)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        return [l for l in p.stdout.splitlines() if l.startswith("RUN: ")][0][5:].strip()
+
+    def state_path(self, run_id):
+        return os.path.join(self.root, ".skill-contract", "runs", run_id, "state.json")
+
+    def edit_state(self, run_id, **change):
+        path = self.state_path(run_id)
+        with open(path) as f:
+            st = json.load(f)
+        st.update(change)
+        with open(path, "w") as f:
+            json.dump(st, f)
+
+    def test_no_run_gives_conductor_init(self):
+        code, line = self.next()
+        self.assertTrue(line.startswith("NEXT: conductor factory-conductor init --plan "), line)
+        self.assertIn(self.r["plan"], line)
+
+    def test_a_running_run_is_recorded_and_keeps_the_step_open(self):
+        run_id = self.init()
+        code, line = self.next()
+        self.assertTrue(line.startswith("NEXT: conductor factory-conductor drive the run"), line)
+        with open(os.path.join(self.root, ".skill-contract", "workflow", "x",
+                               "workflow.json")) as f:
+            self.assertEqual(json.load(f)["identity"]["run_id"], run_id)
+
+    def test_the_evidence_gate_off_stops(self):
+        run_id = self.init()
+        self.edit_state(run_id, verification=None)
+        code, line = self.next()
+        self.assertEqual(line, "STOP: evidence-gate-off")
+
+    def test_a_run_on_another_base_stops(self):
+        run_id = self.init()
+        self.edit_state(run_id, base_branch="other")
+        code, line = self.next()
+        self.assertEqual(line, "STOP: human wrong-base other")
+
+    def test_every_conductor_stop_has_one_line(self):
+        sys.path.insert(0, os.path.dirname(CONDUCTOR))
+        import conductor as C
+        run_id = self.init()
+        want = {"grant_ask": "STOP: human grant",
+                "budget_unmetered": "NEXT: conductor factory-conductor usage"}
+        for reason in C.STOP_REASONS:
+            with self.subTest(reason):
+                self.edit_state(run_id, stopped={"reason": reason,
+                                                 "at": "2999-01-01T00:00:00Z"})
+                code, line = self.next()
+                self.assertTrue(line.startswith(want.get(reason, "NEXT: finish factory-conductor")),
+                                line)
+        self.edit_state(run_id, stopped={"reason": "made_up", "at": "2999-01-01T00:00:00Z"})
+        self.assertEqual(self.next()[1], "STOP: unknown-stop made_up")
+
+    def test_a_finished_run_passes_the_conductor_step(self):
+        run_id = self.init()
+        self.edit_state(run_id, stopped={"reason": "no_ready_tasks", "at": "2999-01-01T00:00:00Z"},
+                        finished={"envelope": "x.json"})
+        code, line = self.next()
+        self.assertEqual(step_of(line), "finish", line)
+        self.assertFalse(line.startswith("NEXT: finish factory-conductor"), line)
+
+    def test_a_ci_config_gate_ask_names_restart_run(self):
+        run_id = self.init()
+        self.edit_state(run_id, stopped={"reason": "grant_ask", "at": "2999-01-01T00:00:00Z"})
+        with open(os.path.join(os.path.dirname(self.state_path(run_id)),
+                               "autonomy-log.jsonl"), "a") as f:
+            f.write(json.dumps({"event": "gate", "action": "push_branch", "ok": False,
+                                "result": "GRANT: ASK id=g reason=ci-config"}) + "\n")
+        code, line = self.next()
+        self.assertTrue(line.startswith("STOP: human ci-config"), line)
+        self.assertIn("restart-run", line)
+
+    def test_a_grant_renewed_after_a_grant_ask_stop_resumes(self):
+        run_id = self.init()
+        self.edit_state(run_id, stopped={"reason": "grant_ask", "at": "2000-01-01T00:00:00Z"})
+        code, line = self.next()
+        self.assertTrue(line.startswith("NEXT: conductor factory-conductor resume"), line)
+
+    def test_a_run_that_advances_is_never_no_progress(self):
+        run_id = self.init()
+        for n in range(4):
+            self.edit_state(run_id, dispatches=n + 1)      # the conductor recorded a step
+            code, line = self.next()
+            self.assertTrue(line.startswith("NEXT: conductor factory-conductor drive"), line)
+        for _ in range(2):
+            code, line = self.next()                       # nothing moved: the bound holds
+        self.assertTrue(line.startswith("STOP: human conductor no-progress"), line)
+
+    def test_after_init_a_lapsed_grant_does_not_stop_at_push(self):
+        self.init()
+        subprocess.run([sys.executable, os.path.join(HERE, "contract_check.py"),
+                        "revoke-grant", "--root", self.root], check=True, capture_output=True)
+        code, line = self.next()
+        self.assertNotEqual(step_of(line), "push", line)
+
+    def test_another_features_unfinished_run_stops(self):
+        run_id = self.init()
+        other = run_id[:-2] + ("aa" if not run_id.endswith("aa") else "bb")
+        d = os.path.dirname(self.state_path(other))
+        shutil.copytree(os.path.dirname(self.state_path(run_id)), d)
+        self.edit_state(other, plan_envelope=".skill-contract/envelopes/other.json",
+                        run_branch="factory/other")
+        code, line = self.next()
+        self.assertEqual(line, "STOP: human other-run other")
+
+
 if __name__ == "__main__":
     unittest.main()
