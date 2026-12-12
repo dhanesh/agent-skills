@@ -1217,7 +1217,7 @@ def units_in_file(root, rel, stack):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-NODE_TEST_CALL = re.compile(r"\b(?:test|it|describe|suite)\s*(?:\.\s*\w+\s*)?\(")
+NODE_TEST_CALL = re.compile(r"(?<![\w$.])(?:test|it|describe|suite)\s*(?:\.\s*\w+\s*)?\(")
 
 
 def changed_test_files(root, base, head, stack):

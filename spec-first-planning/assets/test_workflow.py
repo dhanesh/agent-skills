@@ -564,6 +564,21 @@ class VerifyLoopRunTest(RailBase):
         self.assertTrue(line.startswith("NEXT: verify-loop verifier-installer "), line)
         self.assertIn(".github/workflows/ci.sh", line)
 
+    @unittest.expectedFailure  # held: contract_check.changed_since_default's stage-1 walk
+    def test_a_stale_local_main_behind_an_origin_ci_commit_does_not_count(self):
+        """Spec line 122 changes changed_since_default in stage 1 to walk only commits no
+        origin default ref reaches; the owner holds that change, so today the stale local
+        main adds origin's CI file and this fails (docs/decisions.md 2026-12-13 00:30 (a))."""
+        git(self.root, "switch", "-q", "-c", "upstream", "main")
+        self.write(".github/workflows/ci.yml", "on: push\n")
+        self.commit()
+        git(self.root, "update-ref", "refs/remotes/origin/main", "upstream")
+        git(self.root, "switch", "-q", "feat")
+        git(self.root, "branch", "-q", "-D", "upstream")      # local main stays behind
+        git(self.root, "merge", "-q", "--no-edit", "origin/main")
+        code, line = self.next()
+        self.assertFalse(line.startswith("NEXT: verify-loop"), line)
+
     def test_nested_node_modules_stops(self):
         self.write("docs/x.md", READY_SPEC.replace("WHERE", "[where: tally.py, packages/api/a.js]"))
         os.makedirs(os.path.join(self.root, "packages", "api", "node_modules"))
@@ -2622,6 +2637,15 @@ class NetFilesTest(unittest.TestCase):
             "test/helpers.js": "exports.make = () => 1;\n"})
         self.assertEqual(sorted(W.changed_test_files(root, base, head, "node")),
                          ["test/alias.test.js", "test/c.test.js", "test/register.js"])
+
+    def test_a_method_named_test_is_not_a_registration(self):
+        sys.path.insert(0, HERE)
+        import workflow as W
+        root, base, head = self.repo({
+            "test/helpers.js": "exports.ok = (s) => /^a/.test(s) && s.it(1);\n",
+            "test/nested.js": "const {test}=require('node:test');\n"
+                              "test.describe('a', () => { test('b', () => {}); });\n"})
+        self.assertEqual(W.changed_test_files(root, base, head, "node"), ["test/nested.js"])
 
     def test_a_folder_test_file_whose_text_cannot_be_read_stays_a_net_file(self):
         sys.path.insert(0, HERE)
