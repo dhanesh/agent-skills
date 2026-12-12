@@ -91,7 +91,11 @@ def _stop_old(P):
             pid = int(f.read() or 0)
     except (OSError, ValueError):
         return
-    r = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True)
+    try:                                 # no answer: never kill what may not be ours
+        r = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True,
+                           text=True, timeout=10, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return
     if pid > 1 and P["key"] in r.stdout:
         try:
             os.killpg(pid, signal.SIGKILL)
@@ -121,10 +125,11 @@ def _read_boot_id():
         pass
     try:
         r = subprocess.run(["/usr/sbin/sysctl", "-n", "kern.bootsessionuuid"],
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, timeout=10,
+                           stdin=subprocess.DEVNULL)
         if r.returncode == 0 and r.stdout.strip():
             return r.stdout.strip()
-    except OSError:
+    except (OSError, subprocess.SubprocessError):
         pass
     return None
 
@@ -365,9 +370,9 @@ def clean_clone(root, commit, name):
     if os.path.exists(dest):
         shutil.rmtree(dest)
     subprocess.run(["git", "clone", "-q", "--no-checkout", root, dest], check=True,
-                   capture_output=True)
+                   capture_output=True, stdin=subprocess.DEVNULL)
     subprocess.run(["git", "-C", dest, "checkout", "-q", "--detach", commit], check=True,
-                   capture_output=True)
+                   capture_output=True, stdin=subprocess.DEVNULL)
     return dest
 
 
@@ -435,7 +440,7 @@ def product_named(path, where, credited):
 
 def tracked_at(root, commit):
     p = subprocess.run(["git", "-C", root, "ls-tree", "-r", "--name-only", commit],
-                       capture_output=True, text=True, check=True)
+                       capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL)
     return {x for x in p.stdout.split("\n") if x}
 
 
@@ -485,7 +490,7 @@ def old_tests(root, grant, head, rails, changes_tests, where):
         keep = [p for p in old if p not in changes_tests]
         if keep:
             subprocess.run(["git", "-C", t, "checkout", "-q", grant, "--"] + keep, check=True,
-                           capture_output=True)
+                           capture_output=True, stdin=subprocess.DEVNULL)
         lost = []
         for rail, base in zip(rails, before):
             after, _, problem = ids(t, rail)

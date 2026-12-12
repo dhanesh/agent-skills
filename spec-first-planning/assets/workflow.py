@@ -66,7 +66,7 @@ class Refused(Exception):
 def git(root, *args, check=True):
     try:
         p = subprocess.run(["git", "-C", root, *args], capture_output=True, text=True,
-                           timeout=GIT_TIMEOUT)
+                           timeout=GIT_TIMEOUT, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
         raise Refused("git %s timed out" % " ".join(args))
     if check and p.returncode != 0:
@@ -805,7 +805,7 @@ def check_lint(ctx):
     argv.append(rel)
     try:
         p = subprocess.run(argv, cwd=ctx["root"], capture_output=True, text=True,
-                           timeout=LINT_TIMEOUT)
+                           timeout=LINT_TIMEOUT, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
         return False, evidence, "STOP: human lint timeout spec_lint.py"
     last = [l for l in p.stdout.splitlines() if l.startswith("LINT_RESULT:")]
@@ -1891,9 +1891,14 @@ def appended(root, a, b, path):
     """True when the file at b is the file at a plus added text: the old bytes as a prefix
     when they end in a newline, else the old bytes plus LF or CRLF (a bare prefix would let
     `== 1` become `== 1.5`)."""
-    old = subprocess.run(["git", "-C", root, "show", "%s:%s" % (a, path)],
-                         capture_output=True).stdout
-    p = subprocess.run(["git", "-C", root, "show", "%s:%s" % (b, path)], capture_output=True)
+    try:                                 # a timeout is not "appended": the human looks
+        old = subprocess.run(["git", "-C", root, "show", "%s:%s" % (a, path)],
+                             capture_output=True, timeout=GIT_TIMEOUT,
+                             stdin=subprocess.DEVNULL).stdout
+        p = subprocess.run(["git", "-C", root, "show", "%s:%s" % (b, path)],
+                           capture_output=True, timeout=GIT_TIMEOUT, stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        return False
     if p.returncode != 0:
         return False
     new = p.stdout
@@ -2705,7 +2710,7 @@ def merge_verdict(ctx):
 def is_ancestor(root, a, b):
     try:
         p = subprocess.run(["git", "-C", root, "merge-base", "--is-ancestor", a, b],
-                           capture_output=True, timeout=GIT_TIMEOUT)
+                           capture_output=True, timeout=GIT_TIMEOUT, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError):
         return False
     return p.returncode == 0
@@ -2743,7 +2748,8 @@ def remedy_merged(ctx, merge_oid):
 def commit_known(root, oid):
     try:
         return subprocess.run(["git", "-C", root, "cat-file", "-e", oid + "^{commit}"],
-                              capture_output=True, timeout=GIT_TIMEOUT).returncode == 0
+                              capture_output=True, timeout=GIT_TIMEOUT,
+                              stdin=subprocess.DEVNULL).returncode == 0
     except (OSError, subprocess.SubprocessError):
         return False
 
@@ -3255,7 +3261,7 @@ def refuse_task_worktree(root):
     command refuses it and names the checkout to use."""
     p = subprocess.run(["git", "-C", root, "rev-parse", "--path-format=absolute",
                         "--git-dir", "--git-common-dir"], capture_output=True, text=True,
-                       timeout=GIT_TIMEOUT)
+                       timeout=GIT_TIMEOUT, stdin=subprocess.DEVNULL)
     if p.returncode != 0:
         return
     parts = p.stdout.split("\n")

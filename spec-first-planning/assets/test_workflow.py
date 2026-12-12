@@ -2420,6 +2420,50 @@ class PrSectionWaiverTest(unittest.TestCase):
         self.assertIn("No test command was proven", after)
 
 
+class StdinClosedTest(unittest.TestCase):
+    """R11: every checker and tool run that workflow.py, its runner or write_grant.py starts
+    has stdin closed, so a command that reads stdin gets EOF and never hangs."""
+
+    def test_every_subprocess_call_closes_stdin(self):
+        import ast
+        bad = []
+        for name in ("workflow.py", "workflow_runs.py", "write_grant.py"):
+            with open(os.path.join(HERE, name), encoding="utf-8") as f:
+                tree = ast.parse(f.read())
+            for n in ast.walk(tree):
+                if (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+                        and getattr(n.func.value, "id", "") == "subprocess"
+                        and n.func.attr in ("run", "Popen", "call", "check_call",
+                                            "check_output")
+                        and not {k.arg for k in n.keywords} & {"stdin", "input"}):
+                    bad.append("%s:%d" % (name, n.lineno))
+        self.assertEqual(bad, [], "subprocess calls that leave stdin open")
+
+    def test_a_reader_gets_eof_while_the_callers_stdin_stays_open(self):
+        code = "\n".join([
+            "import os, sys, tempfile",
+            "sys.path.insert(0, %r)" % HERE,
+            "import workflow as W, workflow_runs as R",
+            "reader = [sys.executable, '-c', "
+            "\"import sys; print('EOF' if sys.stdin.read() == '' else 'DATA')\"]",
+            "d = tempfile.mkdtemp()",
+            "p = W.run_tool(reader, d)",
+            "print('run_tool', p.stdout.strip() if p else 'TIMEOUT')",
+            "st, rec = R.poll(d, ['stdin-test', str(os.getpid())], reader, d, 30, 60)",
+            "print('detached', st, (rec or {}).get('stdout', '').strip())"])
+        p = subprocess.Popen([sys.executable, "-c", code], stdin=subprocess.PIPE,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            p.wait(timeout=90)               # stdin stays open: an inherited reader hangs
+        except subprocess.TimeoutExpired:
+            p.kill()
+            self.fail("a command that reads stdin hung")
+        out = p.stdout.read()
+        p.stdin.close()
+        self.assertEqual(out.split("\n")[:2], ["run_tool EOF", "detached done EOF"],
+                         out + p.stderr.read())
+
+
 class RetargetMergeTest(unittest.TestCase):
     """R3 retarget and merge on a run that conductor really finished, with the bench gh
     shim as the host."""
