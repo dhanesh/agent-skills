@@ -155,6 +155,38 @@ class ListingKeysTest(unittest.TestCase):
         self.assertEqual(self.listed(files, U + ["discover"]), ["a/test_x.py", "b/test_x.py"])
 
 
+class PlantTargetTest(unittest.TestCase):
+    """R3: the plant goes into a file the listing credits, and uncollected test*.py files
+    (40 fixtures here, sorted first) add no rail runs."""
+
+    def runs_and_target(self, files):
+        d = tree(files)
+        calls, planted_into = [], []
+        real_run, real_planted = W._run, W.planted
+
+        def counting(cwd, argv):
+            calls.append(argv)
+            return real_run(cwd, argv)
+
+        def recording(path, text):
+            planted_into.append(os.path.relpath(path, d))
+            return real_planted(path, text)
+        W._run, W.planted = counting, recording
+        try:
+            verdict = W.rail_check(d, U + ["discover"])
+        finally:
+            W._run, W.planted = real_run, real_planted
+            shutil.rmtree(d)
+        return verdict, len(calls), planted_into
+
+    def test_uncollected_fixtures_add_no_runs(self):
+        base = {"test_tally.py": PY_T}
+        fixtures = dict(base, **{"a_fixtures/test_f%02d.py" % i: PY_T for i in range(40)})
+        verdict, n, target = self.runs_and_target(base)
+        self.assertEqual((verdict, target), ("ok", ["test_tally.py"]))
+        self.assertEqual(self.runs_and_target(fixtures), ("ok", n, ["test_tally.py"]))
+
+
 class JobTest(unittest.TestCase):
     def test_job_runs_in_a_clean_clone_of_the_commit(self):
         root = tree({"test_tally.py": PY_T})
@@ -239,6 +271,41 @@ class DetachedTest(unittest.TestCase):
         W.poll(self.w, ["c1"], hang, self.cwd, 0.1, 60)
         time.sleep(W.STALE_S + 0.5)
         self.assertEqual(W.poll(self.w, ["c1"], hang, self.cwd, 0.3, 60)[0], "lost")
+
+    def test_a_paused_runner_is_killed_when_its_run_restarts(self):
+        hang = [PY, "-c", "import time; time.sleep(30)"]
+        W.poll(self.w, ["c1"], hang, self.cwd, 0.3, 60)
+        old = self.pid(["c1"], hang)
+        os.killpg(old, signal.SIGSTOP)               # alive, but its heartbeat stops
+        time.sleep(0.3)
+        W.poll(self.w, ["c1"], hang, self.cwd, 0.1, 60)       # first sight of the mtime
+        time.sleep(W.STALE_S + 0.5)
+        self.assertEqual(W.poll(self.w, ["c1"], hang, self.cwd, 0.3, 60)[0], "wait")
+        new = self.pid(["c1"], hang)
+        self.assertNotEqual(new, old)
+        end, gone = time.monotonic() + 5, False
+        while time.monotonic() < end and not gone:
+            try:
+                gone = os.waitpid(old, os.WNOHANG)[0] == old
+            except ChildProcessError:
+                gone = True
+            time.sleep(0.05)
+        self.assertTrue(gone, "the paused runner still lives beside its restart")
+
+    def test_a_live_unrelated_pid_with_a_stale_heartbeat_is_restarted_not_killed(self):
+        other = subprocess.Popen([PY, "-c", "import time; time.sleep(30)"])
+        self.addCleanup(other.kill)
+        P = W.run_paths(self.w, ["c1"])
+        os.makedirs(self.w, exist_ok=True)
+        with open(P["run"], "w") as f:
+            f.write(str(other.pid))
+        open(P["hb"], "w").close()
+        hang = [PY, "-c", "import time; time.sleep(30)"]
+        W.poll(self.w, ["c1"], hang, self.cwd, 0.1, 60)       # first sight of the mtime
+        time.sleep(W.STALE_S + 0.5)
+        self.assertEqual(W.poll(self.w, ["c1"], hang, self.cwd, 0.3, 60)[0], "wait")
+        self.assertNotEqual(self.pid(["c1"], hang), other.pid)
+        self.assertIsNone(other.poll(), "an unrelated process was killed")
 
     def test_empty_capture_is_a_lost_run_not_a_crash(self):
         rail = [PY, "-c", "print(1)"]

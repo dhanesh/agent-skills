@@ -389,6 +389,30 @@ class VerifyLoopRailTest(RailBase):
         self.assertEqual(line, "STOP: human verify-loop no-rail python")
         self.assertEqual(code, 3)
 
+    def mixed(self, js):
+        self.write("docs/x.md", READY_SPEC.replace(
+            "WHERE", "[where: tally.py, lib/a.js, docs/n.md, proofs/n.lean]"))
+        self.write("lib/a.js", js)
+        self.write("docs/n.md", "notes\n")
+        self.write("proofs/n.lean", "theorem t : True := trivial\n")
+        self.write("test_tally.py", UT_TEST)
+        self.commit()
+        self.assertEqual(self.set_rail("python3", "-m", "unittest", "discover")[0], 0)
+
+    def test_a_js_unit_in_a_python_tree_needs_a_node_rail(self):
+        self.mixed("function f(x) { return x + 1; }\nmodule.exports = { f };\n")
+        code, line = self.next()
+        self.assertTrue(line.startswith("NEXT: verify-loop verifier-installer "), line)
+        self.assertIn("--stack node", line)
+        code, line = self.next()
+        self.assertEqual((code, line), (3, "STOP: human verify-loop no-rail node"))
+
+    def test_a_js_file_with_no_unit_needs_no_node_rail(self):
+        self.mixed("const LIMIT = 3;\nmodule.exports = LIMIT;\n")
+        code, line = self.next()
+        self.assertNotIn("no-rail", line)
+        self.assertFalse(line.startswith("NEXT: verify-loop verifier-installer"), line)
+
     def test_installer_hint_is_printed_once_even_after_a_commit(self):
         self.next()
         self.write("README.md", "x\n")
@@ -526,6 +550,19 @@ class VerifyLoopRunTest(RailBase):
         git(self.root, "merge", "-q", "--no-edit", "main")
         code, line = self.next()
         self.assertFalse(line.startswith("NEXT: verify-loop"), line)
+
+    def test_a_mode_only_change_to_a_ci_file_from_main_counts(self):
+        git(self.root, "switch", "-q", "main")
+        self.write(".github/workflows/ci.sh", "echo ci\n")
+        self.commit()
+        git(self.root, "switch", "-q", "feat")
+        git(self.root, "merge", "-q", "--no-edit", "main")
+        self.assertFalse(self.next()[1].startswith("NEXT: verify-loop"))
+        os.chmod(os.path.join(self.root, ".github", "workflows", "ci.sh"), 0o755)
+        self.commit()
+        code, line = self.next()
+        self.assertTrue(line.startswith("NEXT: verify-loop verifier-installer "), line)
+        self.assertIn(".github/workflows/ci.sh", line)
 
     def test_nested_node_modules_stops(self):
         self.write("docs/x.md", READY_SPEC.replace("WHERE", "[where: tally.py, packages/api/a.js]"))
@@ -1552,6 +1589,24 @@ class GrantTest(unittest.TestCase):
         self.assertIn("wall_clock_min", out)
         self.assertEqual(self.grants(), [])
 
+    def test_local_reversible_auto_passes_check_answers_and_ask_is_refused(self):
+        pol = dict(self.K.good_answers(self.r)["gate_policy"], local_reversible="auto")
+        code, out, err = self.grant("--check-answers", by=None,
+                                    answers=self.answers(gate_policy=pol))
+        self.assertEqual((code, out.strip().splitlines()[-1]), (0, "CHECK_ANSWERS: PASS"), err)
+        pol["local_reversible"] = "ask"
+        code, out, err = self.grant("--check-answers", by=None,
+                                    answers=self.answers(gate_policy=pol))
+        self.assertNotEqual(code, 0)
+        self.assertIn("REFUSED:", out)
+        self.assertEqual(self.grants(), [])
+
+    def test_an_exported_js_script_with_no_where_needs_no_node_rail(self):
+        r = self.K.ready_repo(files={"scripts/build.js": "function build() { return 1; }\n"
+                                                        "module.exports = { build };\n"})
+        code, out, err = run(r["root"], "next", "--feature", "x")
+        self.assertTrue(out.startswith("NEXT: grant spec-first-planning "), out + err)
+
     def test_check_answers_creates_no_workflow_and_records_nothing(self):
         shutil.rmtree(os.path.join(self.root, ".skill-contract", "workflow", "x"))
         code, out, err = self.grant("--check-answers", by=None)
@@ -2413,6 +2468,27 @@ class FinishUncoveredTest(unittest.TestCase):
         self.assertEqual(out.strip(), "STOP: human uncovered other.py::g")
 
 
+    def test_a_units_waiver_exempts_that_unit_and_no_other(self):
+        sys.path.insert(0, HERE)
+        import workflow_testkit as K
+
+        def waive(r):
+            p = subprocess.run([sys.executable, os.path.join(HERE, "workflow.py"), "waive",
+                                "safety-net", "--units", "other.py::g", "--reason", "legacy",
+                                "--by", "Dana", "--feature", "x", "--root", r["root"]],
+                               capture_output=True, text=True, env=ENV)
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
+        def edit(wt, tid):
+            with open(os.path.join(wt, "other.py"), "w") as f:
+                f.write("def g(x):\n    x = int(x)\n    return x * 2\n\n\n"
+                        "def h(x):\n    x = int(x)\n    return x + 1\n")
+        r = K.finished_repo(edit=edit, pre_grant=waive, files={
+            "other.py": "def g(x):\n    return x * 2\n\n\ndef h(x):\n    return x + 1\n"})
+        code, out, err = run(r["root"], "next", "--feature", "x")
+        self.assertEqual(out.strip(), "STOP: human uncovered other.py::h")
+
+
 class FinishLintTest(unittest.TestCase):
     """R3 finish: forge.py lint re-runs on the verify skill at the integration head."""
 
@@ -2900,6 +2976,19 @@ class NoCommitsTest(unittest.TestCase):
         git(self.root, "checkout", "-q", "main")
         git(self.root, "branch", "-D", "factory/x", "feat")
         self.assertEqual(self.next(), (0, "DONE"))
+
+    def test_an_earlier_runs_pass_at_the_same_head_is_not_reused(self):
+        self.break_run_branch()
+        head = git(self.root, "rev-parse", "factory/x")
+        path = os.path.join(self.root, ".skill-contract", "workflow", "x", "workflow.json")
+        with open(path) as f:
+            wf = json.load(f)
+        wf.setdefault("observations", {}).setdefault("no_commits", {})[
+            "run-earlier/T1"] = {"head": head, "result": "ok", "commands": []}
+        with open(path, "w") as f:
+            json.dump(wf, f)
+        self.assertTrue(self.next()[1].startswith(
+            "STOP: human integration-incomplete T1 no-commits failed"))
 
     def test_finish_without_a_rerun_stops(self):
         self.K.conductor(self.r, "finish")
