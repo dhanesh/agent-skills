@@ -2127,9 +2127,11 @@ def check_conductor(ctx):
     evidence = run_evidence(run)
     if not stopped:
         return False, evidence, (
-            "NEXT: conductor factory-conductor drive the run %s: conductor next, start, "
-            "verify, review, evidence and merge per its SKILL.md loop until a STOP: line, "
-            "then run workflow.py next" % rid)
+            "NEXT: conductor factory-conductor next: drive the run %s (conductor next, "
+            "start, verify, review, evidence and merge per its SKILL.md loop until a STOP: "
+            "line, then run workflow.py next); in a new session after a crash or re-entry, "
+            "run conductor resume first, as its SKILL.md says, and follow its \"When "
+            "nothing moves\" rule for tasks no subagent is working on" % rid)
     reason = stopped.get("reason") if isinstance(stopped, dict) else None
     if reason not in conductor_mod().STOP_REASONS:
         return False, "unknown", "STOP: unknown-stop %s" % reason
@@ -3193,7 +3195,10 @@ def finish_line(root, wf, sid, line, head, evidence):
     count = last.get("count", 0) + 1 if same else 1
     obs["last"] = {"line": line, "head": head, "evidence": evidence, "count": count}
     save(root, wf)
-    waiting = line.startswith("NEXT: gate-plan spec-first-planning show the human")
+    # a live conductor run is bounded by the conductor's own check_stop (R2): a subagent can
+    # work for many minutes without changing the run files
+    waiting = (line.startswith("NEXT: gate-plan spec-first-planning show the human")
+               or line.startswith("NEXT: conductor factory-conductor next"))
     if (line.startswith("NEXT:") and count >= REPEAT_LIMIT and sid not in NO_PROGRESS_EXEMPT
             and not waiting):
         return emit_stop(

@@ -1454,6 +1454,18 @@ class GrantTest(unittest.TestCase):
         self.assertFalse(line.startswith("NEXT: grant") or line.startswith("STOP: human grant"),
                          line)
 
+    def test_a_grant_with_derived_from_is_not_this_workflows_grant(self):
+        code, out, err = self.grant()
+        self.assertEqual(code, 0, out + err)
+        path = out.strip().splitlines()[-1][len("GRANT: "):]
+        with open(path) as f:
+            env = json.load(f)
+        env["predicate"]["payload"]["derived_from"] = {"id": "pipeline-x", "sha256": "0" * 64}
+        with open(path, "w") as f:
+            json.dump(env, f)
+        code, line = self.next()
+        self.assertTrue(line.startswith("NEXT: grant spec-first-planning "), line)
+
     def test_after_the_grant_the_pre_grant_steps_are_not_run_again(self):
         self.assertEqual(self.grant()[0], 0)
         runs = self.runs()
@@ -1842,7 +1854,10 @@ class ConductorStepTest(GrantedBase):
     def test_a_running_run_is_recorded_and_keeps_the_step_open(self):
         run_id = self.init()
         code, line = self.next()
-        self.assertTrue(line.startswith("NEXT: conductor factory-conductor drive the run"), line)
+        self.assertTrue(line.startswith("NEXT: conductor factory-conductor next"), line)
+        self.assertIn(" drive the run %s" % run_id, line)
+        self.assertIn("conductor resume", line)
+        self.assertIn("When nothing moves", line)
         with open(os.path.join(self.root, ".skill-contract", "workflow", "x",
                                "workflow.json")) as f:
             self.assertEqual(json.load(f)["identity"]["run_id"], run_id)
@@ -1902,15 +1917,37 @@ class ConductorStepTest(GrantedBase):
         code, line = self.next()
         self.assertTrue(line.startswith("NEXT: conductor factory-conductor resume"), line)
 
-    def test_a_run_that_advances_is_never_no_progress(self):
+    def test_a_live_run_is_never_no_progress(self):
+        # R2: a subagent can work for many minutes without changing the run files, so a
+        # repeat while the run has not stopped is bounded by the conductor's check_stop
         run_id = self.init()
-        for n in range(4):
+        for n in range(2):
             self.edit_state(run_id, dispatches=n + 1)      # the conductor recorded a step
             code, line = self.next()
-            self.assertTrue(line.startswith("NEXT: conductor factory-conductor drive"), line)
-        for _ in range(2):
-            code, line = self.next()                       # nothing moved: the bound holds
-        self.assertTrue(line.startswith("STOP: human conductor no-progress"), line)
+            self.assertTrue(line.startswith("NEXT: conductor factory-conductor next"), line)
+        for _ in range(5):
+            code, line = self.next()                       # nothing moved: still not a stop
+            self.assertEqual(code, 0, line)
+            self.assertTrue(line.startswith("NEXT: conductor factory-conductor next"), line)
+
+    def test_a_park_with_tasks_in_flight_keeps_the_conductor_step_open(self):
+        run_id = self.init()
+        with open(self.state_path(run_id)) as f:
+            tasks = json.load(f)["tasks"]
+        first = sorted(tasks)[0]
+        tasks[first].update(status="parked", park_reason="merge-conflict")
+        for tid in sorted(tasks)[1:]:
+            tasks[tid]["status"] = "running"
+        self.edit_state(run_id, tasks=tasks)
+        code, line = self.next()
+        self.assertEqual(code, 0, line)
+        self.assertTrue(line.startswith("NEXT: conductor factory-conductor next"), line)
+
+    def test_a_refused_init_repeats_into_no_progress(self):
+        # before a successful init there is no run and no check_stop to bound the loop
+        lines = [self.next()[1] for _ in range(3)]
+        self.assertTrue(lines[0].startswith("NEXT: conductor factory-conductor init"), lines)
+        self.assertTrue(lines[-1].startswith("STOP: human conductor no-progress"), lines)
 
     def test_after_init_a_lapsed_grant_does_not_stop_at_push(self):
         self.init()
