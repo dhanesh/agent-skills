@@ -472,6 +472,7 @@ CHECK_LABELS = {
     "check_factory_trust_vi": ("verifier-installer",),
     "check_factory_trust_ba": ("bug-autopsy",),
     "check_autonomy_grant": ("skill-contract",),
+    "check_ci_walk": ("skill-contract",),
     "check_factory_conductor": ("factory-conductor",),
     "check_factory_conductor_q3": ("factory-conductor",),
     "check_factory_conductor_q3_review": ("factory-conductor",),
@@ -5454,6 +5455,64 @@ _AG_SKILLS = ("spec-first-planning", "crafting-self-prompting-loops", "verifier-
               "test-safety-net")
 
 
+_CI_WALK_PROBE = r"""
+import subprocess, shutil
+import contract_check as C
+CI = ".github/workflows/ci.yml"
+ENV = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@x", GIT_COMMITTER_NAME="t",
+           GIT_COMMITTER_EMAIL="t@x", GIT_CONFIG_NOSYSTEM="1")
+def g(cwd, *a):
+    subprocess.run(["git", *a], cwd=cwd, check=True, capture_output=True, env=ENV)
+def commit(cwd, path):
+    full = os.path.join(cwd, path); os.makedirs(os.path.dirname(full) or cwd, exist_ok=True)
+    open(full, "a").write("x\n"); g(cwd, "add", path); g(cwd, "commit", "-qm", path)
+def origin():
+    t = tempfile.mkdtemp(); o, w = os.path.join(t, "o.git"), os.path.join(t, "w")
+    g(t, "init", "-q", "--bare", "-b", "main", o); g(t, "clone", "-q", o, w)
+    commit(w, "a.py"); g(w, "push", "-q", "origin", "main"); return t, o, w
+def upstream_ci(t, o):
+    w2 = os.path.join(t, "w2"); g(t, "clone", "-q", o, w2); commit(w2, CI)
+    g(w2, "push", "-q", "origin", "main")
+out = {}
+t, o, w = origin(); upstream_ci(t, o); g(w, "fetch", "-q")
+g(w, "switch", "-qc", "feat/x", "origin/main"); commit(w, "b.py")
+out["stale_local_main"] = sorted(C.changed_since_default(w, C.detect_default_branches(w)) or [])
+t, o, w = origin(); g(w, "switch", "-qc", "feat/x"); commit(w, "b.py"); upstream_ci(t, o)
+g(w, "fetch", "-q"); g(w, "merge", "-q", "--no-edit", "origin/main")
+out["merge_brings_origin_ci"] = sorted(C.changed_since_default(w, C.detect_default_branches(w)) or [])
+t, o, w = origin(); commit(w, CI); g(w, "switch", "-qc", "feat/x"); commit(w, "b.py")
+out["unpushed_local_ci"] = sorted(C.changed_since_default(w, C.detect_default_branches(w)) or [])
+print(json.dumps(out))
+"""
+
+
+def check_ci_walk(old, new):
+    """skill-contract: check-grant's ci-config probe lists what a push of HEAD brings to
+    origin (the workflow-file spec, line 122), not the union of every default-named ref's
+    merge-base diff."""
+    a = probe(old, "docs/skill-contract/reference", _CI_WALK_PROBE)
+    b = probe(new, "docs/skill-contract/reference", _CI_WALK_PROBE)
+    if _errored(a, b):
+        return
+    ci = ".github/workflows/ci.yml"
+    for shape, why in (("stale_local_main", "a work branch from origin/main, whose CI commit "
+                        "the local main lacks"),
+                       ("merge_brings_origin_ci", "a merge of origin/main, which brings in a CI "
+                        "commit origin already has")):
+        row("skill-contract", "ci-config probe lists origin's own CI file (%s; lower=better)"
+            % shape.replace("_", " "), int(ci in a[shape]), int(ci in b[shape]),
+            ci in a[shape] and ci not in b[shape],
+            "%s. The head lists only b.py, so check-grant no longer asks ci-config for a "
+            "push that brings no CI change; the baseline unions each default-named ref's "
+            "merge-base diff" % why, since=SINCE_WORKFLOW)
+    row("skill-contract", "ci-config probe still lists an unpushed CI commit on local main",
+        int(ci in a["unpushed_local_ci"]), int(ci in b["unpushed_local_ci"]),
+        ci in a["unpushed_local_ci"] and ci in b["unpushed_local_ci"],
+        "a CI commit on local main that origin lacks: a push of the branch carries it, so "
+        "both arms must list it (a newest-merge-base rule would drop it and fail open)",
+        kind="guard")
+
+
 def check_autonomy_grant(old, new):
     def gates(tree):
         n = 0
@@ -7779,6 +7838,7 @@ if case in ci:
     with open(os.path.join(root, ".github", "workflows", "ci.yml"), "w") as f:
         f.write(ci[case])
 git("add", "-A"); git("commit", "-q", "-m", "x")
+git("update-ref", "refs/remotes/origin/main", "main")    # origin has main (a fetched clone)
 git("checkout", "-q", "-b", "release/1.2.0")
 with open(os.path.join(root, ".git", "info", "exclude"), "a") as f:
     f.write("/.skill-contract/\n")
@@ -14856,6 +14916,7 @@ def _run(base, explicit, report_dir, only):
         check_factory_trust_vi(old, REPO)
         check_factory_trust_ba(old, REPO)
         check_autonomy_grant(old, REPO)
+        check_ci_walk(old, REPO)
         check_factory_conductor(old, REPO)
         check_factory_conductor_q3(old, REPO)
         check_factory_conductor_q3_review(old, REPO)

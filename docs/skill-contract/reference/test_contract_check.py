@@ -928,6 +928,7 @@ class GrantTests(unittest.TestCase):
         git("commit", "-q", "-m", "travis")
         git("checkout", "-q", "main")
         git("merge", "-q", "--ff-only", "factory/x")
+        git("update-ref", "refs/remotes/origin/main", "main")    # origin has the CI file
         git("checkout", "-q", "factory/x")
         self.assertEqual(cc.check_grant(self.tmp, "push_branch", now=self.now)["status"], "COVERED")
         git("rm", "-q", ".travis.yml")
@@ -1258,12 +1259,14 @@ class ReleaseCheckerTests(unittest.TestCase):
                               capture_output=True, text=True, env=GIT_ENV)
 
     def init_repo(self, root, files=(), branch="factory/x"):
-        """root as a repo: `files` committed on main, then HEAD on `branch`."""
+        """root as a repo: `files` committed on main, which origin already has (as in a
+        fetched clone, refs/remotes/origin/main names it), then HEAD on `branch`."""
         self.git(root, "init", "-q", "-b", "main")
         for rel, text in files:
             _write(os.path.join(root, *rel.split("/")), text)
             self.git(root, "add", "-f", rel)
         self.git(root, "commit", "-q", "--allow-empty", "-m", "x")
+        self.git(root, "update-ref", "refs/remotes/origin/main", "main")
         if branch != "main":
             self.git(root, "checkout", "-q", "-b", branch)
 
@@ -1888,6 +1891,114 @@ class PipelineGrantTests(unittest.TestCase):
         self.assertIn("PIPELINE-GRANT: VALID id=%s expires_at=" % live["predicate"]["id"],
                       r.stdout)
 
+
+
+CI_PATH = ".github/workflows/ci.yml"
+
+
+class CiDiffShapesTest(unittest.TestCase):
+    """changed_since_default lists what a push of HEAD brings to origin: the paths the
+    commits on HEAD change that no origin ref named like a default branch reaches (merges
+    compared with -c), kept only where the path's mode and content at HEAD differ from every
+    boundary commit; with no origin default ref, every commit counts. Thirteen shapes on real
+    git (the workflow-file spec, line 122)."""
+
+    def g(self, cwd, *a):
+        subprocess.run(["git", *a], cwd=cwd, check=True, capture_output=True,
+                       env={**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@x",
+                            "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@x",
+                            "GIT_CONFIG_NOSYSTEM": "1"})
+
+    def commit(self, cwd, path, text="x\n"):
+        full = os.path.join(cwd, path)
+        os.makedirs(os.path.dirname(full) or cwd, exist_ok=True)
+        with open(full, "a") as f:
+            f.write(text)
+        self.g(cwd, "add", path)
+        self.g(cwd, "commit", "-qm", path)
+
+    def setup_origin(self):
+        t = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, t, True)
+        o, w = os.path.join(t, "o.git"), os.path.join(t, "w")
+        self.g(t, "init", "-q", "--bare", "-b", "main", o)
+        self.g(t, "clone", "-q", o, w)
+        self.commit(w, "a.py")
+        self.g(w, "push", "-q", "origin", "main")
+        return t, o, w
+
+    def upstream_ci(self, t, o):
+        w2 = os.path.join(t, "w2")
+        self.g(t, "clone", "-q", o, w2)
+        self.commit(w2, CI_PATH)
+        self.g(w2, "push", "-q", "origin", "main")
+
+    def shape(self, name):
+        g, commit = self.g, self.commit
+        if name == "no_origin":
+            t = tempfile.mkdtemp()
+            self.addCleanup(shutil.rmtree, t, True)
+            g(t, "init", "-q", "-b", "main"); commit(t, CI_PATH)
+            g(t, "switch", "-qc", "feat/x"); commit(t, "b.py")
+            return t
+        t, o, w = self.setup_origin()
+        if name == "stale_origin_master":
+            g(w, "push", "-q", "origin", "main:master"); commit(w, CI_PATH)
+            g(w, "push", "-q", "origin", "main"); g(w, "fetch", "-q")
+            g(w, "switch", "-qc", "feat/x")
+        elif name == "stale_local_main":
+            self.upstream_ci(t, o); g(w, "fetch", "-q"); g(w, "switch", "-qc", "feat/x", "origin/main")
+        elif name in ("gitflow", "gitflow_head_unset"):
+            g(w, "switch", "-qc", "develop"); commit(w, CI_PATH); g(w, "push", "-q", "origin", "develop")
+            if name == "gitflow":
+                g(w, "remote", "set-head", "origin", "develop")
+            g(w, "switch", "-qc", "feat/x")
+        elif name == "add_then_remove_ci":
+            g(w, "switch", "-qc", "feat/x"); commit(w, CI_PATH)
+            g(w, "rm", "-q", CI_PATH); g(w, "commit", "-qm", "rm ci")
+        elif name == "revert_ci_edit":
+            commit(w, CI_PATH); g(w, "push", "-q", "origin", "main"); g(w, "switch", "-qc", "feat/x")
+            commit(w, CI_PATH, "edit\n"); g(w, "revert", "--no-edit", "HEAD")
+        elif name == "chmod_ci":
+            commit(w, CI_PATH); g(w, "push", "-q", "origin", "main"); g(w, "switch", "-qc", "feat/x")
+            g(w, "update-index", "--chmod=+x", CI_PATH); g(w, "commit", "-qm", "chmod")
+        elif name == "branch_deletes_ci":
+            g(w, "push", "-q", "origin", "main:master"); commit(w, CI_PATH)
+            g(w, "push", "-q", "origin", "main"); g(w, "switch", "-qc", "feat/x")
+            g(w, "rm", "-q", CI_PATH); g(w, "commit", "-qm", "del")
+        elif name == "unpushed_local_ci":
+            commit(w, CI_PATH); g(w, "switch", "-qc", "feat/x")
+        elif name == "branch_adds_ci":
+            g(w, "switch", "-qc", "feat/x"); commit(w, CI_PATH)
+        elif name in ("merge_brings_origin_ci", "merge_resolution_edits_ci"):
+            g(w, "switch", "-qc", "feat/x"); commit(w, "b.py")
+            self.upstream_ci(t, o); g(w, "fetch", "-q")
+            if name == "merge_brings_origin_ci":
+                g(w, "merge", "-q", "--no-edit", "origin/main")
+            else:
+                g(w, "merge", "-q", "--no-commit", "origin/main")
+                with open(os.path.join(w, CI_PATH), "a") as f:
+                    f.write("evil: 1\n")
+                g(w, "add", CI_PATH); g(w, "commit", "-qm", "merge")
+            return w
+        commit(w, "b.py")
+        return w
+
+    ROWS = (("stale_origin_master", {"b.py"}), ("stale_local_main", {"b.py"}),
+            ("gitflow", {"b.py"}), ("gitflow_head_unset", {CI_PATH, "b.py"}),
+            ("add_then_remove_ci", {"b.py"}), ("revert_ci_edit", {"b.py"}),
+            ("chmod_ci", {CI_PATH, "b.py"}), ("branch_deletes_ci", {CI_PATH, "b.py"}),
+            ("unpushed_local_ci", {CI_PATH, "b.py"}), ("branch_adds_ci", {CI_PATH, "b.py"}),
+            ("merge_brings_origin_ci", {"b.py"}), ("merge_resolution_edits_ci", {CI_PATH, "b.py"}),
+            ("no_origin", {CI_PATH, "b.py"}))
+
+    @unittest.skipIf(shutil.which("git") is None, "git is not installed")
+    def test_each_shape_lists_what_a_push_brings(self):
+        for name, want in self.ROWS:
+            with self.subTest(name):
+                w = self.shape(name)
+                got = cc.changed_since_default(w, cc.detect_default_branches(w))
+                self.assertEqual(got, want, name)
 
 if __name__ == "__main__":
     unittest.main()

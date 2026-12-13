@@ -352,6 +352,7 @@ class RailBase(Repo):
     def setUp(self):
         super().setUp()
         self.init()
+        git(self.root, "update-ref", "refs/remotes/origin/main", "main")  # origin has main
         git(self.root, "switch", "-qc", "feat")
         self.write("docs/x.md", READY_SPEC.replace("WHERE", "[where: tally.py]"))
         self.write("tally.py", TALLY)
@@ -546,6 +547,7 @@ class VerifyLoopRunTest(RailBase):
         git(self.root, "switch", "-q", "main")
         self.write(".github/workflows/ci.yml", "on: push\n")
         self.commit()
+        git(self.root, "update-ref", "refs/remotes/origin/main", "main")
         git(self.root, "switch", "-q", "feat")
         git(self.root, "merge", "-q", "--no-edit", "main")
         code, line = self.next()
@@ -555,6 +557,7 @@ class VerifyLoopRunTest(RailBase):
         git(self.root, "switch", "-q", "main")
         self.write(".github/workflows/ci.sh", "echo ci\n")
         self.commit()
+        git(self.root, "update-ref", "refs/remotes/origin/main", "main")
         git(self.root, "switch", "-q", "feat")
         git(self.root, "merge", "-q", "--no-edit", "main")
         self.assertFalse(self.next()[1].startswith("NEXT: verify-loop"))
@@ -564,11 +567,9 @@ class VerifyLoopRunTest(RailBase):
         self.assertTrue(line.startswith("NEXT: verify-loop verifier-installer "), line)
         self.assertIn(".github/workflows/ci.sh", line)
 
-    @unittest.expectedFailure  # held: contract_check.changed_since_default's stage-1 walk
     def test_a_stale_local_main_behind_an_origin_ci_commit_does_not_count(self):
-        """Spec line 122 changes changed_since_default in stage 1 to walk only commits no
-        origin default ref reaches; the owner holds that change, so today the stale local
-        main adds origin's CI file and this fails (docs/decisions.md 2026-12-13 00:30 (a))."""
+        """Spec line 122: changed_since_default walks only commits no origin default ref
+        reaches, so a stale local main adds nothing origin already has."""
         git(self.root, "switch", "-q", "-c", "upstream", "main")
         self.write(".github/workflows/ci.yml", "on: push\n")
         self.commit()

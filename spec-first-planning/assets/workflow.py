@@ -1081,7 +1081,8 @@ def check_ci_files(ctx):
     """The step fails while a path the branch's commits change relative to the default
     branch is CI configuration: a CI file on the run's branch makes every unattended push
     ask (ci-config), so it goes in a separate human-merged PR. The same functions check-grant
-    uses (contract_check.changed_since_default and is_ci_config), unchanged in stage 1."""
+    uses (contract_check.changed_since_default, which lists what a push of HEAD brings to
+    origin, and is_ci_config), so verify-loop and check-grant agree."""
     cc = sibling_module("spec-first-planning", "contract_check.py", "_wf_contract_check")
     changed = cc.changed_since_default(ctx["root"], cc.detect_default_branches(ctx["root"]))
     if changed is None:

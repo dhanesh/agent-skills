@@ -1389,39 +1389,60 @@ def worktree_ok(root, worktree):
 
 
 def changed_since_default(root, default_branches):
-    """Paths the commits on HEAD change relative to the default branch, or None when git
-    cannot say. Each local or origin ref named like a default branch contributes the diff
-    from its merge base with HEAD; with none, every commit on HEAD counts (the empty tree).
-    Only commits are compared: staged or uncommitted edits cannot be pushed without a
-    commit, and a commit made later is seen by the check that precedes that push."""
+    """Paths a push of HEAD brings to origin, or None when git cannot say: the paths the
+    commits on HEAD change that no origin ref named like a default branch reaches (`git log
+    -c --name-only HEAD --not <those refs>`, so a merge that only brings in origin's work adds
+    nothing), kept only where the path's mode and content at HEAD differ from those at every
+    boundary commit of that walk (a path added then removed, or a reverted edit, adds nothing;
+    a chmod counts). With no origin default ref, every commit on HEAD counts. A stale local
+    or leftover ref therefore adds nothing origin already has, while an unpushed commit on a
+    local default branch still counts. Only commits are compared: staged or uncommitted
+    edits cannot be pushed without a commit, and a commit made later is seen by the check
+    that precedes that push."""
     keys = {_branch_key(b) for b in default_branches}
-    r = _git(root, "for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes/origin")
+    r = _git(root, "for-each-ref", "--format=%(refname)", "refs/remotes/origin")
     if r is None or r.returncode != 0:
         return None
     refs = []
     for ref in r.stdout.decode("utf-8", "replace").splitlines():
-        name = ref.split("/", 2)[2] if ref.startswith("refs/heads/") else ref.split("/", 3)[-1]
+        name = ref.split("/", 3)[-1]
         if name != "HEAD" and _branch_key(name) in keys:
             refs.append(ref)
-    bases = []
-    for ref in refs:
-        m = _git(root, "merge-base", ref, "HEAD")
-        if m is None or m.returncode != 0 or not m.stdout.strip():
-            return None  # unrelated histories or no HEAD: cannot bound the push, fail closed
-        bases.append(m.stdout.strip().decode("ascii", "replace"))
-    if not bases:
-        e = _git(root, "hash-object", "-t", "tree", "--stdin", stdin=b"")
-        if e is None or e.returncode != 0 or not e.stdout.strip():
+    walk = (["--not"] + refs) if refs else []
+    d = _git(root, "-c", "diff.relative=false", "log", "-z", "--format=", "--name-only",
+             "--no-renames", "--no-ext-diff", "-c", "HEAD", *walk, "--")
+    if d is None or d.returncode != 0:
+        return None  # no HEAD or a broken repository: cannot bound the push, fail closed
+    changed = {p.strip("\n") for p in d.stdout.decode("utf-8", "surrogateescape").split("\0")
+               if p.strip("\n")}
+    if not refs or not changed:
+        return changed
+    b = _git(root, "log", "--boundary", "--format=%m %H", "HEAD", *walk)
+    if b is None or b.returncode != 0:
+        return None
+    bounds = [line.split()[1] for line in b.stdout.decode("ascii", "replace").splitlines()
+              if line.startswith("-")]
+    if not bounds:
+        return changed
+    seen = {}
+
+    def entry(rev, path):  # mode and object id, or "" when the path is absent at rev
+        key = (rev, path)
+        if key not in seen:
+            t = _git(root, "ls-tree", "--full-tree", rev, "--", path)
+            seen[key] = None if t is None or t.returncode != 0 else t.stdout.strip()
+        return seen[key]
+    out = set()
+    for path in changed:
+        head = entry("HEAD", path)
+        if head is None:
             return None
-        bases.append(e.stdout.strip().decode("ascii", "replace"))
-    changed = set()
-    for base in bases:
-        d = _git(root, "-c", "diff.relative=false", "diff", "--no-ext-diff", "--no-renames",
-                 "--name-only", "-z", base, "HEAD", "--")
-        if d is None or d.returncode != 0:
+        olds = [entry(x, path) for x in bounds]
+        if any(o is None for o in olds):
             return None
-        changed.update(p for p in d.stdout.decode("utf-8", "surrogateescape").split("\0") if p)
-    return changed
+        if all(o != head for o in olds):
+            out.add(path)
+    return out
 
 
 def _subject_key(name):
