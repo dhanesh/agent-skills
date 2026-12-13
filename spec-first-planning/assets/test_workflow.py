@@ -1230,6 +1230,38 @@ class GatePlanTest(VerifySkillBase):
         with open(ev + ".sha256") as f:
             self.assertEqual(f.read().split()[0], hashlib.sha256(data).hexdigest())
 
+    def checked(self, argv):
+        """D1 of the planned spec gains a [checked: argv] hint (R17 c32)."""
+        path = os.path.join(self.root, "docs/x.md")
+        with open(path) as f:
+            text = f.read()
+        old = "- D1: May the export add a dependency? -> no (source: sweep)"
+        self.assertIn(old, text)
+        with open(path, "w") as f:
+            f.write(text.replace(old, old + " [checked: %s]" % argv))
+        self.commit()
+        self.derive()
+
+    def test_a_decisions_checked_command_that_passes_lets_the_step_pass(self):
+        self.add_skill()
+        self.planned()
+        self.checked("git status --short")
+        code, line = self.next()
+        self.assertTrue(line.startswith("STOP: human grant") or line.startswith("NEXT: grant"), line)
+        head = git(self.root, "rev-parse", "HEAD").strip()
+        with open(os.path.join(self.root, ".skill-contract", "workflow", "x", "evidence",
+                               "gate-plan-%s.txt" % head)) as f:
+            self.assertIn("CHECKED: D1 exit 0 git status --short", f.read())
+
+    def test_a_decisions_checked_command_that_fails_names_the_decision(self):
+        self.add_skill()
+        self.planned()
+        self.checked("git grep -q -F -e NO_SUCH_NAME_ZZ -- app.py")
+        code, line = self.next()
+        self.assertEqual(code, 0)
+        self.assertTrue(line.startswith("NEXT: gate-plan spec-first-planning decision D1"), line)
+        self.assertIn("exited 1", line)
+
     def test_a_feature_map_fail_is_the_agents_fix(self):
         self.add_skill()
         feat = os.path.join(self.root, ".claude/skills/verify-notes/features/notes-list.md")
@@ -1401,6 +1433,28 @@ class ApproveCommandsTest(VerifySkillBase):
             json.dump(env, f)
         code, line = self.next()
         self.assertTrue(line.startswith("NEXT: gate-plan spec-first-planning "), line)
+
+    def test_a_decisions_checked_command_is_approved_with_the_plan_and_judged(self):
+        path = os.path.join(self.root, "docs/x.md")
+        with open(path) as f:
+            text = f.read()
+        old = "- D1: May the export add a dependency? -> no (source: sweep)"
+        with open(path, "w") as f:
+            f.write(text.replace(old, old + " [checked: git grep -q -F -e NO_SUCH_ZZ -- app.py]"))
+        self.commit()
+        folder = os.path.join(self.root, ".skill-contract", "envelopes")
+        for name in os.listdir(folder):          # only the new plan is left to mark
+            os.remove(os.path.join(folder, name))
+        self.derive()
+        self.plan_path = self.intake_plan()
+        code, line = self.next()
+        self.assertIn("show the human every line", line)    # the marked plan is in use
+        self.assertIn("CHECK_COMMAND: D1 git grep -q -F -e NO_SUCH_ZZ -- app.py", line)
+        code, out, err = self.approve()
+        self.assertEqual(code, 0, err)
+        self.assertIn("CHECK_COMMAND: D1 git grep", out)
+        code, line = self.next()
+        self.assertTrue(line.startswith("NEXT: gate-plan spec-first-planning decision D1"), line)
 
     def test_approve_with_no_plan_exits_2(self):
         for name in os.listdir(os.path.join(self.root, ".skill-contract", "envelopes")):

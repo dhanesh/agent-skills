@@ -67,6 +67,15 @@
           "by": {
             "type": "string"
           },
+          "checked": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
           "commands": {
             "type": "array",
             "items": {}

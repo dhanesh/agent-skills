@@ -135,6 +135,7 @@ KNOWN_WF_FIELDS = (
     "human_records[].kind", "human_records[].by", "human_records[].at",
     "human_records[].step", "human_records[].reason", "human_records[].units[]",
     "human_records[].argv[]", "human_records[].stack", "human_records[].commands[]",
+    "human_records[].checked[][]",
     "human_records[].plan", "human_records[].plan_sha256", "human_records[].grant",
     "human_records[].grants[]", "human_records[].path", "human_records[].run",
     "human_records[].note",
@@ -1632,6 +1633,18 @@ def check_verify_skill(ctx):
 
 # ---------------------------------------------------------------- gate-plan (R3, R11)
 
+def decision_checks(root, spec_rel):
+    """[[decision id, argv]] of each Decisions bullet's [checked: <argv>] hint in the spec
+    (R17 c32), in spec order; [] when the spec has none or cannot be read."""
+    lint = sibling_module("spec-first-planning", "spec_lint.py", "_wf_spec_lint")
+    try:
+        with open(os.path.join(root, spec_rel), encoding="utf-8", errors="replace") as f:
+            spec = lint.parse_spec(f.read())
+    except (OSError, ValueError):
+        return []
+    return [[d["id"], d["checked"]] for d in spec.get("decisions") or [] if d.get("checked")]
+
+
 def check_gate_plan(ctx):
     """forge.py gate-plan --time on the plan, detached and keyed by commit and plan; the
     output is kept as evidence for the commit."""
@@ -1641,26 +1654,31 @@ def check_gate_plan(ctx):
     with open(os.path.join(root, plan["path"]), "rb") as f:
         digest = hashlib.sha256(f.read()).hexdigest()
     forge = sibling("verification-skill-forge", "forge.py")
+    checked = decision_checks(root, wf["spec"])
     out = {}
     if payload.get("intake_items") or payload.get("ideas"):
         # Its commands came partly from untrusted text: gate-plan refuses --time on it, and
-        # nothing runs until a named human approved these exact commands (R3).
+        # nothing runs until a named human approved these exact commands (R3), the
+        # decisions' checked commands with them (R17 c32).
         recs = [r for r in wf["human_records"] if r["kind"] == "approve-commands"
-                and r.get("plan_sha256") == digest]
+                and r.get("plan_sha256") == digest and (r.get("checked") or []) == checked]
         if not recs:
-            shown = "; ".join("CHECK_COMMAND: %s %s" % c for c in plan_commands(payload))
+            shown = "; ".join("CHECK_COMMAND: %s %s" % tuple(c)
+                              for c in plan_commands(payload) + checked)
             return False, "approve:" + digest, (
                 "NEXT: gate-plan spec-first-planning show the human every line (%s), then the "
                 "human runs %s --by <name>"
                 % (shown, wf_cmd(ctx, "approve-commands")))
         cmds = recs[-1]["commands"]
-        line = detached_line(ctx, "gate-plan", ["gate-plan-intake", head, digest, cmds],
+        line = detached_line(ctx, "gate-plan",
+                             ["gate-plan-intake", head, digest, cmds, checked],
                              ["job", "gate-plan-intake", root, forge, plan["path"],
-                              json.dumps(cmds)],
+                              json.dumps(cmds), json.dumps(checked)],
                              ["forge.py", "gate-plan", "--time", "--cmd"], out)
     else:
-        line = detached_line(ctx, "gate-plan", ["gate-plan", head, digest],
-                             ["job", "gate-plan", root, forge, plan["path"]],
+        line = detached_line(ctx, "gate-plan", ["gate-plan", head, digest, checked],
+                             ["job", "gate-plan", root, forge, plan["path"],
+                              json.dumps(checked)],
                              ["forge.py", "gate-plan", "--time"], out)
     if "stdout" in out:
         folder = os.path.join(root, ".skill-contract", "workflow", wf["slug"], "evidence")
@@ -1673,6 +1691,12 @@ def check_gate_plan(ctx):
             f.write("%s  %s\n" % (hashlib.sha256(data).hexdigest(), os.path.basename(ev)))
     if line:
         return False, "gate:" + digest, line
+    bad = out.get("checked_fail")
+    if out.get("verdict") == "fail" and isinstance(bad, list) and len(bad) == 3:
+        return False, "gate:" + digest, (
+            "NEXT: gate-plan spec-first-planning decision %s [checked: %s] %s, so its claim "
+            "about the code does not hold: correct the decision and its command, lint "
+            "again, re-derive the plan, then run workflow.py next" % tuple(bad))
     if out.get("verdict") == "fail":
         return False, "gate:" + digest, (
             "NEXT: gate-plan verification-skill-forge fix every FAIL line of `forge.py gate-plan "
@@ -3102,11 +3126,12 @@ def cmd_approve_commands(a):
     with open(path, "rb") as f:
         digest = hashlib.sha256(f.read()).hexdigest()
     cmds = plan_commands(env["predicate"]["payload"])
-    for tid, cmd in cmds:
+    checked = decision_checks(a.root, wf["spec"])
+    for tid, cmd in cmds + [tuple(c) for c in checked]:
         print("CHECK_COMMAND: %s %s" % (tid, cmd))
     wf["human_records"].append({
         "kind": "approve-commands", "by": by, "plan": os.path.relpath(path, a.root),
-        "plan_sha256": digest, "commands": [c for _, c in cmds],
+        "plan_sha256": digest, "commands": [c for _, c in cmds], "checked": checked,
         "at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")})
     save(a.root, wf)
     print("APPROVED: %d command(s) of %s by %s" % (len(cmds), os.path.relpath(path, a.root), by))

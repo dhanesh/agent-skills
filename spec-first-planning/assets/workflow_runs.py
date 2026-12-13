@@ -551,17 +551,50 @@ def gate_plan_verdict(stdout, rc):
     return "fail" if fails else "pass"
 
 
-def job_gate_plan(root, forge, plan):
+_CHECKED_TIME_RE = re.compile(r"^TIME: - [0-9.]+s .* \(exit (-?[0-9]+)\)")
+
+
+def run_checked(root, forge, checked):
+    """R17 c32: each decision's [checked: <argv>] command, one gate-plan --time --cmd call
+    each (its clone, cap and command rule). gate-plan prints a command's exit but does not
+    judge it; here a non-zero exit, or no exit at all (a timeout or a refused command),
+    fails the decision. ([CHECKED: lines], first failing [id, argv, why] or None)."""
+    lines, bad = [], None
+    for did, raw in checked:
+        q = subprocess.run([sys.executable, forge, "gate-plan", "--root", root, "--time",
+                            "--cmd", raw], cwd=root, capture_output=True, text=True,
+                           stdin=subprocess.DEVNULL, timeout=JOB_TIMEOUT)
+        codes = [m.group(1) for m in map(_CHECKED_TIME_RE.match, q.stdout.splitlines()) if m]
+        why = ("exit %s" % codes[0]) if len(codes) == 1 else (
+            "no exit (gate-plan exit %d)" % q.returncode)
+        lines.append("CHECKED: %s %s %s" % (did, why, raw))
+        if bad is None and why != "exit 0":
+            bad = [did, raw, why.replace("exit ", "exited ")]
+    return lines, bad
+
+
+def with_checked(doc, root, forge, checked):
+    """Run the checked commands after a passing gate-plan; a failing one fails the step."""
+    if doc.get("verdict") != "pass" or not checked:
+        return doc
+    lines, bad = run_checked(root, forge, checked)
+    doc["stdout"] = (doc["stdout"] + "\n".join(lines) + "\n")[-12000:]
+    if bad:
+        doc["verdict"], doc["checked_fail"] = "fail", bad
+    return doc
+
+
+def job_gate_plan(root, forge, plan, checked=()):
     p = subprocess.run([sys.executable, forge, "gate-plan", plan, "--root", root, "--time"],
                        cwd=root, capture_output=True, text=True, stdin=subprocess.DEVNULL,
                        timeout=JOB_TIMEOUT)
     verdict = gate_plan_verdict(p.stdout, p.returncode)
     doc = {"result": "ok" if verdict in ("pass", "fail") else verdict, "verdict": verdict,
            "stdout": p.stdout[-12000:]}
-    return doc
+    return with_checked(doc, root, forge, checked)
 
 
-def job_gate_plan_intake(root, forge, plan, cmds):
+def job_gate_plan_intake(root, forge, plan, cmds, checked=()):
     """The static gate-plan on the plan, then --time --cmd on each approved command
     (gate-plan refuses --time on an intake or idea plan). Both verdicts must pass."""
     p = subprocess.run([sys.executable, forge, "gate-plan", plan, "--root", root], cwd=root,
@@ -577,8 +610,8 @@ def job_gate_plan_intake(root, forge, plan, cmds):
                            stdin=subprocess.DEVNULL, timeout=JOB_TIMEOUT)
         verdict = gate_plan_verdict(q.stdout, q.returncode)
         stdout += q.stdout
-    return {"result": "ok" if verdict in ("pass", "fail") else verdict, "verdict": verdict,
-            "stdout": stdout[-12000:]}
+    return with_checked({"result": "ok" if verdict in ("pass", "fail") else verdict,
+                         "verdict": verdict, "stdout": stdout[-12000:]}, root, forge, checked)
 
 
 def job_no_commits(root, head, steps, conductor_path):
@@ -615,11 +648,12 @@ def main(argv):
     if len(argv) == 5 and argv[0] == "job" and argv[1] == "rail":
         print(json.dumps({"result": job_rail(argv[2], argv[3], json.loads(argv[4]))}))
         return 0
-    if len(argv) == 6 and argv[0] == "job" and argv[1] == "gate-plan-intake":
-        print(json.dumps(job_gate_plan_intake(argv[2], argv[3], argv[4], json.loads(argv[5]))))
+    if len(argv) == 7 and argv[0] == "job" and argv[1] == "gate-plan-intake":
+        print(json.dumps(job_gate_plan_intake(argv[2], argv[3], argv[4], json.loads(argv[5]),
+                                              json.loads(argv[6]))))
         return 0
-    if len(argv) == 5 and argv[0] == "job" and argv[1] == "gate-plan":
-        print(json.dumps(job_gate_plan(argv[2], argv[3], argv[4])))
+    if len(argv) == 6 and argv[0] == "job" and argv[1] == "gate-plan":
+        print(json.dumps(job_gate_plan(argv[2], argv[3], argv[4], json.loads(argv[5]))))
         return 0
     if len(argv) == 5 and argv[0] == "job" and argv[1] == "listing":
         print(json.dumps(job_listing(argv[2], argv[3], json.loads(argv[4]))))

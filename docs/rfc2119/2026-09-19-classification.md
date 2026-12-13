@@ -308,14 +308,32 @@ Line numbers refreshed in the factory-conductor final fix wave (2026-09-23, spec
 
 ### Dropped by the lean body
 
-The lean body (`bench/lean-sfp`) drops these rule rows. Each line names the test that fails when the rule's behaviour breaks (`check:`) or the owner decision that accepts the drop (`decision:`). `scripts/gates/check_dropped_rows.py spec-first-planning` checks this table (workflow-file spec R17). Rows without a line wait for the owner.
+The lean body (`bench/lean-sfp`) drops these rule rows. Each line names the test that fails when the rule's behaviour breaks (`check:`) or the owner decision that accepts the drop (`decision:`). `scripts/gates/check_dropped_rows.py spec-first-planning` checks this table (workflow-file spec R17). The owner decided every row on 2026-12-13.
 
 | c2 | check: spec-first-planning/assets/test_spec_lint.py::test_missing_non_goals_rejected |
 | c3 | check: spec-first-planning/assets/test_spec_to_tasks.py::test_cli_uncovered_exits_nonzero |
+| c10 | decision: 2026-12-13 23:00 IST |
+| c12 | check: spec-first-planning/assets/test_workflow.py::test_a_sixth_iteration_stops_and_deleting_it_does_not_clear_the_stop |
+| c13 | decision: 2026-12-13 23:00 IST |
+| c14 | decision: 2026-12-13 23:00 IST |
+| c15 | decision: 2026-12-13 23:00 IST |
+| c16 | check: spec-first-planning/assets/test_workflow.py::test_a_force_push_over_a_commit_next_saw_stops |
+| c17 | check: spec-first-planning/assets/test_write_grant.py::test_refused_when_accepted_by_is_an_agent_id |
 | c18 | check: spec-first-planning/assets/test_workflow.py::test_answers_that_block_a_later_step_are_refused |
 | c23 | check: spec-first-planning/assets/test_spec_lint.py::test_tests_pass_is_not_a_predicate |
+| c24 | decision: 2026-12-13 23:00 IST |
+| c25 | decision: 2026-12-13 23:00 IST |
+| c26 | decision: 2026-12-13 23:00 IST |
+| c27 | decision: 2026-12-13 23:00 IST |
+| c28 | decision: 2026-12-13 23:00 IST |
+| c29 | check: spec-first-planning/assets/test_workflow.py::IdeaApproveCommandsTest |
 | c30 | check: spec-first-planning/assets/test_workflow.py::test_a_feature_map_fail_is_the_agents_fix |
 | c31 | check: verification-skill-forge/assets/test_gate_plan_time.py::test_intake_plan_exits_2 |
+| c32 | check: spec-first-planning/assets/test_workflow.py::test_a_decisions_checked_command_that_fails_names_the_decision |
+| c33 | decision: 2026-12-13 23:00 IST |
+| c34 | decision: 2026-12-13 23:00 IST |
+| c35 | decision: 2026-12-13 23:00 IST |
+| c36 | decision: 2026-12-13 23:00 IST |
 
 ## bug-autopsy (4 candidates · 2 MUST · 1 SHOULD · 0 MAY · 1 plain · 1 departure)
 
