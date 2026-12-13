@@ -397,6 +397,8 @@ SINCE_WORKFLOW = "0fc5c3e"  # workflow.py slice 1 (workflow-file spec R15): the 
 # adds spec-first-planning/assets/workflow.py with its gate-skip refusal.
 SINCE_BENCH_LOGIN = "a78555f"  # bench subscription login: the commit that passes USER and
 # LOGNAME to a subscription session (spike check 18 canary, 2026-12-07).
+SINCE_R17 = "63756b6"  # R17 tool checks (owner decision 2026-12-13 23:00 IST): the commit
+# that makes write_grant.py refuse an agent: name in any case or spacing (c17).
 
 
 def _git_out(*args):
@@ -473,6 +475,7 @@ CHECK_LABELS = {
     "check_factory_trust_ba": ("bug-autopsy",),
     "check_autonomy_grant": ("skill-contract",),
     "check_ci_walk": ("skill-contract",),
+    "check_agent_name": ("spec-first-planning",),
     "check_factory_conductor": ("factory-conductor",),
     "check_factory_conductor_q3": ("factory-conductor",),
     "check_factory_conductor_q3_review": ("factory-conductor",),
@@ -5484,6 +5487,38 @@ t, o, w = origin(); commit(w, CI); g(w, "switch", "-qc", "feat/x"); commit(w, "b
 out["unpushed_local_ci"] = sorted(C.changed_since_default(w, C.detect_default_branches(w)) or [])
 print(json.dumps(out))
 """
+
+
+_AGENT_NAME_PROBE = r"""
+import write_grant as W
+def refused(name):
+    try:
+        W._check_accepted_by(name)
+        return False
+    except W.GrantRefused:
+        return True
+names = ["agent:x", " agent:x", "Agent:planner", "AGENT:1"]
+print(json.dumps({"agents": sum(refused(n) for n in names), "human": refused("Dana")}))
+"""
+
+
+def check_agent_name(old, new):
+    """spec-first-planning (R17 c17): write_grant.py refuses an agent:<id> name in
+    --accepted-by, in any case or spacing, and still takes a human name."""
+    a = probe(old, "spec-first-planning/assets", _AGENT_NAME_PROBE)
+    b = probe(new, "spec-first-planning/assets", _AGENT_NAME_PROBE)
+    if _errored(a, b):
+        return
+    row("spec-first-planning",
+        "write_grant.py refuses agent:<id> as --accepted-by (of 4 spellings; higher=better)",
+        a["agents"], b["agents"], a["agents"] == 0 and b["agents"] == 4,
+        "agent:x, ' agent:x', Agent:planner and AGENT:1. A grant is a human's recorded "
+        "yes; the baseline checks only for an empty name or a control character",
+        since=SINCE_R17)
+    row("spec-first-planning", "write_grant.py still takes a human name as --accepted-by",
+        int(a["human"]), int(b["human"]), not a["human"] and not b["human"],
+        "Dana is accepted in both arms: the refusal matches only the agent: prefix",
+        kind="guard")
 
 
 def check_ci_walk(old, new):
@@ -14917,6 +14952,7 @@ def _run(base, explicit, report_dir, only):
         check_factory_trust_ba(old, REPO)
         check_autonomy_grant(old, REPO)
         check_ci_walk(old, REPO)
+        check_agent_name(old, REPO)
         check_factory_conductor(old, REPO)
         check_factory_conductor_q3(old, REPO)
         check_factory_conductor_q3_review(old, REPO)
