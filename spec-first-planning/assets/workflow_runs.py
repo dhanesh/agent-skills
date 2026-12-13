@@ -569,7 +569,8 @@ def run_checked(root, forge, checked):
             "no exit (gate-plan exit %d)" % q.returncode)
         lines.append("CHECKED: %s %s %s" % (did, why, raw))
         if bad is None and why != "exit 0":
-            bad = [did, raw, why.replace("exit ", "exited ")]
+            bad = [did, raw, ("exited %s" % codes[0]) if len(codes) == 1
+                   else "gave no exit code (gate-plan exit %d)" % q.returncode]
     return lines, bad
 
 

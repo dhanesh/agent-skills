@@ -27,6 +27,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import uuid
 
 TEMPLATE_VERSION = 1
@@ -142,8 +143,8 @@ KNOWN_WF_FIELDS = (
     "observations.last.count", "observations.last.evidence", "observations.last.head",
     "observations.last.line", "observations.installer_hint",
     "observations.iteration_cap.at", "observations.iteration_cap.evidence",
-    "observations.net_base", "observations.push_clear", "observations.push_cleared[]",
-    "observations.push_seen[]",
+    "observations.net_base", "observations.push_cleared[]",
+    "observations.push_seen[][]",
     "observations.net_last.head",
     "observations.finish.head", "observations.finish.named_not_run[]",
     "observations.finish.old_files_edited[]", "observations.finish.where_files_edited[]",
@@ -1635,13 +1636,14 @@ def check_verify_skill(ctx):
 
 def decision_checks(root, spec_rel):
     """[[decision id, argv]] of each Decisions bullet's [checked: <argv>] hint in the spec
-    (R17 c32), in spec order; [] when the spec has none or cannot be read."""
+    (R17 c32), in spec order; [] when it has none. An unreadable spec raises Missing, so the
+    step stops rather than run no checks."""
     lint = sibling_module("spec-first-planning", "spec_lint.py", "_wf_spec_lint")
     try:
         with open(os.path.join(root, spec_rel), encoding="utf-8", errors="replace") as f:
             spec = lint.parse_spec(f.read())
-    except (OSError, ValueError):
-        return []
+    except (OSError, ValueError) as e:
+        raise Missing("the spec %s for its [checked:] hints (%s)" % (spec_rel, e)) from e
     return [[d["id"], d["checked"]] for d in spec.get("decisions") or [] if d.get("checked")]
 
 
@@ -1693,10 +1695,18 @@ def check_gate_plan(ctx):
         return False, "gate:" + digest, line
     bad = out.get("checked_fail")
     if out.get("verdict") == "fail" and isinstance(bad, list) and len(bad) == 3:
+        if str(bad[2]).startswith("exited "):
+            return False, "gate:" + digest, (
+                "NEXT: gate-plan spec-first-planning decision %s [checked: %s] %s, so its "
+                "claim about the code does not hold: correct the decision and its command "
+                "(a claim about code the plan will build cannot hold yet: write those names "
+                "without backticks and drop the hint), lint again, re-derive the plan, then "
+                "run workflow.py next" % tuple(bad))
         return False, "gate:" + digest, (
-            "NEXT: gate-plan spec-first-planning decision %s [checked: %s] %s, so its claim "
-            "about the code does not hold: correct the decision and its command, lint "
-            "again, re-derive the plan, then run workflow.py next" % tuple(bad))
+            "NEXT: gate-plan spec-first-planning decision %s [checked: %s] %s: gate-plan "
+            "refused it, did not time it (a {skill_dir} placeholder) or stopped it at the "
+            "cap; write a command it can run to an exit, lint again, re-derive the plan, "
+            "then run workflow.py next" % tuple(bad))
     if out.get("verdict") == "fail":
         return False, "gate:" + digest, (
             "NEXT: gate-plan verification-skill-forge fix every FAIL line of `forge.py gate-plan "
@@ -2053,30 +2063,48 @@ def check_push(ctx):
         "only, to the same name, never --force), then run workflow.py next" % work)
 
 
+def grant_epoch(ctx):
+    """The grant's generatedAtTime as epoch seconds; 0 when it cannot be read (no bound)."""
+    try:
+        with open(ctx["grant"]["path"], encoding="utf-8") as f:
+            m = re.search(r'"generatedAtTime":\s*"([0-9T:-]+)Z"', f.read())
+        return int(datetime.datetime.strptime(m.group(1), "%Y-%m-%dT%H:%M:%S").replace(
+            tzinfo=datetime.timezone.utc).timestamp())
+    except (OSError, KeyError, TypeError, AttributeError, ValueError):
+        return 0
+
+
+def origin_log(root, work):
+    """[(sha, epoch)] of every value the clone's tracking ref for work logged."""
+    r = git(root, "reflog", "show", "--date=unix", "--format=%H %gd",
+            "refs/remotes/origin/%s" % work, "--", check=False)
+    out = []
+    for ln in r.stdout.splitlines() if r.returncode == 0 else []:
+        m = re.match(r"^([0-9a-f]{40}) .*@\{([0-9]+)\}$", ln.strip())
+        if m:
+            out.append((m.group(1), int(m.group(2))))
+    return out
+
+
 def rewritten_remote(ctx, work, remote):
-    """Commits origin's work branch held that its head no longer reaches (R17 c16: a
-    force-push leaves origin equal to HEAD, so the equality alone cannot see it). The
-    candidates are every origin value this check saw (kept in the workflow file) and every
-    value the clone's tracking ref logged; a commit this clone never saw cannot be checked.
-    A human's clear-progress accepts the candidates of that moment."""
+    """Commits origin's work branch held after the grant that its head no longer reaches
+    (R17 c16: a force-push leaves origin equal to HEAD, so the equality alone cannot see
+    it). The candidates are the origin values this check saw and the values the clone's
+    tracking ref logged, each from the grant's time on (an amend before the grant, or an
+    older branch of the same name, is not this run's force); a commit this clone never saw
+    cannot be checked. A human's clear-progress accepts every candidate known when it runs."""
     root, obs = ctx["root"], ctx["wf"]["observations"]
-    seen = list(obs.get("push_seen") or [])
-    if remote and remote not in seen:
-        seen.append(remote)
+    since = grant_epoch(ctx)
+    seen = [e for e in obs.get("push_seen") or [] if isinstance(e, list) and len(e) == 2]
+    if remote and remote not in [e[0] for e in seen]:
+        seen.append([remote, int(time.time())])
         obs["push_seen"] = seen[-20:]
         remember(ctx, ctx["wf"])
-    r = git(root, "reflog", "show", "--format=%H", "refs/remotes/origin/%s" % work, "--",
-            check=False)
-    logged = r.stdout.split() if r.returncode == 0 else []
-    candidates = [c for c in dict.fromkeys(seen + logged) if c]
-    if obs.get("push_clear"):
-        obs["push_clear"] = None
-        obs["push_cleared"] = candidates[-40:]
-        remember(ctx, ctx["wf"])
+    candidates = [c for c, t in seen + origin_log(root, work) if c and t >= since]
     cleared = set(obs.get("push_cleared") or [])
     if not remote:
         return []
-    return [c for c in candidates if c != remote and c not in cleared
+    return [c for c in dict.fromkeys(candidates) if c != remote and c not in cleared
             and git(root, "merge-base", "--is-ancestor", c, remote, check=False).returncode != 0]
 
 
@@ -2941,9 +2969,15 @@ def cmd_clear_progress(a):
     wf = load(a.root, a.feature)
     by = human_name(a.by)
     gpath = find_workflow_grant(a.root, wf["slug"])[0]
-    wf["observations"]["last"] = None
-    wf["observations"]["iteration_cap"] = None       # the human decided how to proceed
-    wf["observations"]["push_clear"] = True          # accept origin's history as it is now
+    obs = wf["observations"]
+    if ((obs.get("last") or {}).get("line") or "").startswith("STOP: human lint iteration-cap"):
+        obs["iteration_cap"] = None                  # the human decided how to proceed
+    work = wf["identity"].get("work_branch")
+    if work:                                         # accept origin's history as it is now
+        obs["push_cleared"] = list(dict.fromkeys(
+            [e[0] for e in obs.get("push_seen") or [] if isinstance(e, list) and e]
+            + [c for c, _ in origin_log(a.root, work)]))[-60:]
+    obs["last"] = None
     rec = {"kind": "clear-progress", "by": by, "at": now_utc()}
     if gpath:
         rec["grant"] = os.path.basename(gpath)[:-len(".json")]
@@ -3126,7 +3160,10 @@ def cmd_approve_commands(a):
     with open(path, "rb") as f:
         digest = hashlib.sha256(f.read()).hexdigest()
     cmds = plan_commands(env["predicate"]["payload"])
-    checked = decision_checks(a.root, wf["spec"])
+    try:
+        checked = decision_checks(a.root, wf["spec"])
+    except Missing as e:
+        raise Refused("cannot read %s" % e) from e
     for tid, cmd in cmds + [tuple(c) for c in checked]:
         print("CHECK_COMMAND: %s %s" % (tid, cmd))
     wf["human_records"].append({

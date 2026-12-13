@@ -1262,6 +1262,21 @@ class GatePlanTest(VerifySkillBase):
         self.assertTrue(line.startswith("NEXT: gate-plan spec-first-planning decision D1"), line)
         self.assertIn("exited 1", line)
 
+    def test_a_checked_command_with_no_exit_is_named_as_not_run(self):
+        self.add_skill()
+        self.planned()
+        self.checked("{python} {skill_dir:spec-first-planning}/assets/spec_lint.py --help")
+        code, line = self.next()
+        self.assertTrue(line.startswith("NEXT: gate-plan spec-first-planning decision D1"), line)
+        self.assertIn("gave no exit code", line)
+        self.assertNotIn("does not hold", line)
+
+    def test_a_failing_checked_command_says_how_to_cite_planned_code(self):
+        self.add_skill()
+        self.planned()
+        self.checked("git grep -q -F -e NO_SUCH_NAME_ZZ -- app.py")
+        self.assertIn("without backticks", self.next()[1])
+
     def test_a_feature_map_fail_is_the_agents_fix(self):
         self.add_skill()
         feat = os.path.join(self.root, ".claude/skills/verify-notes/features/notes-list.md")
@@ -1943,7 +1958,9 @@ class PushTest(GrantedBase):
         other = tempfile.mkdtemp()
         git(other, "clone", "-q", self.r["origin"], "c")
         c = os.path.join(other, "c")
-        git(c, "switch", "-qc", "feat")
+        has = subprocess.run(["git", "-C", c, "rev-parse", "-q", "--verify", "origin/feat"],
+                             capture_output=True).returncode == 0
+        git(c, "switch", "-q", "feat") if has else git(c, "switch", "-qc", "feat")
         git(c, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty",
             "-m", "theirs")
         git(c, "push", "-q", "origin", "feat")
@@ -1966,6 +1983,27 @@ class PushTest(GrantedBase):
         git(self.root, "push", "-q", "--force", "origin", "feat")
         code, line = self.next()
         self.assertTrue(line.startswith("STOP: human push force-pushed"), line)
+
+    def test_an_earlier_clear_progress_does_not_accept_a_later_force_push(self):
+        self.push()
+        self.assertFalse(self.next()[1].startswith("STOP: human push"))
+        self.assertEqual(run(self.root, "clear-progress", "--feature", "x", "--by", "Dana")[0], 0)
+        self.other_commit_on_origin()
+        git(self.root, "fetch", "-q", "origin")
+        git(self.root, "push", "-q", "--force", "origin", "feat")
+        code, line = self.next()
+        self.assertTrue(line.startswith("STOP: human push force-pushed"), line)
+
+    def test_a_rewrite_of_origin_from_before_the_grant_is_not_a_stop(self):
+        # a human amended and force-pushed the branch before saying yes (or reused a branch
+        # name whose old commits are still in the tracking ref's log): not this run's force
+        old = dict(os.environ, GIT_COMMITTER_DATE="2001-01-01T00:00:00Z")
+        self.other_commit_on_origin()
+        subprocess.run(["git", "fetch", "-q", "origin"], cwd=self.root, env=old, check=True)
+        subprocess.run(["git", "push", "-q", "--force", "origin", "feat"], cwd=self.root,
+                       env=old, check=True, capture_output=True)
+        code, line = self.next()
+        self.assertFalse(line.startswith("STOP: human push"), line)
 
     def test_a_remote_branch_that_is_not_behind_stops(self):
         # someone pushed another commit to origin/feat: a plain push is refused, and the

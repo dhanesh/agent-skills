@@ -180,19 +180,16 @@
         "installer_hint": {
           "type": "boolean"
         },
-        "push_clear": {
-          "type": [
-            "boolean",
-            "null"
-          ]
-        },
         "push_cleared": {
           "type": "array",
           "items": {}
         },
         "push_seen": {
           "type": "array",
-          "items": {}
+          "items": {
+            "type": "array",
+            "items": {}
+          }
         },
         "iteration_cap": {
           "type": [

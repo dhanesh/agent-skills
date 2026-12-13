@@ -476,6 +476,7 @@ CHECK_LABELS = {
     "check_autonomy_grant": ("skill-contract",),
     "check_ci_walk": ("skill-contract",),
     "check_agent_name": ("spec-first-planning",),
+    "check_r17_workflow": ("spec-first-planning",),
     "check_factory_conductor": ("factory-conductor",),
     "check_factory_conductor_q3": ("factory-conductor",),
     "check_factory_conductor_q3_review": ("factory-conductor",),
@@ -5487,6 +5488,43 @@ t, o, w = origin(); commit(w, CI); g(w, "switch", "-qc", "feat/x"); commit(w, "b
 out["unpushed_local_ci"] = sorted(C.changed_since_default(w, C.detect_default_branches(w)) or [])
 print(json.dumps(out))
 """
+
+
+_R17_TESTS = (
+    ("c12", "a 6th lint iteration is a sticky STOP that only a human clears",
+     ["LintStepTest.test_a_sixth_iteration_stops_and_deleting_it_does_not_clear_the_stop"]),
+    ("c16", "a force-push over origin's post-grant commit stops the push step, and an "
+     "earlier clear-progress does not accept it",
+     ["PushTest.test_a_force_push_over_a_commit_next_saw_stops",
+      "PushTest.test_a_force_push_over_a_fetched_commit_stops_before_next_saw_it",
+      "PushTest.test_an_earlier_clear_progress_does_not_accept_a_later_force_push"]),
+    ("c32", "gate-plan runs each decision's [checked:] command and names a failing one",
+     ["GatePlanTest.test_a_decisions_checked_command_that_fails_names_the_decision",
+      "GatePlanTest.test_a_checked_command_with_no_exit_is_named_as_not_run",
+      "ApproveCommandsTest.test_a_decisions_checked_command_is_approved_with_the_plan_and_judged"]),
+)
+
+
+def _wf_tests_pass(tree, names):
+    """1 when every named test_workflow.py test exists in the tree and passes, else 0."""
+    path = os.path.join(tree, "spec-first-planning", "assets", "test_workflow.py")
+    if not os.path.isfile(path):
+        return 0
+    r = subprocess.run([sys.executable, path] + list(names), cwd=os.path.dirname(path),
+                       capture_output=True, text=True, timeout=600)
+    return int(r.returncode == 0 and "\nOK" in r.stderr)
+
+
+def check_r17_workflow(old, new):
+    """spec-first-planning (R17 c12, c16, c32): the workflow's tool checks that replace
+    three rule rows the lean body drops, measured by their tests in each tree."""
+    for cid, what, names in _R17_TESTS:
+        a, b = _wf_tests_pass(old, names), _wf_tests_pass(new, names)
+        row("spec-first-planning", "workflow.py: %s (R17 %s; higher=better)" % (what, cid),
+            a, b, a == 0 and b == 1,
+            "the test_workflow.py tests %s pass on the head; the baseline has no "
+            "workflow.py, an honest 0 -> 1. Once merged this row is a regression guard"
+            % ", ".join(n.split(".")[1] for n in names), kind="delta", since=SINCE_R17)
 
 
 _AGENT_NAME_PROBE = r"""
@@ -14953,6 +14991,7 @@ def _run(base, explicit, report_dir, only):
         check_autonomy_grant(old, REPO)
         check_ci_walk(old, REPO)
         check_agent_name(old, REPO)
+        check_r17_workflow(old, REPO)
         check_factory_conductor(old, REPO)
         check_factory_conductor_q3(old, REPO)
         check_factory_conductor_q3_review(old, REPO)
