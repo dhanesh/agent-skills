@@ -148,6 +148,14 @@ class TestBuildGrant(WriteGrantBase):
         with self.assertRaises(write_grant.GrantRefused):
             write_grant.build_grant(self.root, "docs/spec.md", self.plan_rel, self.answers, "   ")
 
+    def test_refused_when_accepted_by_is_an_agent_id(self):
+        for name in ("agent:x", " agent:x", "Agent:planner", "AGENT:1"):
+            with self.subTest(name=name):
+                with self.assertRaises(write_grant.GrantRefused) as cm:
+                    write_grant.build_grant(self.root, "docs/spec.md", self.plan_rel,
+                                            self.answers, name)
+                self.assertIn("agent:", str(cm.exception))
+
     def test_subjects_pin_spec_and_plan(self):
         st = write_grant.build_grant(self.root, "docs/spec.md", self.plan_rel, self.answers, "Dana")
         names = {s["name"] for s in st["subject"]}

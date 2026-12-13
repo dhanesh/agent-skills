@@ -693,6 +693,9 @@ def _check_accepted_by(accepted_by):
         raise GrantRefused("--accepted-by must name the human who said yes")
     if any(unicodedata.category(c)[0] == "C" for c in accepted_by):
         raise GrantRefused("--accepted-by must not contain control characters")
+    if accepted_by.strip().lower().startswith("agent:"):
+        raise GrantRefused("--accepted-by must be the name the human gave, never agent:<id>: "
+                           "a grant is a human's recorded yes, and an agent cannot say it")
 
 
 def _validate_plan(contract_check, root, spec_rel, spec_path, plan_rel):

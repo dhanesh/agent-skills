@@ -330,6 +330,29 @@ class LintStepTest(Repo):
                         "NEXT: verify-loop", "STOP: human verify-loop"):
             self.assertFalse(line.startswith(earlier), line)
 
+    def test_a_human_record_refuses_an_agent_id_in_any_case_or_spacing(self):
+        for by in (" agent:x", "Agent:x", "AGENT:x"):
+            with self.subTest(by=by):
+                code, out, err = run(self.root, "clear-progress", "--feature", "x", "--by", by)
+                self.assertEqual(code, 2, out + err)
+
+    def test_a_sixth_iteration_stops_and_deleting_it_does_not_clear_the_stop(self):
+        six = "".join("- I%d: pass %d.\n" % (n, n) for n in range(1, 7))
+        spec = READY_SPEC.replace("WHERE", "[where: export.py]")
+        self.write_spec(spec.replace("- I1: constrained, tensioned, anchored; chose OPT-A.\n",
+                                     six))
+        code, line = self.next()
+        self.assertEqual(code, 3)
+        self.assertTrue(line.startswith("STOP: human lint iteration-cap"), line)
+        self.assertIn("clear-progress", line)
+        self.write_spec(spec)                       # the agent deletes the extra passes
+        self.assertTrue(self.next()[1].startswith("STOP: human lint iteration-cap"))
+        code, out, err = run(self.root, "clear-progress", "--feature", "x", "--by", "agent:x")
+        self.assertEqual(code, 2, out + err)
+        code, out, err = run(self.root, "clear-progress", "--feature", "x", "--by", "Dana")
+        self.assertEqual(code, 0, out + err)
+        self.assertFalse(self.next()[1].startswith("STOP: human lint"))
+
     def test_repeated_lint_line_is_no_progress(self):
         self.write_spec(READY_SPEC.replace(" WHERE", ""))
         lines = [self.next()[1] for _ in range(3)]
@@ -1387,6 +1410,20 @@ class ApproveCommandsTest(VerifySkillBase):
 
 
 
+class IdeaApproveCommandsTest(ApproveCommandsTest):
+    """R17 c29: every approve-commands rule above holds for an idea plan too (`ideas` in
+    place of `intake_items`)."""
+
+    def intake_plan(self):
+        folder = os.path.join(self.root, ".skill-contract", "envelopes")
+        path = os.path.join(folder, sorted(os.listdir(folder))[-1])
+        with open(path) as f:
+            env = json.load(f)
+        env["predicate"]["payload"]["ideas"] = ["quick-notes"]
+        with open(path, "w") as f:
+            json.dump(env, f)
+        return path
+
 class GrantTest(unittest.TestCase):
     """R8: write_grant.py runs every pre-grant check fresh and refuses while one fails,
     refuses answers that would block a later step, and writes a workflow block that the
@@ -1847,6 +1884,34 @@ class PushTest(GrantedBase):
         code, line = self.next()
         self.assertEqual(code, 3)
         self.assertTrue(line.startswith("STOP: human push ask revoked"), line)
+
+    def other_commit_on_origin(self):
+        other = tempfile.mkdtemp()
+        git(other, "clone", "-q", self.r["origin"], "c")
+        c = os.path.join(other, "c")
+        git(c, "switch", "-qc", "feat")
+        git(c, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty",
+            "-m", "theirs")
+        git(c, "push", "-q", "origin", "feat")
+        return git(c, "rev-parse", "HEAD")
+
+    def test_a_force_push_over_a_commit_next_saw_stops(self):
+        self.other_commit_on_origin()
+        self.assertTrue(self.next()[1].startswith("STOP: human push remote-differs"))
+        git(self.root, "push", "-q", "--force", "origin", "feat")
+        code, line = self.next()
+        self.assertEqual(code, 3)
+        self.assertTrue(line.startswith("STOP: human push force-pushed"), line)
+        self.assertIn("clear-progress", line)
+        self.assertEqual(run(self.root, "clear-progress", "--feature", "x", "--by", "Dana")[0], 0)
+        self.assertFalse(self.next()[1].startswith("STOP: human push"))
+
+    def test_a_force_push_over_a_fetched_commit_stops_before_next_saw_it(self):
+        self.other_commit_on_origin()
+        git(self.root, "fetch", "-q", "origin")         # the tracking ref logs their commit
+        git(self.root, "push", "-q", "--force", "origin", "feat")
+        code, line = self.next()
+        self.assertTrue(line.startswith("STOP: human push force-pushed"), line)
 
     def test_a_remote_branch_that_is_not_behind_stops(self):
         # someone pushed another commit to origin/feat: a plain push is refused, and the

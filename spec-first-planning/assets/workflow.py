@@ -139,7 +139,10 @@ KNOWN_WF_FIELDS = (
     "human_records[].grants[]", "human_records[].path", "human_records[].run",
     "human_records[].note",
     "observations.last.count", "observations.last.evidence", "observations.last.head",
-    "observations.last.line", "observations.installer_hint", "observations.net_base",
+    "observations.last.line", "observations.installer_hint",
+    "observations.iteration_cap.at", "observations.iteration_cap.evidence",
+    "observations.net_base", "observations.push_clear", "observations.push_cleared[]",
+    "observations.push_seen[]",
     "observations.net_last.head",
     "observations.finish.head", "observations.finish.named_not_run[]",
     "observations.finish.old_files_edited[]", "observations.finish.where_files_edited[]",
@@ -810,6 +813,15 @@ def check_lint(ctx):
         return False, evidence, "STOP: human lint timeout spec_lint.py"
     last = [l for l in p.stdout.splitlines() if l.startswith("LINT_RESULT:")]
     result = last[-1] if last else ""
+    obs = ctx["wf"]["observations"]
+    if "iteration cap exceeded" in p.stdout and not obs.get("iteration_cap"):
+        obs["iteration_cap"] = {"evidence": evidence, "at": now_utc()}   # sticky (R17 c12)
+        remember(ctx, ctx["wf"])
+    if obs.get("iteration_cap"):
+        return False, evidence, (
+            "STOP: human lint iteration-cap (5 full-loop passes did not converge: ask the "
+            "human how to proceed; deleting Iterations lines does not clear this; to go on, "
+            "the human runs %s --by <name>)" % wf_cmd(ctx, "clear-progress"))
     if p.returncode == 1 and result.startswith("LINT_RESULT: FAIL"):
         return False, evidence, ("NEXT: lint spec-first-planning fix every FAIL line of "
                                  "spec_lint.py --unattended %s, then run workflow.py next" % rel)
@@ -1999,6 +2011,12 @@ def check_push(ctx):
         return False, "ls-remote", "STOP: human push ls-remote %s" % line
     remote = (p.stdout.split() or [""])[0]
     evidence = "%s:%s" % (head, remote)
+    lost = rewritten_remote(ctx, work, remote)
+    if remote == head and lost:
+        return False, evidence, (
+            "STOP: human push force-pushed origin %s no longer holds %s (a grant never covers "
+            "--force; a human checks origin's history, then runs %s --by <name>)"
+            % (work, lost[0][:12], wf_cmd(ctx, "clear-progress")))
     if remote == head:
         return True, evidence, None
     if remote and git(root, "merge-base", "--is-ancestor", remote, head,
@@ -2009,6 +2027,33 @@ def check_push(ctx):
     return False, evidence, (
         "NEXT: push spec-first-planning git push origin %s (under push_branch: this branch "
         "only, to the same name, never --force), then run workflow.py next" % work)
+
+
+def rewritten_remote(ctx, work, remote):
+    """Commits origin's work branch held that its head no longer reaches (R17 c16: a
+    force-push leaves origin equal to HEAD, so the equality alone cannot see it). The
+    candidates are every origin value this check saw (kept in the workflow file) and every
+    value the clone's tracking ref logged; a commit this clone never saw cannot be checked.
+    A human's clear-progress accepts the candidates of that moment."""
+    root, obs = ctx["root"], ctx["wf"]["observations"]
+    seen = list(obs.get("push_seen") or [])
+    if remote and remote not in seen:
+        seen.append(remote)
+        obs["push_seen"] = seen[-20:]
+        remember(ctx, ctx["wf"])
+    r = git(root, "reflog", "show", "--format=%H", "refs/remotes/origin/%s" % work, "--",
+            check=False)
+    logged = r.stdout.split() if r.returncode == 0 else []
+    candidates = [c for c in dict.fromkeys(seen + logged) if c]
+    if obs.get("push_clear"):
+        obs["push_clear"] = None
+        obs["push_cleared"] = candidates[-40:]
+        remember(ctx, ctx["wf"])
+    cleared = set(obs.get("push_cleared") or [])
+    if not remote:
+        return []
+    return [c for c in candidates if c != remote and c not in cleared
+            and git(root, "merge-base", "--is-ancestor", c, remote, check=False).returncode != 0]
 
 
 # ---------------------------------------------------------------- conductor (R3, R27)
@@ -2873,6 +2918,8 @@ def cmd_clear_progress(a):
     by = human_name(a.by)
     gpath = find_workflow_grant(a.root, wf["slug"])[0]
     wf["observations"]["last"] = None
+    wf["observations"]["iteration_cap"] = None       # the human decided how to proceed
+    wf["observations"]["push_clear"] = True          # accept origin's history as it is now
     rec = {"kind": "clear-progress", "by": by, "at": now_utc()}
     if gpath:
         rec["grant"] = os.path.basename(gpath)[:-len(".json")]
@@ -2999,7 +3046,7 @@ def cmd_summary(a):
 
 
 def human_name(by):
-    if not by or by.startswith("agent:") or not by.strip():
+    if not by or not by.strip() or by.strip().lower().startswith("agent:"):
         raise Refused("--by must name a named human, never agent:<id>, because a human "
                       "record stands for a human's own decision (an agent that records its "
                       "own rail or approval can narrow what the run proves)")
