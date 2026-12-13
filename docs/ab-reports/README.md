@@ -95,7 +95,7 @@ Each report records how one branch changed the behaviour of the skills it touche
 
 ### spec-first-planning
 
-- 2026-12-13 [spec/workflow-file](2026-12-13-spec-workflow-file.md): improved, 1 improved of 35 rows, eval PASS 96/96 → PASS 101/101
+- 2026-12-13 [spec/workflow-file](2026-12-13-spec-workflow-file.md): improved, 2 improved of 37 rows, eval PASS 96/96 → PASS 101/101
 - 2026-12-12 [spec/workflow-file](2026-12-12-spec-workflow-file.md): improved, 1 improved of 35 rows, eval PASS 96/96 → PASS 101/101
 - 2026-12-10 [bench/followup-218](2026-12-10-bench-followup-218.md): held, 0 improved of 34 rows, eval PASS 96/96 → PASS 96/96
 - 2026-12-09 [bench/skillopt-trigger](2026-12-09-bench-skillopt-trigger.md): improved, 1 improved of 34 rows, eval PASS 96/96 → PASS 96/96
