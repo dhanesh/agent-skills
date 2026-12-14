@@ -399,6 +399,8 @@ SINCE_BENCH_LOGIN = "a78555f"  # bench subscription login: the commit that passe
 # LOGNAME to a subscription session (spike check 18 canary, 2026-12-07).
 SINCE_R17 = "63756b6"  # R17 tool checks (owner decision 2026-12-13 23:00 IST): the commit
 # that makes write_grant.py refuse an agent: name in any case or spacing (c17).
+SINCE_PLANNED_NOTE = "4cd7502"  # planned-code advice (owner decision 2026-12-14 11:26 IST):
+# the commit whose NOTE stops advising a [checked:] that holds only after the merge.
 
 
 def _git_out(*args):
@@ -14113,6 +14115,17 @@ def check_bench_briefs(old, new):
                 "head prints one NOTE and still passes; the baseline says nothing, so the "
                 "decision fails the checked rule only once the name is built",
                 since=SINCE_BENCH_BRIEFS)
+            post = lambda m: ("advises a post-merge check"
+                              if any("holds after the merge" in ln for ln in _bb_cites(m))
+                              else "no post-merge advice")
+            row("spec-first-planning", "the planned-code NOTE does not advise a [checked:] "
+                "that holds only after the merge",
+                post(a), post(b),
+                post(b) == "no post-merge advice" and _bb_cites(b) == [_BB_NOTE_LINE],
+                "gate-plan runs each [checked:] before the build (R17 c32), so a command "
+                "that holds only after the merge fails there; the head NOTE says only to "
+                "write the names without backticks",
+                since=SINCE_PLANNED_NOTE)
     a, b = bench_briefs_monitor(old), bench_briefs_monitor(new)
     if not _errored(a, b):
         row("scripts (ab-monitor)", "ab_monitor.py check names a row whose mark changed "
