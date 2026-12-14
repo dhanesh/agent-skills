@@ -3,7 +3,7 @@
 README.md, references/spec-format.md and references/unattended.md each describe
 `--survey` and the replay rule, the escaped pin form, the PIN-RECIPE line, the
 default-branch order, the `critical` list and the field registry, and say to give every
-decision that claims something about code a `[checked: <argv>]` command, with or without
+decision that claims something about existing code a `[checked: <argv>]` command, with or without
 backticks. SKILL.md and SKILL_VERSION carry the current version, and the behaviour the docs describe
 matches the code. Stdlib-only, offline, deterministic: nothing here reads installed
 skills, and nothing runs the CLI.
@@ -93,7 +93,7 @@ class EachDocNamesEachItem(unittest.TestCase):
 class SkillMdDetails(unittest.TestCase):
     def test_checked_rule_is_a_must_with_its_reason(self):
         t = flat(read("SKILL.md"))
-        self.assertIn("you must give every decision that claims something about code a "
+        self.assertIn("you must give every decision that claims something about existing code a "
                       "`[checked: <argv>]` command, with or without backticks, because", t)
 
     def test_recipes_are_not_edited(self):
