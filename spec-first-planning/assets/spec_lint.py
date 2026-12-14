@@ -49,8 +49,8 @@ references/spec-template.md. This linter enforces the mechanical half of
       on either side, and it is not part of a dotted name), prints one
       "NOTE: <decision id> cites <names>, which no tracked code holds yet and
       <requirement ids> name; once one is built, the checked rule fails this
-      decision: add a [checked: <argv>] that holds after the merge, or write the
-      names without backticks" line, names in the decision's order and requirement
+      decision: a [checked: <argv>] cannot hold before the build, so write the names
+      without backticks" line, names in the decision's order and requirement
       ids in number order. A name never gets both this NOTE and the checked rule's
       FAIL, and the NOTE is not counted as an issue.
   5h. The version-pin rule (--unattended, CLI only): a requirement whose text says
@@ -698,8 +698,8 @@ def planned_code_notes(spec, todo, hits):
         if cited:
             notes.append(
                 "%s cites %s, which no tracked code holds yet and %s name; once one is "
-                "built, the checked rule fails this decision: add a [checked: <argv>] "
-                "that holds after the merge, or write the names without backticks" % (
+                "built, the checked rule fails this decision: a [checked: <argv>] cannot "
+                "hold before the build, so write the names without backticks" % (
                     d["id"], ", ".join(code(c) for c in cited),
                     ", ".join("R%d" % n for n in sorted(reqs))))
     return notes

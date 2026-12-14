@@ -106,13 +106,12 @@ merges, the checked rule fails the decision. So when a decision has no
 as a whole token, `spec_lint.py --unattended` prints one line:
 
 ```
-NOTE: <decision id> cites <names>, which no tracked code holds yet and <requirement ids> name; once one is built, the checked rule fails this decision: add a [checked: <argv>] that holds after the merge, or write the names without backticks
+NOTE: <decision id> cites <names>, which no tracked code holds yet and <requirement ids> name; once one is built, the checked rule fails this decision: a [checked: <argv>] cannot hold before the build, so write the names without backticks
 ```
 
 The note is for the CLI only. It is not a FAIL, it is not a survey line, and a grant can
 still be written. It uses the same search as the checked rule, so a name gets the note or
-the FAIL, never both. Before the grant, do one of the two things that the line says: add
-a checked command that holds after the merge, or write the names without backticks.
+the FAIL, never both. Before the grant, write the names without backticks. Do not add a checked command: it runs before the build, so it cannot hold yet.
 
 A version bump also prints one `PIN-RECIPE: <file> pins "<old>" for <skill>; recipes are
 owner edits: ask the owner to update it` line for each tracked recipe under

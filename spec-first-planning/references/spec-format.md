@@ -428,7 +428,7 @@ it is not part of a dotted name), the name is planned code: a task of this
 plan builds it. `spec_lint.py` prints one line for the decision:
 
 ```
-NOTE: <decision id> cites <names>, which no tracked code holds yet and <requirement ids> name; once one is built, the checked rule fails this decision: add a [checked: <argv>] that holds after the merge, or write the names without backticks
+NOTE: <decision id> cites <names>, which no tracked code holds yet and <requirement ids> name; once one is built, the checked rule fails this decision: a [checked: <argv>] cannot hold before the build, so write the names without backticks
 ```
 
 The names are in the decision's order and the requirement ids in number

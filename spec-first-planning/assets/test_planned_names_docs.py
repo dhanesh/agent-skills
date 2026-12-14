@@ -19,8 +19,8 @@ sys.path.insert(0, HERE)
 import spec_to_tasks  # noqa: E402
 
 NOTE_TAIL = ("which no tracked code holds yet and <requirement ids> name; once one is "
-             "built, the checked rule fails this decision: add a [checked: <argv>] that "
-             "holds after the merge, or write the names without backticks")
+             "built, the checked rule fails this decision: a [checked: <argv>] cannot "
+             "hold before the build, so write the names without backticks")
 
 
 def read(*parts):

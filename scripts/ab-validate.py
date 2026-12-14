@@ -13975,8 +13975,8 @@ print(json.dumps({"spec": spec_with([d], r1=" and add the ab-monitor target")}))
 """
 
 _BB_NOTE_LINE = ("NOTE: D3 cites `ab-monitor`, which no tracked code holds yet and R1 name; "
-                 "once one is built, the checked rule fails this decision: add a "
-                 "[checked: <argv>] that holds after the merge, or write the names without "
+                 "once one is built, the checked rule fails this decision: a "
+                 "[checked: <argv>] cannot hold before the build, so write the names without "
                  "backticks")
 
 

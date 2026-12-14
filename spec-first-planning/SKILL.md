@@ -191,7 +191,7 @@ otherwise stop and tell the user that this skill needs Python 3.10 or newer.
      command that shows the claim holds, under the same rule as `[cmd: ...]`. Without one
      the decision fails, and the FAIL line names the decision and the cited names.
      The lint sees only backticked names, so under `--unattended` you MUST give every
-     decision that claims something about code a `[checked: <argv>]` command, with or
+     decision that claims something about existing code a `[checked: <argv>]` command, with or
      without backticks,
      because a claim about code that nobody ran can send a whole run down a wrong path.
      Give the argv a pathspec (`-- <file>`, as in
@@ -204,10 +204,9 @@ otherwise stop and tell the user that this skill needs Python 3.10 or newer.
      not a survey line, because it warns about a later merge and not about a defect in
      the spec now: `NOTE: <decision id> cites <names>, which no tracked code holds
      yet and <requirement ids> name; once one is built, the checked rule fails this
-     decision: add a [checked: <argv>] that holds after the merge, or write the names
-     without backticks`. The note uses the checked rule's search, so a name gets the note
-     or the FAIL, never both. Act on it before the grant: add a checked command that holds
-     after the merge, or remove the backticks.
+     decision: a [checked: <argv>] cannot hold before the build, so write the names without
+     backticks`. The note uses the checked rule's search, so a name gets the note
+     or the FAIL, never both. Act on it before the grant: remove the backticks, because a checked command runs before the build and cannot hold yet.
    - **Version-pin check** (`--unattended`). A requirement that says a skill's `SKILL.md`
      carries a newer version bumps that skill. Each file under the skill's directory that
      still holds the current version as a quoted string, plain (`"1.4.0"`) or in the
@@ -445,7 +444,8 @@ You MUST run every decision's checked command this way and record its exit code 
 `TIME:` line) next to the decision in the grant summary before you show it, because a decision
 whose claim about existing code was never run can send the whole run down a wrong path. A
 non-zero exit means the claim does not hold: correct the decision and its command, lint again
-and run it again. When `forge.py` is not found, write "checked commands not run:
+and run it again. A claim about code the plan will build cannot hold yet: write its names
+without backticks and drop the hint. When `forge.py` is not found, write "checked commands not run:
 verification-skill-forge is not installed" in the summary.
 
 Then show the grant summary: the decisions, the gate for each action class, the branch pattern,

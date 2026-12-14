@@ -37,8 +37,8 @@ BASE_RT1_REQS = "reqs: R1; confidence: 0.8"
 for _part in (BASE_DECISION, BASE_R1, BASE_AC, BASE_RT1_REQS):
     assert _part in test_spec_lint.FULL, _part
 
-TAIL = ("once one is built, the checked rule fails this decision: add a [checked: <argv>] "
-        "that holds after the merge, or write the names without backticks")
+TAIL = ("once one is built, the checked rule fails this decision: a [checked: <argv>] "
+        "cannot hold before the build, so write the names without backticks")
 
 
 def spec_with(decisions, r1="", r2=None, r3=None):
