@@ -4,6 +4,22 @@ Personal Agent Skills repository for installation through the open [`skills`](ht
 
 ## Install
 
+### The whole software factory, as one Claude Code plugin
+
+The `software-factory` plugin installs the 17 factory skills together, so no stage is
+missing. It adds one command, `/software-factory:build <request>`, that picks the first
+skill for you, and two agents with enforced tool limits for the builder and the reviewer.
+
+```bash
+/plugin install software-factory --marketplace dhanesh/agent-skills
+```
+
+On older Claude Code versions, add the marketplace first with
+`/plugin marketplace add dhanesh/agent-skills`, then run `/plugin install software-factory`.
+The spec is [docs/factory/2026-12-16-software-factory-plugin-spec.md](docs/factory/2026-12-16-software-factory-plugin-spec.md).
+
+### One skill at a time
+
 Each skill installs independently. Use the `--skill` flag with the skill's directory name:
 
 ```bash
