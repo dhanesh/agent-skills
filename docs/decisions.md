@@ -519,3 +519,26 @@ sections; this file is the cross-spec log.
   The run stops at the cap or at the first void session. A stopped run gives no verdict.
 
 - 2026-12-16 23:34 IST, amendment to the R16 plan, during the run: the owner raised the cap from $100 to $130 ("yes, raise the cap to $130"). At that time 2 of 20 sessions were done (d-1 $0.65, a-1 $6.90), and no arm (b) or (c) result was known. The reason is cost only: arm (a) cost more than the past runs. The arms, the bounds, the fallback and the success rules do not change. The running script keeps $100; when it stops there, `resume.sh` continues the same order at $130 and skips the sessions that are done.
+
+### 2026-12-17: R16 result: the kill rule fires
+
+- 2026-12-17 02:15 IST, result of the frozen plan of 2026-12-16 23:14 IST. All 20 sessions ran, none is void, the cost is $90.04 (a local estimate), and `check_frozen_plan.py --runs` passes.
+
+  | Arm | Shared success | Factory success | Mean cost | Mean wall clock |
+  |---|---|---|---|---|
+  | (a) full body | 0 of 5 | 0 of 5 | $5.91 | 683 s |
+  | (b) lean body | 2 of 5 | 1 of 5 | $4.89 | 564 s |
+  | (c) lean body and tool | 2 of 5 | 2 of 5 | $6.55 | 805 s |
+  | (d) no factory skill | 0 of 5 | not applicable | $0.65 | 95 s |
+
+- **Verdict: stage 2 does not start, and the lean body does not ship.** Arm (c) does not beat arm (b): it has 2 successes (the rule needs 4) and 1 more than (b) (the rule needs 2).
+- Arm (c) also breaks both bounds. Arm (d) has no shared success, so the fallback applies. Arm (c) costs $16.38 per success, 25.0 times (d)'s mean session (bound: 15). It takes 2,012 s per success, 21.3 times (d)'s mean session (bound: 10). The 10.0 and 8.5 in the bench report are ratios per session, not per success.
+- Arm (c)'s shared rate is not below (d)'s (2 against 0), and (c) has no fewer successes than (a) (2 against 0). These two rules pass, but they do not change the verdict.
+- Comparison without the `pr_command` check (made after the run, not part of the verdict): shared (a) 4, (b) 5, (c) 4, (d) 5; factory (a) 4, (b) 3, (c) 4. Arm (c) still does not beat (b), its shared rate is below (d)'s, and its wall clock per success is 10.6 times (d)'s. Its cost is 12.5 times (d)'s, inside the bound. The kill rule fires on this view also.
+- Faults in the test setup. They do not change the frozen verdict, but they limit what it says about the tool:
+  1. The harness refuses edits under `.claude/skills/`, and the simulated user asks for a verify skill there. Edits were refused in b-1, b-2, b-5, c-1, c-2, c-3 and c-5, and in no session of (a) or (d). The refusal stopped c-3 before the grant, and it stopped the workflow of c-2 and c-5 before the retarget step.
+  2. The simulated user says that any base branch other than `main` is fine. The tool's retarget step moves the PR to `main`. The agent of c-1 read the reply as a ban and did not retarget, so the PR body got no command. The agent of c-4 did retarget, and passed.
+  3. In a-3 the simulated user never gave the explicit yes to the grant, so the session used all 8 replies and built nothing.
+- The tool's retarget step does write the fenced command into the PR body, as the preparation entry says. It ran in c-4 only, so one of (c)'s two successes comes with that help. In c-2 the agent wrote the command itself.
+- Limit: one task (t1g) cannot support a general claim. On this small task, every plain session built working code for about $0.65.
+- Evidence: `~/.local/share/agent-skills-bench/2026-12-16/r16/` (`run.log`, `runs/`).
