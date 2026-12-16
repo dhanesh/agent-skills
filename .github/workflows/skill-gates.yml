@@ -25,11 +25,21 @@ jobs:
     # before a PR; CI does NOT prove macOS. The gate scripts are BSD/GNU awk- and
     # locale-sensitive and factory-conductor's re-entry has launchd-only code, so
     # a contributor not on macOS should say so in the PR.
-    name: gate (${{ matrix.os }})
+    #
+    # Sharded (2026-12-16): one serial `make gate` took 13-19 min against a 20 min
+    # timeout, and four skills took 84% of it. Each shard runs one slice of the same
+    # gate in parallel: the repo-wide checks, one shard per heavy skill, and one for
+    # every other skill. `rest` is computed as all skills minus HEAVY, so a new skill
+    # is always checked; a name in HEAVY that is not a skill fails its own shard. The
+    # `gate` aggregator below needs matrix-gate, so every shard must pass.
+    name: gate (${{ matrix.os }}, ${{ matrix.shard }})
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest]
+        shard: [repo, factory-pipeline, factory-conductor, test-safety-net, release-conductor, rest]
+    env:
+      HEAVY: factory-pipeline factory-conductor test-safety-net release-conductor
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -79,8 +89,16 @@ jobs:
       # the toolchain itself.
       - name: Rust 1.98
         run: rustup toolchain install 1.98 --profile minimal && rustup default 1.98
-      - name: Run skill quality gates
-        run: make gate
+      - name: Run skill quality gates (shard ${{ matrix.shard }})
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          case "$SHARD" in
+            repo) make gate GATE_SKILLS= ;;
+            rest) rest=$(make -s list-skills | grep -vxF $(printf -- '-e %s ' $HEAVY))
+                  make gate GATE_REPO=0 GATE_SKILLS="$rest" ;;
+            *)    make gate GATE_REPO=0 GATE_SKILLS="$SHARD" ;;
+          esac
 
   # Which tsn version legs run (owner decision 2026-10-08: "filter + edges,
   # full weekly"). A PR that touches the guard, its eval, its docs or this file
