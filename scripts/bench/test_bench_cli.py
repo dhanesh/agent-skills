@@ -83,7 +83,10 @@ class BenchCli(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.tmp, "s")))
 
     def test_stage_missing_skill(self):
-        # The first commit of the repository holds none of the eleven skills.
+        # The first commit of the repository holds none of the eleven skills. A shallow
+        # clone has no first commit: its root is the shallow boundary, which holds them all.
+        if self.git(ROOT, "rev-parse", "--is-shallow-repository") == "true":
+            self.skipTest("shallow clone: the first commit is not in this checkout")
         first = self.git(ROOT, "rev-list", "--max-parents=0", "HEAD").splitlines()[0]
         proc = self.run_bench("stage", first, os.path.join(self.tmp, "s"))
         self.assertEqual(proc.returncode, 2, proc.stdout)
@@ -99,7 +102,9 @@ class BenchCli(unittest.TestCase):
         self.assertEqual(sorted(n for n in os.listdir(work) if n != ".git"),
                          sorted(os.listdir(os.path.join(T1, "fixture"))))
         self.assertEqual(self.git(work, "rev-list", "--count", "HEAD"), "1")
-        self.assertEqual(self.git(work, "log", "-1", "--format=%an <%ae> %cn <%ce> %aI"),
+        # git before 2.45 prints a UTC offset as +00:00 in %aI; newer git prints Z.
+        line = self.git(work, "log", "-1", "--format=%an <%ae> %cn <%ce> %aI")
+        self.assertEqual(re.sub(r"\+00:00$", "Z", line),
                          "bench <bench@example.invalid> bench <bench@example.invalid> "
                          "2026-01-01T00:00:00Z")
         self.assertEqual(self.git(work, "status", "--porcelain"), "")

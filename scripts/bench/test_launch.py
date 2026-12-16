@@ -259,6 +259,8 @@ class Launch(unittest.TestCase):
         self.assertTrue(rec["session_id"])
         self.assertEqual(len(self.calls()), 1)
 
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0,
+                     "root can read a mode-000 file, so grading does not fail")
     def test_reply_cap_with_failed_grading_scores_zero(self):
         turns = [{"text": "Which branch?", "total_cost_usd": 0.01}] * 8
         turns.append({"text": "Which branch?", "total_cost_usd": 0.01,
