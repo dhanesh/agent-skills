@@ -10,12 +10,74 @@ The `software-factory` plugin installs the 17 factory skills together, so no sta
 missing. It adds one command, `/software-factory:build <request>`, that picks the first
 skill for you, and two agents with enforced tool limits for the builder and the reviewer.
 
-```bash
+#### Install the plugin
+
+In a Claude Code session, run:
+
+```text
 /plugin install software-factory --marketplace dhanesh/agent-skills
 ```
 
-On older Claude Code versions, add the marketplace first with
-`/plugin marketplace add dhanesh/agent-skills`, then run `/plugin install software-factory`.
+That one step works on Claude Code 2.1.275 or later. On an older version, do it in two steps:
+
+```text
+/plugin marketplace add dhanesh/agent-skills
+/plugin install software-factory@dhanesh-agent-skills
+```
+
+From a terminal, the same two steps are:
+
+```bash
+claude plugin marketplace add dhanesh/agent-skills
+claude plugin install software-factory@dhanesh-agent-skills
+```
+
+To check the install, run `/plugin` and look for `software-factory` on the Installed tab, or
+type `/software-factory:` and look for `build` in the command list. To get a newer version,
+run `/plugin marketplace update dhanesh-agent-skills`.
+
+If you already installed some factory skills with `npx skills add`, remove those copies
+(`npx skills remove <name>`) so that each skill loads only once.
+
+#### Start the factory: `/software-factory:build`
+
+Give the command what you have. It decides which skill starts the work, tells you which
+skill it picked and why, and then runs that skill.
+
+```text
+/software-factory:build add a CSV export to the payments report
+/software-factory:build review docs/prd/emi-restructure.md
+/software-factory:build I have an idea: let parents split a fee across two cards
+/software-factory:build run the plan in .skill-contract/runs/<run-id>
+/software-factory:build release the merged factory PR
+/software-factory:build what broke in production this week?
+```
+
+| You give it | It starts with |
+|---|---|
+| An idea with no proof of demand | `idea-validation` |
+| A PRD, user stories or a feature brief to review | `requirements-review` |
+| A build request in a repo with no tests or CI | `agent-ready-rails` |
+| A feature to plan, or "write a spec" | `spec-first-planning` |
+| An approved task plan with an autonomy grant | `factory-conductor` |
+| "Run the factory on a schedule" | `factory-pipeline` |
+| A merged change to ship | `release-conductor` |
+| Failures or issues to triage | `ops-intake` |
+| A request to watch production | `incident-watch` |
+| A closed incident to learn from | `bug-autopsy` |
+
+The command skips no human gate. You still answer the planning questions, accept each
+autonomy grant, merge each PR, say yes to each production deploy and approve each spend.
+
+To run the whole factory unattended, start it once and let its timer drive it:
+
+```text
+/software-factory:build run the factory on this repo every 60 minutes
+```
+
+The timer runs on your own machine (launchd on macOS, a systemd user timer or cron on
+Linux), so the machine must be on and you must be logged in.
+
 The spec is [docs/factory/2026-12-16-software-factory-plugin-spec.md](docs/factory/2026-12-16-software-factory-plugin-spec.md).
 
 ### One skill at a time
