@@ -505,3 +505,15 @@ sections; this file is the cross-spec log.
 - Known past `away` results on t1g: the full body 0.8 and 0.8 ($4.43, $4.11), the lean body with the 2.18.0 description 1.0 ($1.14), and one session that called no skill 0.8 ($0.44). Each 0.8 missed the fenced command in the PR body, so by the shared outcome it is not a success. Arm (c)'s retarget step writes that block itself, so a part of any gain of arm (c) can come from this one check. The report must say so.
 - Open for R17, not for the bench: `check_dropped_rows.py --ref bench/workflow-c` fails on c36 only, because arm (c) keeps that rule and its drop line is now out of date.
 - Evidence and the run script: `~/.local/share/agent-skills-bench/2026-12-16/r16/`.
+
+- 2026-12-16 23:14 IST, frozen bench plan for R16: t1g `away`, 5 sessions per arm, interleaved, `--auth subscription`, claude-opus-5-5, $10 ceiling per session. The owner said "your call" to the agent's three recommendations (cap, bounds, fallback) and to the start of the run.
+  arm (a): d21926c, the full body of main (2.18.0)
+  arm (b): f08ad3e, the lean body, with the 2.18.0 description laid over the staged copy
+  arm (c): 5caa16f, the lean body plus every stage 1 change
+  arm (d): no factory skill
+  cap: $100
+  cost per success: arm (c) at most 15 times arm (d)
+  wall per success: arm (c) at most 10 times arm (d)
+  Fallback: when arm (d) has no shared success, its mean cost and mean wall clock per session replace its per-success numbers in both bounds.
+  Everything else is R16's text: arm (c) beats arm (b) with at least 4 of 5 successes and at least 2 more; the kill rule; the lean body ships only when (c) has no fewer successes than (a).
+  The run stops at the cap or at the first void session. A stopped run gives no verdict.
