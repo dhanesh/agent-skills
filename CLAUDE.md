@@ -35,6 +35,11 @@ failing check for that one skill.) The checks:
 CI (`.github/workflows/skill-gates.yml`) runs `make gate` on every PR and push to `main`, so a
 green PR check means all of the above passed.
 
+CI runs the gate as parallel shards with the same checks: the repo-wide checks
+(`make gate GATE_SKILLS=`), one shard for each heavy skill, and one for every other skill
+(`make gate GATE_REPO=0 GATE_SKILLS="<names>"`). A plain `make gate` still runs everything.
+A name in `GATE_SKILLS` that is not a skill fails the gate.
+
 Handy targets:
 
 ```bash
