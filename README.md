@@ -8,7 +8,9 @@ Personal Agent Skills repository for installation through the open [`skills`](ht
 
 The `software-factory` plugin installs the 17 factory skills together, so no stage is
 missing. It adds one command, `/software-factory:build <request>`, that picks the first
-skill for you, and two agents with enforced tool limits for the builder and the reviewer.
+skill for you, and two agents for the builder and the reviewer whose tool lists leave out
+what their briefs forbid. `factory-conductor` does not dispatch these agents yet (phase 2
+of the spec), so until then the limits are in the briefs only.
 
 #### Install the plugin
 
