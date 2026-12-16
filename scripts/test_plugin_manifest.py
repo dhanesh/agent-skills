@@ -155,7 +155,8 @@ def agent_tools(root, rel):
 def check_agents(root):
     """R5: each role's tool list is explicit and leaves out what its brief forbids."""
     for rel, forbidden in (("agents/factory-executor.md", EXECUTOR_FORBIDDEN),
-                           ("agents/factory-reviewer.md", REVIEWER_FORBIDDEN)):
+                           ("agents/factory-reviewer.md", REVIEWER_FORBIDDEN),
+                           ("agents/factory-verifier.md", REVIEWER_FORBIDDEN)):
         tools = agent_tools(root, rel)
         if tools is None:
             raise Fault("R5: %s has no tools line, so it inherits every tool" % rel)
@@ -163,7 +164,8 @@ def check_agents(root):
         if bad:
             raise Fault("R5: %s lists forbidden tool(s): %s" % (rel, ", ".join(sorted(bad))))
     listed = set(_load(root, ".claude-plugin/plugin.json").get("agents") or [])
-    for rel in ("agents/factory-executor.md", "agents/factory-reviewer.md"):
+    for rel in ("agents/factory-executor.md", "agents/factory-reviewer.md",
+                "agents/factory-verifier.md"):
         if "./" + rel not in listed:
             raise Fault("R5: plugin.json does not list ./%s" % rel)
 
@@ -274,6 +276,10 @@ class PlantedFaults(unittest.TestCase):
 
     def test_reviewer_gets_edit_tool(self):
         self.edit_text("agents/factory-reviewer.md", "tools: Read,", "tools: Edit, Read,")
+        self.assertFault(check_agents, "R5")
+
+    def test_verifier_gets_edit_tool(self):
+        self.edit_text("agents/factory-verifier.md", "tools: Read,", "tools: Edit, Read,")
         self.assertFault(check_agents, "R5")
 
     def test_reviewer_without_tools_line_inherits_all(self):

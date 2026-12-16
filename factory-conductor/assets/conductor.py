@@ -11,7 +11,7 @@ JSON object per line, each with `at` in RFC 3339 UTC and `event`). It is
 git-ignored and never committed.
 
 Usage:
-    python3 conductor.py init --plan <task-plan envelope> [--root <repo>] [--budget JSON]
+    python3 conductor.py init --plan <task-plan envelope> [--root <repo>] [--budget JSON] [--agents <plugin>]
                                                                        # prints RUN: <id>
     python3 conductor.py gate --action <class> [--root <repo>]         # GATE: COVERED|ASK
     python3 conductor.py next [--root <repo>] [--max N]                # READY: T1 T2 | STOP:
@@ -278,7 +278,7 @@ DEFAULT_REPAIRS = 2  # max_repairs_per_task when neither the grant nor --budget 
 TASK_PLAN_KIND = "https://github.com/dhanesh/agent-skills/skill-contract/task-plan/v1"
 RUN_RESULT_KIND = "https://github.com/dhanesh/agent-skills/skill-contract/run-result/v1"
 CONDUCTOR_SKILL = "factory-conductor"
-CONDUCTOR_VERSION = "1.10.0"
+CONDUCTOR_VERSION = "1.11.0"
 # The task-plan/v1 fields this conductor knows (spec-first-planning's task-plan schema
 # properties, plus the top-level `critical` list). An installed conductor cannot read
 # the planner's schema, so the list lives here; docs/skill-contract/task-plan-fields.md
@@ -524,6 +524,23 @@ def current_run(root):
     return os.path.join(base, runs[-1]) if runs else None
 
 
+# Plugin agent types (software-factory plugin, phase 2 spec R1-R2). `init --agents <prefix>`
+# records the prefix; each dispatch then logs the agent type its role maps to, so the trail
+# shows which agent definition, with which tool limits, ran each executor, repair, reviewer
+# and verifier. A run without --agents logs agent_type null and keeps its old state shape.
+AGENT_PREFIX_RE = r"^[a-z0-9][a-z0-9-]{0,63}$"
+AGENT_ROLES = {"executor": "factory-executor", "repair": "factory-executor",
+               "reviewer": "factory-reviewer", "verifier": "factory-verifier"}
+
+
+def agent_type(st, kind):
+    """The plugin agent type for a dispatch kind, or None when the run has no --agents."""
+    prefix = (st.agents or {}).get("prefix")
+    if not prefix or kind not in AGENT_ROLES:
+        return None
+    return "%s:%s" % (prefix, AGENT_ROLES[kind])
+
+
 class State:
     """One run's state. `save()` rewrites state.json atomically; `log()` only appends."""
 
@@ -550,6 +567,8 @@ class State:
         self.order = list(data["order"])
         self.verification = data.get("verification")
         self.partition = data.get("partition") or {}
+        # Written only when init got --agents, so a run without it keeps its old state.
+        self.agents = data.get("agents")
 
     @property
     def state_path(self):
@@ -561,7 +580,8 @@ class State:
 
     @classmethod
     def new(cls, root, run_id, plan, plan_envelope, plan_sha256, grant_id,
-            run_branch, base_branch, budget, budget_derived=(), verification=None):
+            run_branch, base_branch, budget, budget_derived=(), verification=None,
+            agents=None):
         """Validate the plan, create the run directory, write state.json and log `init`.
 
         Raises PlanError on a malformed plan, before anything is written."""
@@ -593,12 +613,14 @@ class State:
                   "created_at": _rfc3339(_now()), "budget": budget,
                   "budget_derived": list(budget_derived), "dispatches": 0,
                   "stopped": None, "tasks": tasks, "order": order,
-                  "verification": verification, "partition": part}, directory)
+                  "verification": verification, "partition": part,
+                  "agents": agents}, directory)
         st.save()
         st.log("init", run=run_id, plan=plan_envelope, plan_sha256=plan_sha256,
                waves=schedule, max_dispatches=budget.get("max_dispatches"),
                derived="max_dispatches" in st.budget_derived,
-               evidence_gate=bool(verification), partition=part)
+               evidence_gate=bool(verification), partition=part,
+               agents=agents.get("prefix") if agents else None)
         # The partition rides on the init event, so it is recorded before any owner is
         # dispatched (spec 5.2): which tasks may run side by side, and which were
         # serialized because they may share files or features.
@@ -639,6 +661,11 @@ class State:
                 isinstance(data["usage"], list)
                 and all(isinstance(e, dict) for e in data["usage"])):
             raise StateError("usage is not a list of objects")
+        agents = data.get("agents")
+        if agents is not None and not (
+                isinstance(agents, dict) and isinstance(agents.get("prefix"), str)
+                and re.match(AGENT_PREFIX_RE, agents["prefix"])):
+            raise StateError("agents is not an object with a valid prefix")
         return cls(data, os.path.dirname(os.path.abspath(path)))
 
     def to_dict(self):
@@ -652,6 +679,8 @@ class State:
                "partition": self.partition}
         if self.usage:
             out["usage"] = self.usage
+        if self.agents:
+            out["agents"] = self.agents
         return out
 
     def save(self):
@@ -1433,6 +1462,10 @@ def cmd_init(args):
     root = os.path.abspath(args.root)
     if not os.path.isdir(root):
         return _init_fail("root %s is not a directory" % root)
+    prefix = getattr(args, "agents", None)
+    if prefix is not None and not re.match(AGENT_PREFIX_RE, prefix):
+        return _init_fail("invalid --agents %r: give the plugin name, such as "
+                          "software-factory" % prefix)
     try:
         extra = json.loads(args.budget) if args.budget is not None else {}
         check_budget(extra)
@@ -1580,7 +1613,8 @@ def cmd_init(args):
         st = State.new(root=root, run_id=new_run_id(), plan=plan, plan_envelope=plan_path,
                        plan_sha256=hashlib.sha256(raw).hexdigest(), grant_id=gid,
                        run_branch=run_branch, base_branch=base, budget=budget,
-                       budget_derived=derived, verification=verification)
+                       budget_derived=derived, verification=verification,
+                       agents={"prefix": prefix} if prefix else None)
         if verification:
             for d in (verification["evidence_dir"], ".verify-run"):
                 os.makedirs(os.path.join(root, d), exist_ok=True)
@@ -2112,7 +2146,7 @@ def cmd_start(args):
     st.dispatches += 1
     st.save()
     st.log("dispatch", task=args.task, kind="executor", branch=branch, worktree=wt,
-           dispatches=st.dispatches, owner=owner)
+           dispatches=st.dispatches, owner=owner, agent_type=agent_type(st, "executor"))
     print("START: %s %s" % (args.task, wt))
     return 0
 
@@ -2470,7 +2504,8 @@ def _dispatch(st, task, kind, resume=False, redo=False):
     st.dispatches += 1
     st.save()
     extra = {"resume": True} if resume else {}
-    st.log("dispatch", task=task, kind=kind, dispatches=st.dispatches, **extra)
+    st.log("dispatch", task=task, kind=kind, dispatches=st.dispatches,
+           agent_type=agent_type(st, kind), **extra)
     return True
 
 
@@ -5516,6 +5551,7 @@ def main(argv=None):
     s.add_argument("--plan", required=True)
     s.add_argument("--root", default=".")
     s.add_argument("--budget", default=None)
+    s.add_argument("--agents", default=None)
     s.set_defaults(fn=cmd_init)
     s = sub.add_parser("gate")
     s.add_argument("--action", required=True, choices=CC.ACTION_CLASSES)

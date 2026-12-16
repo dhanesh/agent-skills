@@ -10,7 +10,13 @@
   "homepage": "https://github.com/dhanesh/agent-skills",
   "repository": "https://github.com/dhanesh/agent-skills",
   "license": "MIT",
-  "keywords": ["software-factory", "spec-first", "unattended", "verification", "agents"],
+  "keywords": [
+    "software-factory",
+    "spec-first",
+    "unattended",
+    "verification",
+    "agents"
+  ],
   "skills": [
     "./idea-validation",
     "./requirements-review",
@@ -30,6 +36,12 @@
     "./bug-autopsy",
     "./growth-review"
   ],
-  "commands": ["./commands/build.md"],
-  "agents": ["./agents/factory-executor.md", "./agents/factory-reviewer.md"]
+  "commands": [
+    "./commands/build.md"
+  ],
+  "agents": [
+    "./agents/factory-executor.md",
+    "./agents/factory-reviewer.md",
+    "./agents/factory-verifier.md"
+  ]
 }
