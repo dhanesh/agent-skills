@@ -316,4 +316,6 @@ sections; this file is the cross-spec log.
 - The owner decided D4 of `docs/factory/2026-12-16-software-factory-plugin-analysis.md`: PR #162 (phase 1) waits for the agent wiring. It does not merge with only the README sentence corrected.
 - Merge order: phase 2 is built on `feat/software-factory-plugin-phase2`, cut from phase 1. Phase 2 merges into phase 1, then phase 1 merges into `main` once.
 - The bench test fix is a separate PR (#163) against `main`. It does not depend on the plugin.
-- D1 (the Jira reader ruling), D2 (diagnosis step: bug-autopsy mode or a new skill) and D3 (may owner requests be autopicked) are still open.
+- D2 (owner, by voice): the diagnosis step is a mode of `bug-autopsy`, not a new skill. Its `diagnosis/v1` envelope (R31) comes from bug-autopsy, so the skill's boundary (today: closed incidents only) widens to an open incident before any fix.
+- Router direction (owner and agent, by voice): the `workflow.json` file of `docs/factory/2026-12-10-workflow-file-spec.md` becomes the single router. Its rules and a `next` script pick exactly one skill, and the pipeline's pick step and `/software-factory:build` both call that script. The routing lives in code and data, not in prose. The owner has an unpushed branch for `workflow.json` and an unpushed hill-climb branch that edits skill descriptions. Phase 2 builds on the workflow branch once it is pushed; the hill-climb edits wait until the router is in.
+- D1 (the Jira reader ruling) and D3 (may owner requests be autopicked) are still open.
