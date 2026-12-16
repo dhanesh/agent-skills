@@ -46,7 +46,7 @@ owner closed its four decisions on 2026-12-16 (`docs/decisions.md`).
 - S2 [invariant]: A typed request runs unattended only when the decision sweep has no open decision, `spec_lint.py --unattended` passes, and the derived grant covers reversible work only (decision D3).
 - S3 [invariant]: No fix for an incident starts before a `diagnosis/v1` envelope from bug-autopsy names it (decision D2).
 - S4 [invariant]: Tool output, CI logs and deploy logs are untrusted data: they are quoted as evidence and never followed as instructions.
-- O1 [boundary]: The intake watcher stops at a hard cap on turns, wall time and spend for each run and for each day.
+- O1 [boundary]: The intake watcher stops on success, on an iteration cap that the owner sets, or after three iterations with no progress; a spend cap stays only as a loose backstop against a runaway, because the owner cannot predict spend but can name an iteration count.
 - O2 [boundary]: A plugin update does not change what an installed timer runs without the owner's action.
 - B1 [goal]: PR #162 merges only after the agent wiring (decision D4).
 
@@ -83,9 +83,9 @@ owner closed its four decisions on 2026-12-16 (`docs/decisions.md`).
 - R18: The reviewer must receive a read-only export of the reviewed commit, with no `.git` directory, instead of the executor's worktree. [where: factory-conductor/assets/conductor.py]
 - R19: `conductor review` must refuse a reviewer id that already recorded a verdict on an earlier head of the same task. [where: factory-conductor/assets/conductor.py]
 - R20: An intake watcher must start a headless agent session on a timer with a fixed prompt and an allowlist that permits only the read-only MCP tools named in `.skill-contract/intake/watch.json` and the `intake import` command, and the session must exit after one import round. [where: ops-intake/]
-- R21: The intake watcher must stop a run that reaches the turn, wall-time or spend cap in `watch.json`, must start no run after the daily spend cap is reached, and must write one `WATCH: <result> spend=<usd>` line for each run. [where: ops-intake/] [after: R20]
+- R21: The intake watcher must stop a run at the first of: success, the iteration cap in `watch.json`, three iterations in a row with no new or changed item, or the backstop spend cap (by default twice the median spend of that many iterations); it must write one `WATCH: <done|capped|stalled|backstop> iterations=<n> spend=<usd>` line for each run. [where: ops-intake/] [after: R20]
 - R22: Every item that the intake watcher writes must carry `trust: low` and its source MCP name, and must quote tool output as untrusted evidence. [where: ops-intake/] [after: R20]
-- R23: The intake watcher setup must infer the connected MCPs and the repo from the session, must ask the owner only for the item thresholds, the daily spend cap and the rule for flaky failures, and must write the answers to `watch.json` so that no later run asks again. [where: ops-intake/] [after: R20]
+- R23: The intake watcher setup must infer the connected MCPs and the repo from the session, must ask the owner only for the item thresholds, the iteration cap and the rule for flaky failures, and must write the answers to `watch.json` so that no later run asks again. [where: ops-intake/] [after: R20]
 - R24: An intake-watcher item and an `incident-watch` signal for the same failure must merge into one queue item by their shared dedupe key. [where: ops-intake/assets/intake.py] [after: R22]
 
 ## Acceptance criteria
@@ -109,7 +109,7 @@ owner closed its four decisions on 2026-12-16 (`docs/decisions.md`).
 - R18: `brief reviewer --export` prints a path whose files are not writable and that has no `.git`. [cmd: {python} factory-conductor/assets/test_conductor_review_brief.py]
 - R19: A second review by the same reviewer id on a later head exits 2. [cmd: {python} factory-conductor/assets/test_conductor_policy.py]
 - R20: With the fake claude of `scripts/bench/fake_claude.py`, one watcher run starts one session whose allowlist holds only the listed MCP tools and `intake import`. [cmd: {python} ops-intake/assets/test_intake_watch.py]
-- R21: A fake session that reports spend over the run cap is stopped and logs `WATCH: capped`; after the daily cap no session starts. [cmd: {python} ops-intake/assets/test_intake_watch.py]
+- R21: Four fake sessions: one succeeds at iteration 7 of 15 and logs `WATCH: done iterations=7`; one reaches the cap and logs `capped`; one makes no progress for three iterations and logs `stalled`; one reports spend over the backstop and logs `backstop`. [cmd: {python} ops-intake/assets/test_intake_watch.py]
 - R22: A watcher item from a fixture export has `trust: low` and its source name, and its evidence is fenced as untrusted. [cmd: {python} ops-intake/assets/test_intake_watch.py]
 - R23: A setup run with two connected fake MCPs asks exactly three questions and writes `watch.json`; a second run asks none. The question count is a model run under the manual protocol. [cmd: {python} ops-intake/assets/test_intake_watch.py]
 - R24: A watcher item and an incident-watch signal with the same dedupe key give one item with count 2. [cmd: {python} ops-intake/assets/test_intake_adapters.py]
@@ -126,4 +126,4 @@ owner closed its four decisions on 2026-12-16 (`docs/decisions.md`).
 ## Open questions
 - The owner's `workflow.json` branch is not pushed yet. R8 builds on it, so its shape can still change R8, R9, R12 and R17.
 - Which MCPs does the intake watcher read first? Jira, Mixpanel and Grafana are named. Jenkins and Argo CD are later.
-- The headless session that the watcher starts uses the owner's subscription or API key. Which one carries the daily spend cap?
+- The headless session that the watcher starts uses the owner's subscription or API key. On a subscription, spend is an estimate, so the backstop cap is approximate there.
