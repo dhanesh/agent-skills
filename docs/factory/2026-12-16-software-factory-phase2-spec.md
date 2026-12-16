@@ -24,6 +24,7 @@ owner closed its four decisions on 2026-12-16 (`docs/decisions.md`).
 - Items from any list-producing MCP reach the ops-intake queue on a schedule, under a hard
   spend cap.
 - No fix starts on an incident before bug-autopsy writes a diagnosis.
+- A PR runs the checks of the skills it can affect, found from code facts, and every merge to main still runs the full gate.
 
 ## Non-goals
 - No dedicated reader per tool. The 2026-10-12 ruling stands (decision D1): MCP output is
@@ -49,6 +50,7 @@ owner closed its four decisions on 2026-12-16 (`docs/decisions.md`).
 - O1 [boundary]: The intake watcher stops on success, on an iteration cap that the owner sets, or after three iterations with no progress; a spend cap stays only as a loose backstop against a runaway, because the owner cannot predict spend but can name an iteration count.
 - O2 [boundary]: A plugin update does not change what an installed timer runs without the owner's action.
 - B1 [goal]: PR #162 merges only after the agent wiring (decision D4).
+- O3 [invariant]: CI never skips a check that a change can affect: the dependency map over-includes, anything it cannot resolve runs every skill, and every push to main runs the full gate.
 
 ## Ontology
 - none
@@ -61,6 +63,7 @@ owner closed its four decisions on 2026-12-16 (`docs/decisions.md`).
 - RT5 [SPECIFICATION_READY]: An incident reaches planning only through a bug-autopsy diagnosis (parent: OUTCOME; maps_to: S3, S4; reqs: R16, R17; confidence: 0.6; check: python3 bug-autopsy/assets/test_diagnosis.py)
 - RT6 [SPECIFICATION_READY]: The reviewer works on a read-only copy and cannot review the same task twice (parent: RT1; maps_to: T3; reqs: R18, R19; confidence: 0.7; check: python3 factory-conductor/assets/test_conductor_review_brief.py)
 - RT7 [SPECIFICATION_READY]: Items from any list-producing MCP reach the queue on a timer, under a hard cap, with no duplicate of an incident-watch item (parent: OUTCOME; maps_to: O1, S1, S4, T2; reqs: R20, R21, R22, R23, R24; confidence: 0.55; check: python3 ops-intake/assets/test_intake_watch.py)
+- RT8 [SPECIFICATION_READY]: A PR runs only the skills its change can affect, found from code facts, with no missed dependency (parent: OUTCOME; maps_to: O3, T3; reqs: R25, R26, R27, R28; confidence: 0.6; check: python3 -I scripts/test_skill_deps.py)
 
 ## Requirements
 - R1: `factory-conductor` must dispatch the executor as `software-factory:factory-executor` and the reviewer as `software-factory:factory-reviewer` when those agent types exist, must keep its current dispatch when they do not, and must write the agent type into the `dispatch` event of `autonomy-log.jsonl`. [where: factory-conductor/SKILL.md, factory-conductor/assets/conductor.py]
@@ -87,6 +90,10 @@ owner closed its four decisions on 2026-12-16 (`docs/decisions.md`).
 - R22: Every item that the intake watcher writes must carry `trust: low` and its source MCP name, and must quote tool output as untrusted evidence. [where: ops-intake/] [after: R20]
 - R23: The intake watcher setup must infer the connected MCPs and the repo from the session, must ask the owner only for the item thresholds, the iteration cap and the rule for flaky failures, and must write the answers to `watch.json` so that no later run asks again. [where: ops-intake/] [after: R20]
 - R24: An intake-watcher item and an `incident-watch` signal for the same failure must merge into one queue item by their shared dedupe key. [where: ops-intake/assets/intake.py] [after: R22]
+- R25: `scripts/skill_deps.py` must write `docs/skill-graph/deps.json`, mapping each skill to the skills and repo paths it depends on, from code facts only: the imports and the repo paths in its shipped files, its vendored files matched by sha256 to their source, and the names of other skills in its SKILL.md and in its tool-lookup constants; a reference it cannot resolve must make the skill depend on every path (`*`). [where: scripts/skill_deps.py]
+- R26: The gate must fail when the committed `deps.json` differs from what `skill_deps.py` writes, and `scripts/hooks/pre-commit` must regenerate it and stage it. [where: scripts/gates/, scripts/hooks/pre-commit] [after: R25]
+- R27: On a pull request, CI must run the per-skill checks only for the affected skills (the skills whose files changed, plus every skill that depends on them in `deps.json`), and must run every skill when the change touches a path outside the skill directories or an affected skill depends on `*`; a push to main, the weekly schedule and a manual run must run every skill. [where: .github/workflows/skill-gates.yml, scripts/ci/] [after: R26]
+- R28: The affected-skill selector must print the selected skills and the reason for each, so that a reviewer can see why a skill ran or did not run. [where: scripts/ci/] [after: R27]
 
 ## Acceptance criteria
 - R1: A `start --agent-type T` call writes `agent_type` to `autonomy-log.jsonl`, and a run without it logs `agent_type: null`. The dispatch itself is a model run under the manual protocol in `docs/eval-standard.md`. [cmd: {python} factory-conductor/assets/test_conductor_state.py]
@@ -113,6 +120,10 @@ owner closed its four decisions on 2026-12-16 (`docs/decisions.md`).
 - R22: A watcher item from a fixture export has `trust: low` and its source name, and its evidence is fenced as untrusted. [cmd: {python} ops-intake/assets/test_intake_watch.py]
 - R23: A setup run with two connected fake MCPs asks exactly three questions and writes `watch.json`; a second run asks none. The question count is a model run under the manual protocol. [cmd: {python} ops-intake/assets/test_intake_watch.py]
 - R24: A watcher item and an incident-watch signal with the same dedupe key give one item with count 2. [cmd: {python} ops-intake/assets/test_intake_adapters.py]
+- R25: A fixture repo of three skills, one importing a vendored file and one naming another skill in its SKILL.md, gives the expected edges; a planted unresolvable import gives `*`. [cmd: {python} -I scripts/test_skill_deps.py]
+- R26: A committed map with one edge removed fails the gate check; the hook rewrites it. [cmd: {python} -I scripts/test_skill_deps.py]
+- R27: Fixture diffs: a change in one leaf skill selects that skill only; a change to a vendored source selects every skill that vendors it; a change under `scripts/` selects every skill. [cmd: {python} -I scripts/test_skill_deps.py]
+- R28: Each selected skill prints one `SELECT: <skill> reason=<changed|depends-on <x>|outside-skills|star>` line. [cmd: {python} -I scripts/test_skill_deps.py]
 
 ## Slices
 - Slice 0, the agent wiring (decision D4, before PR #162 merges): R1 to R4.
@@ -122,6 +133,7 @@ owner closed its four decisions on 2026-12-16 (`docs/decisions.md`).
 - Slice 4, no fix without a diagnosis: R16 and R17.
 - Slice 5, goldfish hardening: R18 and R19.
 - Slice 6, the intake watcher: R20 to R24.
+- Slice 7, CI that runs only the affected skills: R25 to R28. Done before it: the gate already runs as six parallel shards on the phase 1 branch (about 4 minutes in place of 15).
 
 ## Open questions
 - The owner's `workflow.json` branch is not pushed yet. R8 builds on it, so its shape can still change R8, R9, R12 and R17.
