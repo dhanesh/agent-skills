@@ -95,7 +95,7 @@ jobs:
         run: |
           case "$SHARD" in
             repo) make gate GATE_SKILLS= ;;
-            rest) rest=$(make -s list-skills | grep -vxF $(printf -- '-e %s ' $HEAVY))
+            rest) rest=$(make -s list-skills | grep -vxF $(printf -- '-e %s ' $HEAVY) | tr '\n' ' ')
                   make gate GATE_REPO=0 GATE_SKILLS="$rest" ;;
             *)    make gate GATE_REPO=0 GATE_SKILLS="$SHARD" ;;
           esac
