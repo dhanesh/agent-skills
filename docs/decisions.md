@@ -517,3 +517,5 @@ sections; this file is the cross-spec log.
   Fallback: when arm (d) has no shared success, its mean cost and mean wall clock per session replace its per-success numbers in both bounds.
   Everything else is R16's text: arm (c) beats arm (b) with at least 4 of 5 successes and at least 2 more; the kill rule; the lean body ships only when (c) has no fewer successes than (a).
   The run stops at the cap or at the first void session. A stopped run gives no verdict.
+
+- 2026-12-16 23:34 IST, amendment to the R16 plan, during the run: the owner raised the cap from $100 to $130 ("yes, raise the cap to $130"). At that time 2 of 20 sessions were done (d-1 $0.65, a-1 $6.90), and no arm (b) or (c) result was known. The reason is cost only: arm (a) cost more than the past runs. The arms, the bounds, the fallback and the success rules do not change. The running script keeps $100; when it stops there, `resume.sh` continues the same order at $130 and skips the sessions that are done.
