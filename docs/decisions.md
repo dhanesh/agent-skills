@@ -310,3 +310,10 @@ sections; this file is the cross-spec log.
 - The owner asked whether a workflow that the skill creates, follows and amends would make the factory skills adhere better with less guidance. The agent proposed a tool-checked file and a `next` command, with typed, bounded amendments that cannot drop a gate step. Evidence it cited: the 0/12 trigger baseline, the lean B run that skipped factory-conductor, and the good adherence inside `conductor.py`.
 - The owner said "yes" to a spec, and named the file `workflow.json` (the agent had written `route.json`). The draft spec is `docs/factory/2026-12-10-workflow-file-spec.md`, light pass, lint PASS, 10 of 10 requirements covered. Nothing is built and nothing is spent.
 - The owner then said that Claude Code already has a workflow spec, and asked for deep research on it and on arXiv papers. The spec waits for that research, because the native feature may replace part of it.
+
+### 2026-12-16: software-factory plugin, merge order (owner, by voice)
+
+- The owner decided D4 of `docs/factory/2026-12-16-software-factory-plugin-analysis.md`: PR #162 (phase 1) waits for the agent wiring. It does not merge with only the README sentence corrected.
+- Merge order: phase 2 is built on `feat/software-factory-plugin-phase2`, cut from phase 1. Phase 2 merges into phase 1, then phase 1 merges into `main` once.
+- The bench test fix is a separate PR (#163) against `main`. It does not depend on the plugin.
+- D1 (the Jira reader ruling), D2 (diagnosis step: bug-autopsy mode or a new skill) and D3 (may owner requests be autopicked) are still open.
