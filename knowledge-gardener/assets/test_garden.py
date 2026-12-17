@@ -3,6 +3,7 @@
 
 Run standalone:  cd knowledge-gardener/assets && python3 test_garden.py
 """
+import contextlib
 import io
 import os
 import shutil
@@ -10,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import garden  # noqa: E402
@@ -180,15 +182,30 @@ class TestFingerprints(TempDirCase):
         locked = _os.path.join(d, "locked.txt")
         write(locked, "secret")
         _os.chmod(locked, 0)
+        # Root (a container, a CI runner as root) reads a mode-000 file anyway, so
+        # the chmod alone cannot make it unreadable there. Make open() refuse that
+        # one path, the way the kernel does for any other user, so the unreadable
+        # branch is tested on every runner instead of failing as root.
+        real_open = open
+
+        def refusing_open(path, *args, **kwargs):
+            if _os.path.abspath(str(path)) == _os.path.abspath(locked):
+                raise PermissionError(13, "Permission denied", path)
+            return real_open(path, *args, **kwargs)
+
+        readable = _os.access(locked, _os.R_OK)
+        patch = mock.patch("builtins.open", refusing_open) if readable \
+            else contextlib.nullcontext()
         try:
-            fp = garden.fingerprint(d, "dir")          # must not raise or hang
-            self.assertEqual(fp, garden.fingerprint(d, "dir"))   # deterministic
-            self.assertTrue(fp)
-            if fifo:
-                self.assertTrue(garden._sha256_file(fifo).startswith("nonregular:"))
-            self.assertTrue(garden._sha256_file(locked).startswith("unreadable:"))
-            # A regular file next to them still hashes normally.
-            self.assertEqual(len(garden._sha256_file(_os.path.join(d, "a.txt"))), 64)
+            with patch:
+                fp = garden.fingerprint(d, "dir")          # must not raise or hang
+                self.assertEqual(fp, garden.fingerprint(d, "dir"))   # deterministic
+                self.assertTrue(fp)
+                if fifo:
+                    self.assertTrue(garden._sha256_file(fifo).startswith("nonregular:"))
+                self.assertTrue(garden._sha256_file(locked).startswith("unreadable:"))
+                # A regular file next to them still hashes normally.
+                self.assertEqual(len(garden._sha256_file(_os.path.join(d, "a.txt"))), 64)
         finally:
             _os.chmod(locked, 0o644)
 
