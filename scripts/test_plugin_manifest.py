@@ -15,6 +15,7 @@ It proves R1, R2, R4, R5 and R6 of that spec:
 Each check is a pure function over a repo root, so the negative cases run each check on
 a copy of the repo with one planted fault. Stdlib only, offline, writes only to a temp dir.
 """
+import ast
 import json
 import os
 import re
@@ -76,14 +77,21 @@ def check_manifest(root):
 
 
 def pipeline_siblings(root):
-    """The sibling skills factory-pipeline calls: its TOOLS keys plus factory-conductor."""
+    """The sibling skills factory-pipeline can call, read from its code (phase 2 R4).
+
+    Every string literal in pipeline.py that names a skill directory of the repo counts:
+    the TOOLS map keys, the find_tool arguments and the (skill, path) constants such as
+    CONDUCTOR. This over-includes on purpose; no sibling name is written by hand here.
+    """
     with open(os.path.join(root, "factory-pipeline/assets/pipeline.py"), encoding="utf-8") as fh:
-        src = fh.read()
-    m = re.search(r"^TOOLS\s*=\s*\{(.*?)^\}", src, re.S | re.M)
-    if not m:
-        raise Fault("R6: cannot find the TOOLS map in factory-pipeline/assets/pipeline.py")
-    keys = set(re.findall(r'"([a-z0-9-]+)"\s*:', m.group(1)))
-    return keys | {"factory-conductor", "release-conductor", "idea-validation"}
+        tree = ast.parse(fh.read())
+    skills = {d for d in os.listdir(root) if os.path.isfile(os.path.join(root, d, "SKILL.md"))}
+    found = {n.value for n in ast.walk(tree)
+             if isinstance(n, ast.Constant) and isinstance(n.value, str) and n.value in skills}
+    if not {"factory-conductor", "ops-intake"} <= found:
+        raise Fault("R6: pipeline.py names neither factory-conductor nor ops-intake; "
+                    "the sibling scan is broken")
+    return found
 
 
 def check_siblings(root):
@@ -155,7 +163,8 @@ def agent_tools(root, rel):
 def check_agents(root):
     """R5: each role's tool list is explicit and leaves out what its brief forbids."""
     for rel, forbidden in (("agents/factory-executor.md", EXECUTOR_FORBIDDEN),
-                           ("agents/factory-reviewer.md", REVIEWER_FORBIDDEN)):
+                           ("agents/factory-reviewer.md", REVIEWER_FORBIDDEN),
+                           ("agents/factory-verifier.md", REVIEWER_FORBIDDEN)):
         tools = agent_tools(root, rel)
         if tools is None:
             raise Fault("R5: %s has no tools line, so it inherits every tool" % rel)
@@ -163,12 +172,35 @@ def check_agents(root):
         if bad:
             raise Fault("R5: %s lists forbidden tool(s): %s" % (rel, ", ".join(sorted(bad))))
     listed = set(_load(root, ".claude-plugin/plugin.json").get("agents") or [])
-    for rel in ("agents/factory-executor.md", "agents/factory-reviewer.md"):
+    for rel in ("agents/factory-executor.md", "agents/factory-reviewer.md",
+                "agents/factory-verifier.md"):
         if "./" + rel not in listed:
             raise Fault("R5: plugin.json does not list ./%s" % rel)
 
 
-CHECKS = (check_manifest, check_siblings, check_marketplace, check_router, check_agents)
+AGENT_TYPES = ("software-factory:factory-executor", "software-factory:factory-reviewer",
+               "software-factory:factory-verifier")
+NOT_YET = "does not dispatch these agents yet"
+
+
+def check_readme_claim(root):
+    """Phase 2 R3: the README calls the agents' limits enforced only when the conductor
+    dispatches all three agent types, and drops the "not yet" sentence once it does."""
+    with open(os.path.join(root, "factory-conductor/SKILL.md"), encoding="utf-8") as fh:
+        text = fh.read()
+    wired = all(t in text for t in AGENT_TYPES)
+    with open(os.path.join(root, "README.md"), encoding="utf-8") as fh:
+        readme = fh.read()
+    if wired and NOT_YET in readme:
+        raise Fault("R3: README says the agents are not dispatched yet, but factory-conductor "
+                    "names all three agent types")
+    if not wired and NOT_YET not in readme:
+        raise Fault("R3: README claims the agents are dispatched, but factory-conductor does "
+                    "not name all three agent types")
+
+
+CHECKS = (check_manifest, check_siblings, check_marketplace, check_router, check_agents,
+          check_readme_claim)
 
 
 class RealRepo(unittest.TestCase):
@@ -197,6 +229,7 @@ class PlantedFaults(unittest.TestCase):
                     shutil.copy(os.path.join(src, "SKILL.md"), os.path.join(self.root, name))
                 else:
                     shutil.copytree(src, os.path.join(self.root, name))
+        shutil.copy(os.path.join(REPO, "README.md"), self.root)
         os.makedirs(os.path.join(self.root, "factory-pipeline/assets"))
         shutil.copy(os.path.join(REPO, "factory-pipeline/assets/pipeline.py"),
                     os.path.join(self.root, "factory-pipeline/assets"))
@@ -275,6 +308,31 @@ class PlantedFaults(unittest.TestCase):
     def test_reviewer_gets_edit_tool(self):
         self.edit_text("agents/factory-reviewer.md", "tools: Read,", "tools: Edit, Read,")
         self.assertFault(check_agents, "R5")
+
+    def test_verifier_gets_edit_tool(self):
+        self.edit_text("agents/factory-verifier.md", "tools: Read,", "tools: Edit, Read,")
+        self.assertFault(check_agents, "R5")
+
+    def test_readme_keeps_not_yet_after_wiring(self):
+        p = os.path.join(self.root, "README.md")
+        with open(p, "a", encoding="utf-8") as fh:
+            fh.write("\nThe conductor " + NOT_YET + ".\n")
+        self.assertFault(check_readme_claim, "R3")
+
+    def test_readme_claims_wiring_that_is_missing(self):
+        p = os.path.join(self.root, "factory-conductor/SKILL.md")
+        with open(p, encoding="utf-8") as fh:
+            text = fh.read()
+        with open(p, "w", encoding="utf-8") as fh:
+            fh.write(text.replace("software-factory:factory-verifier", "software-factory:x"))
+        self.assertFault(check_readme_claim, "R3")
+
+    def test_sibling_scan_reads_the_code(self):
+        p = os.path.join(self.root, "factory-pipeline/assets/pipeline.py")
+        with open(p, "a", encoding="utf-8") as fh:
+            fh.write('\nEXTRA = ("okf-site-kit", "x.py")\n')
+        self.assertIn("okf-site-kit", pipeline_siblings(self.root))
+        self.assertFault(check_siblings, "R6")
 
     def test_reviewer_without_tools_line_inherits_all(self):
         self.edit_text("agents/factory-reviewer.md", "tools: Read, Grep, Glob, Bash\n", "")

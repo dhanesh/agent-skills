@@ -22,7 +22,7 @@ import pipeline as P  # noqa: E402
 import pipeline_testkit as K  # noqa: E402
 
 TOOL = os.path.join(HERE, "pipeline.py")
-ORDER = ["sweep", "incident-probe", "growth-review", "idea-follow-up", "autopick", "plan",
+ORDER = ["sweep", "incident-probe", "growth-review", "idea-follow-up", "sync", "autopick", "plan",
          "derive-grant", "build", "release-stage", "digest"]
 
 
@@ -62,7 +62,7 @@ class TestTick(Fixture):
         cp, res, order = self.tick()
         self.assertEqual(cp.returncode, 0, cp.stdout + cp.stderr)
         self.assertEqual(order, ORDER)
-        self.assertTrue(cp.stdout.splitlines()[-1].startswith("TICK: done stages=10"))
+        self.assertTrue(cp.stdout.splitlines()[-1].startswith("TICK: done stages=11"))
         self.assertIn("TICK: grant %s expires_at " % self.gid, cp.stdout)
 
     def test_built_stages_run_their_tools(self):
@@ -76,8 +76,35 @@ class TestTick(Fixture):
         # build, so it checks nothing.
         caps = ("spec-first-planning", "pipeline-caps")
         self.assertEqual(keys, [("ops-intake", "sweep"), ("growth-review", "auto"),
-                                ("ops-intake", "import"), caps, ("ops-intake", "autopick"),
+                                ("ops-intake", "import"), ("ops-intake", "sync"), caps,
+                                ("ops-intake", "autopick"),
                                 caps, caps])
+
+    def test_sync_ranks_before_autopick_and_its_next_lines_wait_in_the_digest(self):
+        # Phase 2 R5-R6: the tick runs `intake sync` (the only ranker) before autopick, and
+        # a NEXT: line that sync prints becomes a digest entry; the tick never runs it.
+        nxt = ("gh run view 42 --json jobs | intake import --format gh-run-jobs-json "
+               "--source ci --run 42")
+        K.behave(self.skills, "ops-intake", "sync",
+                 stdout="SYNC: 1 items new=1 envelopes 0 problems 0\nNEXT: %s\n" % nxt)
+        cp, res, _ = self.tick()
+        self.assertEqual(res["sync"], ["ok", "next=1"])
+        keys = [(c["skill"], c["key"]) for c in K.calls(self.skills)]
+        self.assertLess(keys.index(("ops-intake", "sync")),
+                        keys.index(("ops-intake", "autopick")))
+        self.assertFalse([c for c in K.calls(self.skills) if "gh" in c["argv"][:1]])
+        with open(os.path.join(self.repo, ".skill-contract", "pipeline", "digest.md"),
+                  encoding="utf-8") as f:
+            digest = f.read()
+        self.assertIn("ops-intake asks for an import the tick does not run.", digest)
+        self.assertIn("gh run view 42", digest)
+        self.assertEqual(res["digest"], ["ok", "waiting=2"])
+
+    def test_sync_failure_does_not_stop_the_tick(self):
+        K.behave(self.skills, "ops-intake", "sync", stdout="", exit=2)
+        _, res, _ = self.tick()
+        self.assertEqual(res["sync"], ["refused", "exit=2", "next=0"])
+        self.assertEqual(res["autopick"][:2], ["ok", "picked=1"])
 
     def test_every_stage_ships_and_the_digest_lists_the_pick(self):
         _, res, _ = self.tick()

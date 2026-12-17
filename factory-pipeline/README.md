@@ -1,9 +1,9 @@
 # factory-pipeline
 
-**Status: built.** `pipeline tick` ships with all ten stages.
+**Status: built.** `pipeline tick` ships with all eleven stages.
 
 This skill is the scheduled driver of the software factory. One `pipeline tick` runs each
-factory stage in order: sweep, incident probe, growth review, idea follow-up, autopick,
+factory stage in order: sweep, incident probe, growth review, idea follow-up, sync, autopick,
 plan, derive grant, build, release stage and digest. It prints one `STAGE: <name> <result>` line for
 each stage. Each stage calls the tool of the skill that owns it. The tick uses no shell.
 

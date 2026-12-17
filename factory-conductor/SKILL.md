@@ -17,7 +17,7 @@ license: MIT
 compatibility: Requires a POSIX system (macOS or Linux; it does not start on Windows), Python 3.10+ (`python3`, `python`, `py -3` or `$SKILL_PYTHON`), stdlib only, git >= 2.31 and a harness that can dispatch subagents; the default PR step uses the gh CLI. Offline except the push and PR.
 metadata:
   author: dhanesh
-  version: "1.10.0"
+  version: "1.11.0"
   skill-contract: "1"
   tags: "factory,autonomy,conductor,skill-contract"
 ---
@@ -164,6 +164,11 @@ Each step is one command. Read its output lines, not just the exit code.
    `.skill-contract/runs/<run-id>/` (git-ignored and not committed). `--budget '<json>'` MAY
    tighten the grant's budget; it cannot loosen a key the grant sets (exit 2). When the grant
    carries a `reentry` block, install its timer now (see "Scheduled re-entry").
+   When your harness lists the agent types `software-factory:factory-executor`,
+   `software-factory:factory-reviewer` and `software-factory:factory-verifier` (the
+   software-factory plugin is enabled), add `--agents software-factory`. Each `dispatch`
+   event then records the agent type of its role in `agent_type`; a run without the flag
+   records `agent_type: null`.
 2. **Next.** `conductor next` prints `READY: T1 T3`, nothing when work is in flight and nothing
    new is ready, or `STOP: <reason>` (exit 3).
 3. **Start.** For each ready task, `conductor start <task> --owner <executor id>` prints
@@ -177,7 +182,9 @@ Each step is one command. Read its output lines, not just the exit code.
    a spend stop waiting on the work in flight (`budget_unmetered`, `budget_tokens` or
    `budget_usd` on stderr) means skip that start and carry on with the tasks in flight.
 4. **Dispatch the executor.** Send a fresh subagent the executor brief below, filled in, and
-   nothing more. Ready tasks run in parallel, up to `max_parallel` (2 by default).
+   nothing more. Ready tasks run in parallel, up to `max_parallel` (2 by default). In a run
+   started with `--agents`, send it as the agent type `software-factory:factory-executor`,
+   which has no tool to dispatch subagents; a repair goes to the same agent type.
 5. **Verify.** On a `DONE` report, `conductor verify <task>`. It re-reads the task's commands
    from the pinned plan envelope and runs them in an isolated clone of the committed worktree
    head. That run is the proof. A test command that exits 0 but whose runner reports that no
@@ -192,6 +199,8 @@ Each step is one command. Read its output lines, not just the exit code.
    `tasks.<task>.verify_runs[].stdout_tail` and `stderr_tail`, then verify again.
 6. **Review.** Dispatch a reviewer with the reviewer brief below, using the `<sha>` from the
    pass line. The reviewer MUST be a fresh subagent, not the executor that wrote the code.
+   In a run started with `--agents`, it is the agent type `software-factory:factory-reviewer`,
+   which has no edit tools.
    Record its answer with
    `conductor review <task> --verdict pass|fail --detail "<one line>" --reviewer <its id>`
    (the id is required under the evidence gate, and the owner's id is refused).
@@ -199,7 +208,8 @@ Each step is one command. Read its output lines, not just the exit code.
    budget, then through verify and review again. The repair has to be a new commit: `verify`
    fails the commit the reviewer rejected.
 7. **Evidence (gated runs only).** When `status` shows `evidence_gate=on`, dispatch a fresh
-   verifier with the verifier brief below on the same `<sha>`, then run
+   verifier with the verifier brief below on the same `<sha>` (in a run started with
+   `--agents`, as the agent type `software-factory:factory-verifier`), then run
    `conductor evidence <task> --verifier <its id>`. `EVIDENCE: <task> pass <sha>` lets the
    task merge. `EVIDENCE: <task> reject <reason>` (exit 3) means: `feature-unmapped` parks
    the task (run verification-skill-forge's maintain mode, then a new run);
