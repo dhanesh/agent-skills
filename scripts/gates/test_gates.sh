@@ -218,6 +218,17 @@ else
   bad "install-factory suite"
 fi
 
+# ── software-factory plugin: manifest, router and agent tool limits ─────────
+# docs/factory/2026-12-16-software-factory-plugin-spec.md, R1 to R7. The suite
+# checks the shipped package and plants one fault per rule in a temp copy.
+SFP="$GATES/../test_plugin_manifest.py"
+if out="$(python3 -I "$SFP" 2>&1)"; then
+  ok "software-factory plugin manifest ($(printf '%s\n' "$out" | sed -n 's/^Ran \([0-9]*\) tests.*/\1/p') tests)"
+else
+  printf '%s\n' "$out" | tail -20 | sed 's/^/  /'
+  bad "software-factory plugin manifest suite"
+fi
+
 # ── ab-validate: the row lifecycle must survive its own merges ──────────────
 # When a delta lands in the baseline its row measures identically in both arms.
 # If that reported UNPROVEN, `make ab-validate` would fail forever the moment

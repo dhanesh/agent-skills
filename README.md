@@ -4,6 +4,87 @@ Personal Agent Skills repository for installation through the open [`skills`](ht
 
 ## Install
 
+### The whole software factory, as one Claude Code plugin
+
+The `software-factory` plugin installs the 17 factory skills together, so no stage is
+missing. It adds one command, `/software-factory:build <request>`, that picks the first
+skill for you, and three agents for the builder, the reviewer and the verifier. When a run
+starts with `conductor init --agents software-factory`, the conductor dispatches each role
+as its agent, so the limits in the agent files apply: the builder cannot dispatch
+subagents, and the reviewer and the verifier cannot edit files.
+
+#### Install the plugin
+
+In a Claude Code session, run:
+
+```text
+/plugin install software-factory --marketplace dhanesh/agent-skills
+```
+
+That one step works on Claude Code 2.1.275 or later. On an older version, do it in two steps:
+
+```text
+/plugin marketplace add dhanesh/agent-skills
+/plugin install software-factory@dhanesh-agent-skills
+```
+
+From a terminal, the same two steps are:
+
+```bash
+claude plugin marketplace add dhanesh/agent-skills
+claude plugin install software-factory@dhanesh-agent-skills
+```
+
+To check the install, run `/plugin` and look for `software-factory` on the Installed tab, or
+type `/software-factory:` and look for `build` in the command list. To get a newer version,
+run `/plugin marketplace update dhanesh-agent-skills`.
+
+If you already installed some factory skills with `npx skills add`, remove those copies
+(`npx skills remove <name>`) so that each skill loads only once.
+
+#### Start the factory: `/software-factory:build`
+
+Give the command what you have. It decides which skill starts the work, tells you which
+skill it picked and why, and then runs that skill.
+
+```text
+/software-factory:build add a CSV export to the payments report
+/software-factory:build review docs/prd/emi-restructure.md
+/software-factory:build I have an idea: let parents split a fee across two cards
+/software-factory:build run the plan in .skill-contract/runs/<run-id>
+/software-factory:build release the merged factory PR
+/software-factory:build what broke in production this week?
+```
+
+| You give it | It starts with |
+|---|---|
+| An idea with no proof of demand | `idea-validation` |
+| A PRD, user stories or a feature brief to review | `requirements-review` |
+| A build request in a repo with no tests or CI | `agent-ready-rails` |
+| A feature to plan, or "write a spec" | `spec-first-planning` |
+| An approved task plan with an autonomy grant | `factory-conductor` |
+| "Run the factory on a schedule" | `factory-pipeline` |
+| A merged change to ship | `release-conductor` |
+| Failures or issues to triage | `ops-intake` |
+| A request to watch production | `incident-watch` |
+| A closed incident to learn from | `bug-autopsy` |
+
+The command skips no human gate. You still answer the planning questions, accept each
+autonomy grant, merge each PR, say yes to each production deploy and approve each spend.
+
+To run the whole factory unattended, start it once and let its timer drive it:
+
+```text
+/software-factory:build run the factory on this repo every 60 minutes
+```
+
+The timer runs on your own machine (launchd on macOS, a systemd user timer or cron on
+Linux), so the machine must be on and you must be logged in.
+
+The spec is [docs/factory/2026-12-16-software-factory-plugin-spec.md](docs/factory/2026-12-16-software-factory-plugin-spec.md).
+
+### One skill at a time
+
 Each skill installs independently. Use the `--skill` flag with the skill's directory name:
 
 ```bash
@@ -209,7 +290,7 @@ Each status is the most conservative of three blinded answers under the status r
 | Support / feedback | `ops-intake` reads support messages, app reviews and feedback-form answers through `feedback-jsonl`, groups them by topic into one counted item each, redacts email addresses and phone numbers, and hands the item you pick to `spec-first-planning` like any other. Limits: [decision] you export the messages and the agent transforms the export; [trust] the agent chooses the topics; [trust] redaction is a safety net, not a guarantee; [decision] nobody replies to a customer through the factory (the agent can draft a reply for you) | covered, with limits |
 | Growth / monetise | `growth-review` checks the metrics you export against warn and breach thresholds you register before the data comes in, reports OK, WARN, BREACH or NO_DATA per metric for the last complete UTC period, keeps judging on the registered thresholds when the plan is edited afterwards (`+stale`), and sends each breach to `ops-intake` through `intake-signals-jsonl`; `growth auto` reviews on its own when the export you registered changed, and `factory-pipeline` runs it each tick. Limits: [decision] you export the data and set the thresholds; [decision] launch and pricing stay manual (the agent never publishes, emails, changes a price or spends); [decision] the money ledger is in `factory-conductor`; [open] no forecasts or statistics | covered, with limits |
 | Knowledge / docs | `feynman-walkthrough`, `okf-site-kit`, `knowledge-gardener`, `starlight-handbook-kit`, `bug-autopsy`; agent memory: `world-model-ledger`, `context-hygiene-kit` | covered |
-| Stage handoffs | skill-contract envelopes carry work from one stage to the next (`idea-brief`, `task-plan`, `intake-item`, `autonomy-grant`, `pipeline-grant`, `run-result`); `factory-pipeline`'s `pipeline tick` moves work through the stages on its own under one pipeline grant (sweep, growth review, idea follow-up, autopick, plan, derive grant, build, release stage, digest), on a timer you install, and writes each human gate that waits to one digest file with the exact command you run next. Limits: [decision] every merge, deploy, rollback, spend, external message, delete, idea experiment and idea decision waits for you; [decision] a plan from an untrusted item runs unattended only when every check command matches your committed allowlist; [trust] the guard against a planner that edits the tick's own tools is a tripwire, not a sandbox | covered, with limits |
+| Stage handoffs | skill-contract envelopes carry work from one stage to the next (`idea-brief`, `task-plan`, `intake-item`, `autonomy-grant`, `pipeline-grant`, `run-result`); `factory-pipeline`'s `pipeline tick` moves work through the stages on its own under one pipeline grant (sweep, growth review, idea follow-up, sync, autopick, plan, derive grant, build, release stage, digest), on a timer you install, and writes each human gate that waits to one digest file with the exact command you run next. Limits: [decision] every merge, deploy, rollback, spend, external message, delete, idea experiment and idea decision waits for you; [decision] a plan from an untrusted item runs unattended only when every check command matches your committed allowlist; [trust] the guard against a planner that edits the tick's own tools is a tripwire, not a sandbox | covered, with limits |
 | Governance | `security-posture-audit`, `base-in-reality`, `agent-ready-rails` (audit), `crafting-self-prompting-loops` (per-loop budget), `factory-conductor` (run token and dollar caps, enforced when the grant opts in, metered from the usage the agent claims from its harness; a project money ledger whose check only refuses a spend over the human's monthly caps and never approves one, so every spend stays the human's decision and recorded spend is a claim). The autonomy grant is the gate policy of skill-contract commandment 10, and six skills check it before they act. A pipeline grant (7 days at most) caps plans per day, open runs and dispatches per day, every grant derived from it names it, and the kill switch revokes them all. Limits: [trust] token and dollar caps are metered from usage that the agent claims; [trust] the pipeline's own state folder, which holds the cap counts, is outside the tamper check | covered, with limits |
 
 ### Recipes that work today
@@ -539,7 +620,7 @@ The design and the gap analysis are in
 | [`requirements-review`](requirements-review/) | Reviews a PRD, user stories or a feature brief for a product manager before engineering starts. Input is a link, pasted text or a local Markdown file. It runs research-grounded sweeps (goals and fit criteria, stakeholders, failure and abuse cases, quality categories, two readings of each unclear sentence, conflicts, scope, TBDs) and a stdlib scanner for vague and loophole words, then writes a review report: findings that quote the input, questions for the stakeholders and scenarios to play back. A checker rejects a report whose quotes are not in the input or that calls the requirements complete. It does not rewrite the requirements. |
 | [`spec-first-planning`](spec-first-planning/) | Fills the plan band: turns a fuzzy feature request into a lint-clean spec of numbered, testable requirements, then derives a task plan where every task names the check that proves it done — with a total requirement↔task coverage map, optional `[tier: ...]` and `[contract: ...]` hints that set the proof each feature clause needs, and an `## Ontology` section that names each concept with two or more kinds and checks that requirements cover every variant (terms can be imported from `docs/ontology.md` with `USE`), before handoff to an implementer or a `crafting-self-prompting-loops` loop. |
 | [`factory-conductor`](factory-conductor/) | Runs an approved task plan unattended, from its first task to an open PR, inside a user-approved autonomy grant. The session dispatches a fresh executor per task and a fresh reviewer per finished task; a stdlib state tool schedules waves from `depends_on`, re-runs each task's own verify commands as the proof, merges only what passed both into one run branch, enforces wall-clock, dispatch, repair and parallel budgets (token and dollar caps only when the grant opts in, from the usage the agent reports), parks what fails, and ends with a `run-result/v1` envelope, a pushed branch and a PR. An optional evidence gate holds each merge for SHA-bound runtime evidence from a verifier other than the writer and, in a tiered plan, for a proof at the plan's tier for each contract clause. Merging the PR stays with the human. A separate money ledger refuses a proposed spend that would break the human's monthly budget; it never approves one. |
-| [`factory-pipeline`](factory-pipeline/) | The scheduled driver of the factory: one `pipeline tick` runs sweep, incident probe, growth review, idea follow-up, autopick, plan, derive grant, build, release stage and digest in order, and prints one `STAGE:` line per stage. Before any stage, the tick checks the standing pipeline grant with spec-first-planning's checker: with no live grant (none, revoked, expired, stale or tracked by git) it runs no stage, prints `STOP: no-grant` and exits 2. Only one tick runs at a time: a tick that finds the repo's pipeline lock held changes nothing, prints `STOP: locked` and exits 3. Before each stage that would start a plan or run, the tick checks the grant's caps (plans per day, open runs, dispatches per day): at a cap, or when it cannot count, it prints `STOP: cap <name>`, records why and starts no new plan (a grant derived before the stop still reaches build, which checks only the dispatch cap). Sweep, growth review and autopick call ops-intake and growth-review today. Incident probe runs incident-watch's `incident probe` once when `.release/recipe.json` exists (it runs only the recipe's read-only probes, never a rollback or a deploy), and imports an opened incident into ops-intake in the same tick. The plan stage starts the owner's planner (the grant's `planner` argv, never a command from the queue) on a git-ignored spec skeleton, with a prompt that also asks for an `## Ontology` section, and hands the plan on only when `spec_lint.py --unattended` and `spec_to_tasks.py --allowlist` pass; any other plan waits for the owner's read. Derive grant calls spec-first-planning for each plan handed on. Build starts one factory-conductor run per tick (`conductor init`) for the oldest derived grant that no run names, only while no other run in the repo is unfinished, with the evidence gate on when the plan names the repo's verify skill. Release stage runs release-conductor's `release stage` once per release, only after the owner merged the release PR and while the owner's release grant covers it; until then the release waits for the owner. Idea follow-up runs idea-validation's read-only `ideas list` and `ideas status`: it lists each idea with an assumption due within 3 days or expired, with `ideas status <slug>` as the owner's next command, and hands each `go` idea-brief envelope with no plan yet to the plan stage once; it never records, decides or hands off an idea. `pipeline schedule install --every <15-1440>` puts the tick on a timer with factory-conductor's timer module (launchd, systemd or cron on the owner's machine), only under a live pipeline grant; another interval exits 2 and installs nothing, and `schedule status` and `schedule uninstall` show and remove it. The digest stage writes `.skill-contract/pipeline/digest.md`, which lists each human gate that waits (a pull request to merge, a release grant, a production deploy, a rollback, a plan to read, an idea decision, a tamper or a cap stop) with the command the owner runs next; it runs none of them. Design: `docs/factory/2026-11-04-autonomous-factory-spec.md`. |
+| [`factory-pipeline`](factory-pipeline/) | The scheduled driver of the factory: one `pipeline tick` runs sweep, incident probe, growth review, idea follow-up, sync, autopick, plan, derive grant, build, release stage and digest in order, and prints one `STAGE:` line per stage. Before any stage, the tick checks the standing pipeline grant with spec-first-planning's checker: with no live grant (none, revoked, expired, stale or tracked by git) it runs no stage, prints `STOP: no-grant` and exits 2. Only one tick runs at a time: a tick that finds the repo's pipeline lock held changes nothing, prints `STOP: locked` and exits 3. Before each stage that would start a plan or run, the tick checks the grant's caps (plans per day, open runs, dispatches per day): at a cap, or when it cannot count, it prints `STOP: cap <name>`, records why and starts no new plan (a grant derived before the stop still reaches build, which checks only the dispatch cap). Sweep, growth review and autopick call ops-intake and growth-review today. Incident probe runs incident-watch's `incident probe` once when `.release/recipe.json` exists (it runs only the recipe's read-only probes, never a rollback or a deploy), and imports an opened incident into ops-intake in the same tick. The plan stage starts the owner's planner (the grant's `planner` argv, never a command from the queue) on a git-ignored spec skeleton, with a prompt that also asks for an `## Ontology` section, and hands the plan on only when `spec_lint.py --unattended` and `spec_to_tasks.py --allowlist` pass; any other plan waits for the owner's read. Derive grant calls spec-first-planning for each plan handed on. Build starts one factory-conductor run per tick (`conductor init`) for the oldest derived grant that no run names, only while no other run in the repo is unfinished, with the evidence gate on when the plan names the repo's verify skill. Release stage runs release-conductor's `release stage` once per release, only after the owner merged the release PR and while the owner's release grant covers it; until then the release waits for the owner. Idea follow-up runs idea-validation's read-only `ideas list` and `ideas status`: it lists each idea with an assumption due within 3 days or expired, with `ideas status <slug>` as the owner's next command, and hands each `go` idea-brief envelope with no plan yet to the plan stage once; it never records, decides or hands off an idea. `pipeline schedule install --every <15-1440>` puts the tick on a timer with factory-conductor's timer module (launchd, systemd or cron on the owner's machine), only under a live pipeline grant; another interval exits 2 and installs nothing, and `schedule status` and `schedule uninstall` show and remove it. The digest stage writes `.skill-contract/pipeline/digest.md`, which lists each human gate that waits (a pull request to merge, a release grant, a production deploy, a rollback, a plan to read, an idea decision, a tamper or a cap stop) with the command the owner runs next; it runs none of them. Design: `docs/factory/2026-11-04-autonomous-factory-spec.md`. |
 | [`idea-validation`](idea-validation/) | Tests a product idea before it is planned. You and the agent write a validation brief whose riskiest assumptions each carry a test, a metric, pass and kill thresholds and a deadline; a stdlib tool that runs no command and opens no socket lints it, registers it before any result, records the results you report, computes GO/KILL/STALLED/PENDING (desk research alone never passes a critical assumption), flags a critical assumption dropped after registration, and after your `go` writes an `idea-brief/v1` envelope that `spec-first-planning` turns into a spec. You run every experiment. |
 | [`incident-watch`](incident-watch/) | It finds and triages live incidents. `incident probe` ships: it loads the release recipe with `release-conductor`'s own loader, runs only the recipe's read-only `health`, `version_probe` and `prod_smoke` commands (argv lists, no shell, a timeout each), records each result in a git-ignored state directory and counts consecutive failed probes. It refuses any other command with exit 2 and runs nothing. After 2 or more consecutive failed probes, it opens one incident record with the probe output, the last release record and the recent CI runs, and writes one `incident` signal that `ops-intake` imports. The record shows the recipe's rollback command word for word and the `release-conductor` command that asks the owner. `incident close --by <name>` closes the record as a human step (it refuses an agent name) and hands it to `bug-autopsy`. It never runs a rollback or deploy: the owner fixes the problem through `release-conductor`. Design: `docs/factory/2026-11-04-autonomous-factory-spec.md`. |
 | [`growth-review`](growth-review/) | Checks product metrics against thresholds you register before the data comes in. You write a metrics plan (metric, direction, period, warn, breach); a stdlib tool that runs no command, opens no socket and calls no model imports the data you export, reports OK/WARN/BREACH/NO_DATA for each metric's last complete UTC period, keeps judging on the registered thresholds when the plan is edited later (`+stale`, exit 3), prints `CORRECTED:` when a fix moves a period out of breach, and turns each breach into an `intake-signals-jsonl` line for `ops-intake`. It never publishes, emails, changes a price or spends. |

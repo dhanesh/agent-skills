@@ -6,7 +6,7 @@ Prints one `CHECK: <name> — PASS|FAIL` line per check and a final
 `EVAL_RESULT: PASS (n/n checks)` line; exits 0 iff every check passed.
 
 The promise of `pipeline tick` (R12): in a repo with the sibling skills installed, one
-tick prints a `STAGE:` line for each of the ten stages, in order, and exits 0. Every
+tick prints a `STAGE:` line for each of the eleven stages, in order, and exits 0. Every
 stage is built (a stage that is not would say `pending-R<n>`, never `ok`), and a missing skill says
 `unavailable` instead of crashing the tick. The promise of R13: with no live pipeline
 grant (none, or revoked), the tick runs no stage, prints `STOP: no-grant`, and exits 2.
@@ -53,7 +53,7 @@ import pipeline_testkit as K  # noqa: E402
 
 TOOL = os.path.join(SKILL, "assets", "pipeline.py")
 STALE = "no command ships yet"
-ORDER = ["sweep", "incident-probe", "growth-review", "idea-follow-up", "autopick", "plan",
+ORDER = ["sweep", "incident-probe", "growth-review", "idea-follow-up", "sync", "autopick", "plan",
          "derive-grant", "build", "release-stage", "digest"]
 PENDING = {}  # every stage ships; a stage that is not built says pending-R<n>
 DIGEST = ".skill-contract/pipeline/digest.md"
@@ -449,9 +449,10 @@ def main():
             check("grader rejects negative fixture %s" % label,
                   any(want in e for e in bad), "; ".join(bad)[:100])
         calls = [(c["skill"], c["key"]) for c in K.calls(sk) if c["key"] != "pipeline-caps"]
-        check("tick called sweep, growth auto, intake import, autopick in order",
+        check("tick called sweep, growth auto, intake import, sync, autopick in order",
               calls == [("ops-intake", "sweep"), ("growth-review", "auto"),
-                        ("ops-intake", "import"), ("ops-intake", "autopick")], str(calls))
+                        ("ops-intake", "import"), ("ops-intake", "sync"),
+                        ("ops-intake", "autopick")], str(calls))
         imp = [c for c in K.calls(sk) if c["key"] == "import"]
         check("growth stdout reached intake import unchanged",
               bool(imp) and imp[0]["stdin"] == K.SIGNAL + "\n")
@@ -553,6 +554,7 @@ def main():
         capped = "\n".join(
             ["STAGE: sweep ok", "STAGE: incident-probe skip no-recipe",
              "STAGE: growth-review ok", "STAGE: idea-follow-up idle",
+             "STAGE: sync ok next=0",
              "STOP: cap max_open_runs count=1 limit=1 stage=autopick"]
             + ["STAGE: %s skipped cap=max_open_runs" % s for s in GATED]
             + ["STAGE: build idle grants=0", "STAGE: release-stage idle",
