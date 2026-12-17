@@ -401,7 +401,7 @@ SINCE_R17 = "63756b6"  # R17 tool checks (owner decision 2026-12-13 23:00 IST): 
 # that makes write_grant.py refuse an agent: name in any case or spacing (c17).
 SINCE_PLANNED_NOTE = "4cd7502"  # planned-code advice (owner decision 2026-12-14 11:26 IST):
 # the commit whose NOTE stops advising a [checked:] that holds only after the merge.
-SINCE_R16_WRITES = "c1d76e4"  # R16 point 2 (owner go-ahead 2026-12-17): the commit
+SINCE_R16_WRITES = "a808f68"  # R16 point 2 (owner go-ahead 2026-12-17): the commit
 # that adds forge.py write/replace and makes .skill-contract/ ignore itself.
 
 
