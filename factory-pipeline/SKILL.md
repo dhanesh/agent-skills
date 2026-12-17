@@ -398,7 +398,11 @@ more is a whole number of hours that divides 24 (60, 120, 180, 240, 360, 480, 72
 1440); another one gives `SCHEDULE: failed` and keeps the timer that was there. The timer
 id is `pipeline-<12 hex>` from the repo's real path, so one repo has one timer and it never
 clashes with a conductor run's re-entry timer. The timer runs the absolute interpreter and
-the absolute `pipeline.py` as an argv list with no shell.
+the absolute `pipeline.py` as an argv list with no shell. When `pipeline.py` runs from a versioned
+plugin folder (`plugins/cache/<marketplace>/<plugin>/<version>/`), the timer names no
+version: it runs a launcher that takes the newest installed version of the same plugin at
+each run and prints `LAUNCH: <version>`, so a plugin update neither breaks nor freezes the
+timer (phase 2 R7).
 
 A timer's own PATH is minimal (launchd: `/usr/bin:/bin:/usr/sbin:/sbin`, cron:
 `/usr/bin:/bin`). The tick finds Python by its absolute path, but the checker calls git

@@ -5475,12 +5475,45 @@ def _start_agent(root, d, st, block, n, old_lease):
     return 0
 
 
+# Phase 2 R7 (docs/factory/2026-12-16-software-factory-phase2-spec.md): a timer must not
+# pin a plugin version. A plugin install lives at <...>/plugins/cache/<marketplace>/
+# <plugin>/<version>/, and an update installs a new version folder and can remove the old
+# one, so a timer whose argv names the version folder breaks or keeps the old code. When
+# this file runs from such a folder, the timer runs a launcher instead: `python -I -c
+# TIMER_LAUNCH <plugin folder> <path inside it> <args>`. Each run it takes the newest installed
+# version that holds the same file (numeric order, so 0.10.0 is newer than 0.9.0), prints
+# `LAUNCH: <version>` and execs it; with none it exits non-zero with a STOP line. Outside a
+# plugin install (a repo checkout or an `npx skills` copy) the argv is direct, as before.
+# The launcher text has no %, quote-free shell words and no newline, so a crontab line, a
+# systemd ExecStart and a launchd plist all carry it unchanged.
+TIMER_PLUGIN_CACHE = re.compile(r"^(?P<base>.+[/\\]plugins[/\\]cache[/\\][^/\\]+[/\\][^/\\]+)"
+                          r"[/\\](?P<ver>[^/\\]+)[/\\](?P<rel>.+)$")
+TIMER_LAUNCH = ("import os,sys;b,r=sys.argv[1],sys.argv[2];"
+          "c=[d for d in (os.listdir(b) if os.path.isdir(b) else []) "
+          "if os.path.isfile(os.path.join(b,d,r))];"
+          "k=lambda v:[int(x) if x.isdigit() else -1 for x in v.split('.')];"
+          "c or sys.exit('STOP: launcher found no installed version of '+r+' under '+b);"
+          "v=max(c,key=k);print('LAUNCH: '+v,flush=True);"
+          "os.execv(sys.executable,[sys.executable,os.path.join(b,v,r)]+sys.argv[3:])")
+
+
+def launch_argv(script, rest):
+    """The argv a timer runs for `script` with `rest`: direct, or through TIMER_LAUNCH when
+    `script` sits in a versioned plugin folder (R7)."""
+    script = os.path.abspath(script)
+    m = TIMER_PLUGIN_CACHE.match(script)
+    if m is None:
+        return [os.path.abspath(sys.executable), script] + list(rest)
+    return [os.path.abspath(sys.executable), "-I", "-c", TIMER_LAUNCH, m.group("base"),
+            m.group("rel")] + list(rest)
+
+
 def watch_argv(root, run_id):
-    """The absolute argv a timer runs: this interpreter, this conductor.py, watch, for
-    run_id. A timer runs with no working directory to rely on, so every path in this
-    argv is absolute; --run lets a superseded run's timer remove itself."""
-    return [sys.executable, os.path.abspath(__file__), "watch", "--root",
-            os.path.abspath(root), "--run", run_id]
+    """The absolute argv a timer runs: this interpreter, this conductor.py (or the R7
+    launcher when it runs from a versioned plugin folder), watch, for run_id. A timer runs
+    with no working directory to rely on, so every path in this argv is absolute; --run
+    lets a superseded run's timer remove itself."""
+    return launch_argv(__file__, ["watch", "--root", os.path.abspath(root), "--run", run_id])
 
 
 def cmd_reentry(args):

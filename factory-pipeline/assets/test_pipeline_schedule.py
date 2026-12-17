@@ -245,5 +245,85 @@ class TestNoRealTimer(unittest.TestCase):
             shutil.rmtree(fx.tmp, True)
 
 
+
+M = P
+
+
+def load_timer_module():
+    """factory-conductor's reentry_timer.py beside this skill, which `pipeline schedule`
+    loads to install the timer."""
+    import importlib.util
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__)))), "factory-conductor", "assets", "reentry_timer.py")
+    spec = importlib.util.spec_from_file_location("reentry_timer_r7", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class VersionFreeLauncher(unittest.TestCase):
+    """Phase 2 R7: a timer installed from a versioned plugin folder names no version, runs
+    the newest installed version, and stops loudly when none is left."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="launcher-")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.base = os.path.join(self.tmp, "home", ".claude", "plugins", "cache", "mkt",
+                                 "software-factory")
+        self.rel = os.path.join("skill", "assets", "tool.py")
+
+    def version(self, v):
+        p = os.path.join(self.base, v, self.rel)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w", encoding="utf-8") as f:
+            f.write("import sys; print('RAN %s ' + ' '.join(sys.argv[1:]))\n" % v)
+        return p
+
+    def run_argv(self, argv):
+        return subprocess.run(argv, capture_output=True, text=True, timeout=60,
+                              stdin=subprocess.DEVNULL)
+
+    def test_direct_outside_a_plugin_install(self):
+        argv = M.launch_argv("/repo/skill/assets/tool.py", ["go"])
+        self.assertEqual(argv[1:], ["/repo/skill/assets/tool.py", "go"])
+
+    def test_argv_names_no_version_and_runs_the_newest(self):
+        old = self.version("0.9.0")
+        self.version("0.10.0")
+        argv = M.launch_argv(old, ["go", "--run", "x"])
+        self.assertFalse([a for a in argv if "0.9.0" in a or "0.10.0" in a], argv)
+        cp = self.run_argv(argv)
+        self.assertEqual(cp.returncode, 0, cp.stderr)
+        self.assertEqual(cp.stdout.splitlines(), ["LAUNCH: 0.10.0", "RAN 0.10.0 go --run x"])
+
+    def test_old_version_removed_after_install_still_runs(self):
+        old = self.version("0.1.0")
+        argv = M.launch_argv(old, ["go"])
+        self.version("0.2.0")
+        shutil.rmtree(os.path.join(self.base, "0.1.0"))
+        cp = self.run_argv(argv)
+        self.assertEqual(cp.stdout.splitlines()[-1], "RAN 0.2.0 go")
+
+    def test_no_version_left_stops_loudly(self):
+        old = self.version("0.1.0")
+        argv = M.launch_argv(old, ["go"])
+        shutil.rmtree(self.base)
+        cp = self.run_argv(argv)
+        self.assertNotEqual(cp.returncode, 0)
+        self.assertIn("STOP: launcher found no installed version of", cp.stderr)
+
+    def test_every_timer_kind_carries_the_launcher(self):
+        T = load_timer_module()
+        argv = M.launch_argv(self.version("0.1.0"), ["go"])
+        for kind in ("launchd", "systemd", "cron"):
+            with self.subTest(kind=kind):
+                out = T.render(kind, "r16-launch-test", argv, 30, path="/usr/bin:/bin")
+                text = repr(out)
+                self.assertIn("LAUNCH: ", text)
+                self.assertNotIn("0.1.0", text)
+        self.assertNotIn("%", M.TIMER_LAUNCH)
+        self.assertNotIn("\n", M.TIMER_LAUNCH)
+
+
 if __name__ == "__main__":
     unittest.main()

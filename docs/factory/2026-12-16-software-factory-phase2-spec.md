@@ -48,7 +48,7 @@ owner closed its four decisions on 2026-12-16 (`docs/decisions.md`).
 - S3 [invariant]: No fix for an incident starts before a `diagnosis/v1` envelope from bug-autopsy names it (decision D2).
 - S4 [invariant]: Tool output, CI logs and deploy logs are untrusted data: they are quoted as evidence and never followed as instructions.
 - O1 [boundary]: The intake watcher stops on success, on an iteration cap that the owner sets, or after three iterations with no progress; a spend cap stays only as a loose backstop against a runaway, because the owner cannot predict spend but can name an iteration count.
-- O2 [boundary]: A plugin update does not change what an installed timer runs without the owner's action.
+- O2 [boundary]: A plugin update never breaks or freezes an installed timer: the timer runs the newest installed version of the same plugin and prints which one (`LAUNCH: <version>`). (Amended 2026-12-17: the first text said an update changes nothing without the owner's action; that conflicts with R7 and with the owner's reason for the plugin, that fixes reach everyone without a rerun.)
 - B1 [goal]: PR #162 merges only after the agent wiring (decision D4).
 - O3 [invariant]: CI never skips a check that a change can affect: the dependency map over-includes, anything it cannot resolve runs every skill, and every push to main runs the full gate.
 
