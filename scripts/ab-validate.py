@@ -401,6 +401,8 @@ SINCE_R17 = "63756b6"  # R17 tool checks (owner decision 2026-12-13 23:00 IST): 
 # that makes write_grant.py refuse an agent: name in any case or spacing (c17).
 SINCE_PLANNED_NOTE = "4cd7502"  # planned-code advice (owner decision 2026-12-14 11:26 IST):
 # the commit whose NOTE stops advising a [checked:] that holds only after the merge.
+SINCE_R16_WRITES = "c1d76e4"  # R16 point 2 (owner go-ahead 2026-12-17): the commit
+# that adds forge.py write/replace and makes .skill-contract/ ignore itself.
 
 
 def _git_out(*args):
@@ -564,6 +566,7 @@ CHECK_LABELS = {
     "check_conductor_handoff": ("scripts (bench)", "spec-first-planning"),
     "check_requirements_review": ("requirements-review",),
     "check_workflow_file": ("spec-first-planning",),
+    "check_r16_writes": ("verification-skill-forge", "factory-conductor"),
 }
 
 _CURRENT_CHECK = [None]   # the check function whose rows row() is recording
@@ -14725,6 +14728,82 @@ def _wf_gate_skip_refused(tree):
         shutil.rmtree(root, ignore_errors=True)
 
 
+
+_R16_FORGE = r"""
+import os, shutil, subprocess, sys, tempfile
+tree = sys.argv[1]
+forge = os.path.join(tree, "verification-skill-forge", "assets", "forge.py")
+fixture = os.path.join(tree, "verification-skill-forge", "eval", "fixtures", "notes-app")
+tmp = tempfile.mkdtemp()
+try:
+    root = os.path.join(tmp, "app")
+    shutil.copytree(fixture, root)
+    env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t",
+               GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+    for argv in (["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-qm", "x"],
+                 ["worktree", "add", "-q", os.path.join(tmp, "wt"), "-b", "t1"]):
+        subprocess.run(["git", "-C", root] + argv, check=True, capture_output=True, env=env)
+    vd = os.path.join(tmp, "wt", ".claude", "skills", "verify-notes")
+    feat = os.path.join(vd, "features", "notes-create.md")
+    r = subprocess.run([sys.executable, forge, "replace", vd, "features/notes-create.md",
+                        "--old", "## Gotchas", "--new", "## Gotchas\n\nR16 probe.\n"],
+                       capture_output=True, text=True)
+    changed = "R16 probe." in open(feat, encoding="utf-8").read()
+    print("rc=%d changed=%s" % (r.returncode, changed))
+finally:
+    shutil.rmtree(tmp, ignore_errors=True)
+"""
+
+_R16_IGNORE = r"""
+import os, subprocess, sys
+sys.path.insert(0, os.path.join(sys.argv[1], "factory-conductor", "assets"))
+from conductor_testkit import new_run, payload, repo
+root = repo()
+open(os.path.join(root, ".git", "info", "exclude"), "w").close()
+new_run(root, payload({"T1": ([], [{"text": "t", "command": ["true"]}])}))
+out = subprocess.run(["git", "-C", root, "status", "--porcelain", "-uall"],
+                     capture_output=True, text=True, check=True).stdout
+print(sum(1 for ln in out.splitlines() if ".skill-contract/" in ln))
+"""
+
+
+def _r16_run(tree, code):
+    r = subprocess.run([sys.executable, "-c", code, tree], capture_output=True, text=True,
+                       timeout=120)
+    return r.stdout.strip().splitlines()[-1] if r.returncode == 0 and r.stdout.strip() \
+        else "error: %s" % (r.stderr.strip().splitlines() or ["?"])[-1][:80]
+
+
+def check_r16_writes(old, new):
+    """Bench run R16 (2026-12-16): Claude Code refused every Edit/Write of a verify
+    skill's feature map (a .claude/ path) and a redirect into .git/info/exclude, because
+    an unattended session has nobody to approve. The fix gives each write a script."""
+    a, b = _r16_run(old, _R16_FORGE), _r16_run(new, _R16_FORGE)
+    row("verification-skill-forge",
+        "a task worktree's feature map changes from the shell, with no Edit tool",
+        a, b, b == "rc=0 changed=True" and a != b,
+        "forge.py replace in a git worktree of the notes fixture; the baseline has no "
+        "replace command (argparse exit 2)", since=SINCE_R16_WRITES)
+    a, b = _r16_run(old, _R16_IGNORE), _r16_run(new, _R16_IGNORE)
+    row("factory-conductor",
+        ".skill-contract/ paths in git status after a run starts (lower=better)",
+        a, b, b == "0" and a.isdigit() and int(a) > 0,
+        "a run state over a real plan and grant, with .git/info/exclude emptied; the "
+        "baseline shows the envelopes as untracked, which is what sent R16's agent to "
+        ".git/info/exclude", since=SINCE_R16_WRITES)
+
+    def brief(tree):
+        path = os.path.join(tree, "factory-conductor", "SKILL.md")
+        t = " ".join(open(path, encoding="utf-8").read().split()) \
+            if os.path.isfile(path) else ""
+        return ("on a file under a `.claude/` or `.git/` folder" in t
+                and "`forge.py write` or `forge.py replace`" in t)
+    a, b = brief(old), brief(new)
+    row("factory-conductor",
+        "the executor brief forbids Edit/Write under .claude/ and .git/ and names forge",
+        a, b, b and not a, "text check of the brief template; whether a model obeys it "
+        "needs a bench rerun", since=SINCE_R16_WRITES)
+
 def check_workflow_file(old, new):
     a, b = _wf_gate_skip_refused(old), _wf_gate_skip_refused(new)
     row("spec-first-planning",
@@ -15075,6 +15154,7 @@ def _run(base, explicit, report_dir, only):
         check_conductor_handoff(old, REPO)
         check_requirements_review(old, REPO)
         check_workflow_file(old, REPO)
+        check_r16_writes(old, REPO)
         if report_dir:
             # The evals need the baseline tree, so they run before it is removed.
             import ab_report

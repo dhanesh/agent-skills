@@ -87,8 +87,8 @@ shell:
 
 Both print `WRITTEN: <path>`. For a feature file they also print its lint findings and
 `FEATURE_LINT: PASS` or `FEATURE_LINT: FAIL (<n>)`; fix those and write again. Both exit 2,
-and change nothing, for a path outside the verify skill and for
-`scripts/verify_evidence.py`, which `forge vendor` owns. Steps 3, 4 and 7 below and
+and change nothing, for a path outside the verify skill and for the vendored recorder
+(`verify_evidence.py` in the verify skill's scripts folder), which `forge vendor` owns. Steps 3, 4 and 7 below and
 every fix in **Maintain** use them.
 
 ## Forge
