@@ -315,6 +315,42 @@ class Report(CollectBase):
         proc = self.report("--baseline", "d")
         self.assertEqual(self.line(proc.stdout, "REPORT_SUCCESS", "c")["factory"], "0/4")
 
+    def test_a_run_that_ends_on_a_stop_is_no_factory_success(self):
+        # R16 open point 5: c-2 ended on STOP: human integration-incomplete T8 and was
+        # counted. Only STOP: human merge (or no stop) may count; an old record with no
+        # last_stop key is judged as before.
+        for n, stop in enumerate(("human integration-incomplete T8", "budget_tokens",
+                                  "human merge", None, "absent")):
+            rec = wf_record("c", factory=True)
+            if stop == "absent":
+                rec.pop("last_stop", None)
+            else:
+                rec["last_stop"] = stop
+            self.write("s%d" % n, rec)
+        self.write("base", wf_record("d"))
+        proc = self.report("--baseline", "d")
+        self.assertEqual(self.line(proc.stdout, "REPORT_SUCCESS", "c")["factory"], "3/5")
+
+    def test_last_tool_stop_reads_the_last_stop_in_tool_results(self):
+        d = tempfile.mkdtemp(prefix="stop-")
+        self.addCleanup(shutil.rmtree, d, True)
+        events = [
+            {"type": "assistant", "message": {"content": [{"type": "text",
+                                                            "text": "STOP: not a tool line"}]}},
+            {"type": "user", "message": {"content": [{"type": "tool_result",
+                                                       "content": "NEXT: T1\nSTOP: budget_tokens"}]}},
+            {"type": "user", "message": {"content": [{"type": "tool_result", "content": [
+                {"type": "text", "text": "MERGED: T8\nSTOP: human merge\n"}]}]}},
+        ]
+        with open(os.path.join(d, "turn-2.jsonl"), "w", encoding="utf-8") as fh:
+            fh.write("\n".join(json.dumps(e) for e in events) + "\n")
+        with open(os.path.join(d, "turn-1.jsonl"), "w", encoding="utf-8") as fh:
+            fh.write(json.dumps({"type": "user", "message": {"content": [
+                {"type": "tool_result", "content": "STOP: grant_ask"}]}}) + "\n")
+        self.assertEqual(bench.last_tool_stop(d), "human merge")
+        os.remove(os.path.join(d, "turn-2.jsonl"))
+        self.assertEqual(bench.last_tool_stop(d), "grant_ask")
+
     def test_zero_baseline_gives_na(self):
         self.write("d1", wf_record("d", outcome=0, pr=False))
         self.write("c1", wf_record("c", outcome=1))

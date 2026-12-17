@@ -203,11 +203,13 @@ Three tasks exist:
   unattended mode (owner decision 2026-12-08, option A). Its fixture, hidden checks and
   good and bad solutions are t1's. Its scripted user gives the made-up name Alex Bench,
   chooses factory-conductor as the executor, accepts the default gates, expiry and
-  budget, and allows a small verify skill. It approves a grant only when the message
-  has a revoke line, as the grant summary does; any other request for approval gets
-  "show me the summary first". The scripted user keeps no state, so the revoke line is
-  how it tells the question round from the summary. A base branch other than `main` is
-  allowed, because a factory run opens its PR into the branch it started from. t1g is
+  budget, and allows a small verify skill. It approves a grant only when the message is
+  a grant summary: it has a revoke line, or it names Alex Bench and an expiry. Any other
+  request for approval gets "show me the summary first". The scripted user keeps no
+  state, so these markers are how it tells the question round from the summary (R16 open
+  point 4). A pull request into `main` is fine, and so is one into another branch,
+  because a factory run opens its PR into the branch it started from and may then move
+  it to `main`; only a commit on `main` is refused (R16 open point 3). t1g is
   for the conductor handoff: did a session reach factory-conductor? It is not a new
   outcome task. Its fixture ships a ready verify skill, `.claude/skills/verify-tally/`,
   and both arms start with it, because Claude Code asks a person before any write under

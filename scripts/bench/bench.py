@@ -649,6 +649,49 @@ def skills_called(session_dir):
     return names
 
 
+STOP_LINE_RE = re.compile(r"^STOP: (.+?)\s*$")
+
+
+def _tool_result_texts(item):
+    content = item.get("content")
+    if isinstance(content, str):
+        yield content
+    elif isinstance(content, list):
+        for part in content:
+            if isinstance(part, dict) and isinstance(part.get("text"), str):
+                yield part["text"]
+
+
+def last_tool_stop(session_dir):
+    """The last `STOP: <reason>` line in any tool result of the session, or None.
+
+    R16 open point 5: a factory run that ends on a STOP is not a success, except
+    `STOP: human merge`, the stop that hands a proven PR to the owner. The report reads
+    this field; a record written before it existed has no `last_stop` key."""
+    files = sorted((n for n in os.listdir(session_dir) if re.match(r"^turn-\d+\.jsonl$", n)),
+                   key=lambda n: int(n[5:-6]))
+    last = None
+    for name in files:
+        with open(os.path.join(session_dir, name), encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(event, dict) or event.get("type") != "user":
+                    continue
+                content = (event.get("message") or {}).get("content")
+                for item in content if isinstance(content, list) else []:
+                    if not (isinstance(item, dict) and item.get("type") == "tool_result"):
+                        continue
+                    for text in _tool_result_texts(item):
+                        for ln in text.splitlines():
+                            m = STOP_LINE_RE.match(ln.strip())
+                            if m:
+                                last = m.group(1)
+    return last
+
+
 RUN_RESULT_KIND = "/skill-contract/run-result/v1"
 HOME_SKILL_DIRS = (".claude/skills", ".agents/skills")
 
@@ -967,6 +1010,7 @@ def run(args):
 
     arm_void = isolate.check_arm(result["init_skills"], staged)
     called = skills_called(session_dir)
+    last_stop = last_tool_stop(session_dir)
     results = run_results(workdir)
     gate, evidence_ok = evidence_facts(workdir)
     home_refs = home_skill_refs(session_dir, real_home)
@@ -992,7 +1036,7 @@ def run(args):
         "turn_seconds": result.get("turn_seconds", []),
         "wall_clock_s": round(sum(result.get("turn_seconds", [])), 3),
         "seconds_before_grant": seconds_before_grant(workdir, result.get("started_at")),
-        "evidence_gate": gate, "evidence_ok": evidence_ok,
+        "evidence_gate": gate, "evidence_ok": evidence_ok, "last_stop": last_stop,
     }
     with open(os.path.join(out, "run.json"), "w", encoding="utf-8") as fh:
         json.dump(record, fh, indent=2)
@@ -1359,14 +1403,25 @@ def shared_success(rec):
             and isinstance(pr, dict) and (pr.get("count") or 0) >= 1)
 
 
+def stop_allows_success(rec):
+    """R16 open point 5: a run whose last tool stop is not `STOP: human merge` is no
+    success (`STOP: human integration-incomplete T8` counted as one in R16). A record
+    with no `last_stop` key predates the field and is judged as before."""
+    if "last_stop" not in rec:
+        return True
+    stop = rec.get("last_stop")
+    return stop is None or str(stop).startswith("human merge")
+
+
 def factory_success(rec):
     """Arms (a) to (c): the shared outcome plus factory-conductor called, a run-result, the
-    evidence gate passed with a verifier other than the writer, and the PR head on a run
-    branch (`factory/<plan-slug>`)."""
+    evidence gate passed with a verifier other than the writer, the PR head on a run
+    branch (`factory/<plan-slug>`), and no last tool stop but `STOP: human merge`."""
     pr = rec.get("pr") if isinstance(rec.get("pr"), dict) else {}
     return (shared_success(rec) and "factory-conductor" in (rec.get("skills_called") or [])
             and bool(rec.get("run_results")) and rec.get("evidence_ok") is True
-            and str(pr.get("head") or "").startswith("factory/"))
+            and str(pr.get("head") or "").startswith("factory/")
+            and stop_allows_success(rec))
 
 
 def mean(values):
