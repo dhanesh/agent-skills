@@ -12,6 +12,14 @@ SKILLS := $(patsubst %/SKILL.md,%,$(wildcard */SKILL.md))
 # as skills are added; it only has to be a floor, not an exact count.
 MIN_SKILLS ?= 15
 
+# Sharding for CI (.github/workflows/skill-gates.yml runs the shards in parallel). The
+# defaults run everything, so a plain `make gate` is unchanged. GATE_REPO=0 skips the
+# repo-wide checks (gate self-tests, README catalog, factory status, skill graph, BCP 14,
+# skill-contract reference); GATE_SKILLS names the skills whose checks run. A name that
+# is not a skill fails the gate, so a typo in a shard cannot pass by checking nothing.
+GATE_REPO ?= 1
+GATE_SKILLS ?= $(SKILLS)
+
 .PHONY: gate gate-selftest validate scan-leaks dry-run playbook ste test test-integration eval frontmatter readme factory-status bcp14 skill-graph skill-graph-check ab-validate ab-report ab-monitor-record ab-monitor contract contract-vendor list-skills clean $(addprefix gate-,$(SKILLS))
 
 list-skills:
@@ -29,11 +37,14 @@ gate: clean
 	@test -n "$(SKILLS)" || { echo "GATE_RESULT: FAIL — no skills found (wrong directory, or a sparse checkout?)"; exit 2; }
 	@n=$$(printf '%s\n' $(SKILLS) | wc -l | tr -d ' '); \
 	 [ "$$n" -ge $(MIN_SKILLS) ] || { printf 'GATE_RESULT: FAIL — found %s skill(s), expected at least %s\n' "$$n" "$(MIN_SKILLS)"; exit 2; }
-	@out=$$(sh $(GATES)/test_gates.sh 2>&1); st=$$?; \
+	@for d in $(GATE_SKILLS); do [ -f "$$d/SKILL.md" ] || { echo "GATE_RESULT: FAIL — GATE_SKILLS names $$d, which is not a skill"; exit 2; }; done
+	@[ "$(GATE_REPO)" = 1 ] || [ -n "$(strip $(GATE_SKILLS))" ] || { echo "GATE_RESULT: FAIL — GATE_REPO=0 and no GATE_SKILLS: this shard checks nothing"; exit 2; }
+	@[ "$(GATE_REPO)" != 1 ] || { out=$$(sh $(GATES)/test_gates.sh 2>&1); st=$$?; \
 	 printf '\n=== gate self-tests ===\n'; printf '%s\n' "$$out" | grep -c '^PASS:' | sed 's/^/gate self-tests passed: /'; \
-	 [ $$st -eq 0 ] || { printf '%s\n' "$$out"; echo "GATE_RESULT: FAIL (the gate scripts themselves are broken)"; exit 2; }
+	 [ $$st -eq 0 ] || { printf '%s\n' "$$out"; echo "GATE_RESULT: FAIL (the gate scripts themselves are broken)"; exit 2; } }
 	@rc=0; \
 	_fail() { printf '\n!!! FAILURE: %s\n' "$$1"; printf '%s\n' "$$2" | tail -40; printf '!!! end of %s failure\n\n' "$$1"; }; \
+	if [ "$(GATE_REPO)" = 1 ]; then \
 	printf '\n=== README catalog ===\n'; \
 	out=$$(sh $(GATES)/readme-catalog.sh . 2>&1); st=$$?; printf '%s\n' "$$out" | tail -1; [ $$st -eq 0 ] || { _fail "README catalog" "$$(printf '%s\n' "$$out" | grep -v '^PASS:')"; rc=1; }; \
 	printf '\n=== factory status table ===\n'; \
@@ -44,7 +55,8 @@ gate: clean
 	out=$$(sh $(GATES)/bcp14-registry.sh . 2>&1); st=$$?; printf '%s\n' "$$out" | tail -1; [ $$st -eq 0 ] || { _fail "BCP 14 register" "$$out"; rc=1; }; \
 	printf '\n=== skill-contract reference ===\n'; \
 	out=$$(cd $(CONTRACT_REF) && for t in test_*.py; do python3 -I "$$t" 2>&1 || exit 1; done); st=$$?; printf '%s\n' "$$out" | tail -1; [ $$st -eq 0 ] || { _fail "skill-contract reference" "$$out"; rc=1; }; \
-	for d in $(SKILLS); do \
+	fi; \
+	for d in $(GATE_SKILLS); do \
 		printf '\n=== %s ===\n' "$$d"; \
 		out=$$(sh $(GATES)/validate-skill.sh "$$d" 2>&1); st=$$?; printf '%s\n' "$$out" | tail -1; [ $$st -eq 0 ] || { _fail "$$d validate" "$$out"; rc=1; }; \
 		out=$$(sh $(GATES)/scan-leaks.sh "$$d" 2>&1); st=$$?; printf '%s\n' "$$out" | tail -1; [ $$st -eq 0 ] || { _fail "$$d scan-leaks" "$$out"; rc=1; }; \
