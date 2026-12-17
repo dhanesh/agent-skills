@@ -123,12 +123,12 @@ A new plan must decide if this check is worth a full miss.
 on c36 only. Arm (c) keeps that rule, but the register (`docs/rfc2119/2026-09-19-classification.md`)
 still lists it as dropped. This matters only if the lean body ships. Then remove the drop line.
 
-### 8. Arm (c) is not on origin
+### 8. Arm (c) is on origin (closed 2026-12-17)
 
-`bench/workflow-c` (5caa16f) exists only on the owner's machine. It is f5f510d of this branch
-with a composed `spec-first-planning/SKILL.md`: the lean body of f08ad3e, with the frontmatter,
-the init step, the workflow-file section and the planned-code wording of stage 1. Point 7 and
-any rerun need it.
+The owner approved the push of `bench/workflow-c` (5caa16f). It is f5f510d of this branch with a
+composed `spec-first-planning/SKILL.md`: the lean body of f08ad3e, with the frontmatter, the init
+step, the workflow-file section and the planned-code wording of stage 1. Point 7 and any rerun
+need it. Do not merge it: the lean body does not ship.
 
 ## If R16 runs again
 
