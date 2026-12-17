@@ -278,7 +278,7 @@ DEFAULT_REPAIRS = 2  # max_repairs_per_task when neither the grant nor --budget 
 TASK_PLAN_KIND = "https://github.com/dhanesh/agent-skills/skill-contract/task-plan/v1"
 RUN_RESULT_KIND = "https://github.com/dhanesh/agent-skills/skill-contract/run-result/v1"
 CONDUCTOR_SKILL = "factory-conductor"
-CONDUCTOR_VERSION = "1.11.0"
+CONDUCTOR_VERSION = "1.11.1"
 # The task-plan/v1 fields this conductor knows (spec-first-planning's task-plan schema
 # properties, plus the top-level `critical` list). An installed conductor cannot read
 # the planner's schema, so the list lives here; docs/skill-contract/task-plan-fields.md
@@ -587,6 +587,11 @@ class State:
         directory = run_dir(root, run_id)
         os.makedirs(directory, exist_ok=False)
         _ignore_runs_dir(os.path.dirname(directory))
+        # The whole .skill-contract/ is local state (plan and grant envelopes, the ledger,
+        # workflow state). Left untracked, it dirties `git status`, and an agent then tries
+        # to append it to .git/info/exclude, which Claude Code refuses in an unattended run
+        # (bench run R16). A `*` .gitignore inside it keeps it out with no .git write.
+        _ignore_runs_dir(os.path.dirname(os.path.dirname(directory)))
         st = cls({"root": root, "run_id": run_id, "plan_envelope": plan_envelope,
                   "plan_sha256": plan_sha256, "grant_id": grant_id,
                   "run_branch": run_branch, "base_branch": base_branch,

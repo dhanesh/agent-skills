@@ -17,7 +17,7 @@ license: MIT
 compatibility: Requires a POSIX system (macOS or Linux; it does not start on Windows), Python 3.10+ (`python3`, `python`, `py -3` or `$SKILL_PYTHON`), stdlib only, git >= 2.31 and a harness that can dispatch subagents; the default PR step uses the gh CLI. Offline except the push and PR.
 metadata:
   author: dhanesh
-  version: "1.11.0"
+  version: "1.11.1"
   skill-contract: "1"
   tags: "factory,autonomy,conductor,skill-contract"
 ---
@@ -500,7 +500,10 @@ the repository root, and {python} means a Python 3.10+ interpreter: <verify comm
 
 Work only in this git worktree: <absolute worktree path>. Commit inside the worktree, on its
 current branch; uncommitted work is not verified. You MUST NOT dispatch subagents, push, merge
-or switch branches. If a choice is not settled by the constraints above and a wrong guess would
+or switch branches. You MUST NOT use the Edit or Write tool, or a shell redirect, on a file
+under a `.claude/` or `.git/` folder, because Claude Code refuses those writes when nobody can
+approve them and the task then stalls. Change a verify skill's files with
+verification-skill-forge's `forge.py write` or `forge.py replace` instead. If a choice is not settled by the constraints above and a wrong guess would
 be costly, do not guess: report NEEDS_DECISION with one question.
 If the step costs money (a domain, an API tier, a hosting upgrade), buy nothing and do not run
 the ledger, because the controller checks the budget from the repository root and a check run

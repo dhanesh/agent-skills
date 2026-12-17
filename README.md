@@ -342,10 +342,15 @@ by design, so the agent asks you before any PR is opened.
 
 - **Keep the run state out of commits.** The spec, the plan envelope and the run's state live
   under your working tree but are never committed, and the grant is listed in
-  `.git/info/exclude` so a commit cannot carry it. A harness hook that insists on a clean tree
-  (some "commit before you stop" hooks do) will keep asking; add `/.skill-contract/` and your
-  spec directory to `.git/info/exclude` rather than committing them, since a committed grant
-  covers nothing.
+  `.git/info/exclude` so a commit cannot carry it. `conductor init` also writes a `*`
+  `.gitignore` into `.skill-contract/`, so its files do not show in `git status`. A harness
+  hook that insists on a clean tree (some "commit before you stop" hooks do) can still ask
+  about your spec directory. Add that directory to `.git/info/exclude` yourself rather than
+  committing it, since a committed grant covers nothing. Do not ask an unattended agent to
+  do it: Claude Code refuses a write under `.git/` when nobody can approve it.
+- **Unattended sessions cannot write under `.claude/` or `.git/`.** Claude Code asks before
+  any write there, and with nobody to answer, it refuses. The factory's own scripts do those
+  writes. A verify skill's files change through `forge.py write` and `forge.py replace`.
 - **Permission classifiers may refuse a step.** An auto-approval mode can decline something
   the factory would otherwise do, such as running an installer that edits your agent's global
   instructions. The agent then stops and tells you; it does not route around the refusal, and

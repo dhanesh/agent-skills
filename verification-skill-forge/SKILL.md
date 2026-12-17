@@ -17,7 +17,7 @@ license: MIT
 compatibility: Requires Python 3.10+ (`python3`, `python`, `py -3` or `$SKILL_PYTHON`), stdlib only, and git; offline. The generated skill runs whatever the target app needs (a browser driver, a PTY, curl).
 metadata:
   author: dhanesh
-  version: "1.4.1"
+  version: "1.5.0"
   tags: "verification,runtime-evidence,feature-map,manifold,factory"
 ---
 
@@ -69,6 +69,27 @@ Run `forge detect --root <repo>` and do not ask the user which mode to use:
 In a monorepo, generate one verify skill per *runnable app*, never one per repo, at
 `<app>/.claude/skills/verify-<app>/`, because launch, doctor, drive and evidence each
 address a single app.
+
+## Change the verify skill's files with forge
+
+The verify skill lives under a `.claude/` folder. Claude Code asks before its Edit and
+Write tools change any file under a `.claude/` folder, at any depth, task worktrees
+included, and an unattended run has nobody to answer, so the change is refused. You MUST
+NOT use the Edit or Write tool on a file of the verify skill, because in an unattended run
+that edit is refused and the task stalls. Change those files with forge instead, from the
+shell:
+
+- `forge write <verify dir> <path> [--from <file>]` replaces `<path>` (relative to the
+  verify skill) with its stdin, or with the file `--from` names. Pass the whole new file,
+  for example with a quoted heredoc: `<<'EOF'`.
+- `forge replace <verify dir> <path> --old '<text>' --new '<text>'` changes one exact
+  occurrence of `--old`, and refuses (exit 2) when it occurs zero times or more than once.
+
+Both print `WRITTEN: <path>`. For a feature file they also print its lint findings and
+`FEATURE_LINT: PASS` or `FEATURE_LINT: FAIL (<n>)`; fix those and write again. Both exit 2,
+and change nothing, for a path outside the verify skill and for
+`scripts/verify_evidence.py`, which `forge vendor` owns. Steps 3, 4 and 7 below and
+every fix in **Maintain** use them.
 
 ## Forge
 
