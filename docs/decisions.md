@@ -333,3 +333,16 @@ sections; this file is the cross-spec log.
 - PR #162 is the one final PR for the software factory. Phase 1, phase 2 (merged into it first) and the CI changes all land through it. The only other planned addition is the owner's hill-climb branch, still on his machine; it lands after the router.
 - CI is sharded on the phase 1 branch: six parallel jobs (repo-wide checks, one per heavy skill, and the rest), with the same checks as one `make gate`.
 - The owner asked to skip skills that a change does not touch. Agreed approach (phase 2 spec, slice 7, R25 to R28): a generated dependency map from code facts (imports, repo paths, vendored files by sha256, skill names in SKILL.md and in tool-lookup constants), not a hand-written list in frontmatter or CLAUDE.md. A pre-commit hook regenerates it and the gate fails on a stale map. The map over-includes: anything it cannot resolve runs every skill, and every push to main runs the full gate.
+
+### 2026-12-17: after R16, the plugin stops waiting for the workflow tool (owner)
+
+- R16 on `spec/workflow-file` fired its kill rule (`docs/factory/2026-12-17-r16-open-points.md`). On the small t1g task a plain session passed 4 of 5 hidden checks for about $0.65 in 95 s; every skill arm cost 8 to 10 times more for no better outcome. The test had two faults that hit only the skill arms (edits under `.claude/skills/` refused; the base-branch rule clashed with the tool's retarget), and plain sessions already solve t1g, so it cannot show a gain.
+- The owner accepted the agent's plan ("yes"): PR #164 stays a draft and does not merge now. PR #162 no longer waits on #164; its base stays `main`, and whichever of the two merges second renumbers the factory-conductor version.
+- Build now, because they are cheap and useful whatever the bench says: phase 2 slice 0 (agent wiring, R1 to R4) and slice 1 (repair the timed loop, R5 to R7), and the CI shards.
+- Held until a bench on a task where plain sessions fail shows a gain: slices 2 to 4, 6 and 7 (router, input detection, diagnosis, intake watcher, affected-skill CI). The router no longer builds on `workflow.json`: when it is built, it is one deterministic function in `pipeline.py`.
+- Before any new bench: fix the two harness faults and use a harder task (workflow spec R37).
+
+### 2026-12-17: the plant test overwrote a real interpreter (found in the cloud session)
+
+- `test_pipeline_plan.py` plants `import os; os._exit(0)` in a fixture interpreter. `pipeline_testkit.interpreter()` symlinked every stdlib entry of the real interpreter into the fixture, so when the real stdlib had a `sitecustomize.py`, the plant wrote through the link into the real file. In the cloud container it overwrote `/usr/local/lib/python3.13/sitecustomize.py` and `/etc/python3.13/sitecustomize.py`. After that every Python process on the machine exited 0 without running, so test runs looked green.
+- Fixed in the test kit: `NEVER_LINK` (sitecustomize.py, usercustomize.py) is never linked, and `interpreter()` refuses a fixture in which one of them, or an `OWN_STDLIB` file, is a link. `test_fixture_never_links_the_real_site_hooks` guards it. Machines whose Python has no `sitecustomize.py` (likely the owner's Mac and the CI runners) were never at risk.

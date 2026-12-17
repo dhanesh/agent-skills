@@ -550,6 +550,12 @@ def picks(repo, skills, items):
 
 
 OWN_STDLIB = ("shlex.py",)  # spec_lint, spec_to_tasks and write_grant import shlex
+# Site hooks that a test plants in the fixture prefix. They are never linked from the real
+# stdlib: a symlink there would let `open(path, "w")` write through it into the real
+# interpreter. On 2026-12-17 that happened in a container whose Python ships a
+# sitecustomize.py: the plant test overwrote it with `os._exit(0)`, and every Python on the
+# machine then exited 0 without running, so later test runs "passed" silently.
+NEVER_LINK = ("sitecustomize.py", "usercustomize.py")
 
 
 def interpreter(d):
@@ -569,7 +575,7 @@ def interpreter(d):
         if n.startswith("libpython"):
             os.symlink(os.path.join(real_lib, n), os.path.join(lib, n))
     for n in sorted(os.listdir(std)):
-        if n in ("site-packages", "__pycache__"):
+        if n in ("site-packages", "__pycache__") or n in NEVER_LINK:
             continue
         if n in OWN_STDLIB:
             shutil.copy2(os.path.join(std, n), os.path.join(own, n))
@@ -583,6 +589,9 @@ def interpreter(d):
         return None
     if cp.returncode != 0 or os.path.realpath(cp.stdout.strip()) != os.path.realpath(own):
         return None
+    for n in NEVER_LINK + OWN_STDLIB:
+        if os.path.islink(os.path.join(own, n)):
+            raise AssertionError("fixture %s links to the real interpreter" % n)
     return exe
 
 

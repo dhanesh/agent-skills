@@ -1,6 +1,6 @@
 # factory-pipeline: the stages of one tick
 
-Status: built. `pipeline tick` ships with all ten stages. The design is `docs/factory/2026-11-04-autonomous-factory-spec.md`
+Status: built. `pipeline tick` ships with all eleven stages. The design is `docs/factory/2026-11-04-autonomous-factory-spec.md`
 in the agent-skills repository (requirements R12 to R21).
 
 ## The lock, before everything else
@@ -66,6 +66,7 @@ A detail can follow the result, for example `exit=3` or `picked=2`.
 | `incident-probe` | When `.release/recipe.json` exists, runs the recipe's read-only probes (`health`, `version_probe`, `prod_smoke`) once. The detail names the result: `probe=pass` or `probe=fail`, `commands=<n>` and `failed=<n>`. A failed probe gives `attention`. With no recipe, the stage runs nothing and the result is `skip no-recipe`. It runs no other recipe command: no rollback, no deploy and no build. It runs before the first planner, so the probes run with the owner's PATH. When the probe opens an incident record, the stage imports the record's signal line into the queue in the same tick, and the detail ends `incident=opened import=<word>`. With no ops-intake, the word is `unavailable` and the tick goes on. | `incident-watch`: `incident --root <repo> --skills-dir <root>... probe`; on an opened incident, `ops-intake`: `intake import --format intake-signals-jsonl --source incident-watch` |
 | `growth-review` | Reviews the watched export when it changed, and imports each breach into the queue. The tick runs two processes and passes the bytes between them. It uses no shell pipe. | `growth-review`: `growth auto --source <name>`, then `ops-intake`: `intake import --format intake-signals-jsonl --source <name>` |
 | `idea-follow-up` | Lists each undecided idea with an assumption due within 3 days or expired, and hands each `go` idea-brief envelope with no plan yet to the plan stage (R20). See "The idea follow-up stage". With nothing to list or plan, the result is `idle`. | `idea-validation`: `ideas list` and `ideas status <slug>` (read-only); `spec-first-planning`: `contract_check.py check-envelope` |
+| `sync` | Ranks the queue, closes the loop on merged and rolled-back work, and reads the shared envelopes. It runs none of the `NEXT:` lines that sync prints: each one becomes an "Other waits" entry in the digest, and the detail counts them (`next=<n>`). Before this stage, a timed tick never ranked the queue, so a pick policy with `min_rank` above 0 picked nothing (phase 2 spec R5 and R6). | `ops-intake`: `intake sync` |
 | `autopick` | Picks items inside the registered pick policy. The plan stage plans them after the go ideas of the idea stage. The tick keeps each picked intake-item envelope for the plan stage. | `ops-intake`: `intake autopick` |
 | `plan` | For each picked envelope, writes the spec skeleton into the git-ignored spec directory, runs the owner's planner to complete it, and hands the plan on only when lint and the allowlist pass (R17). See "The plan stage". With no pick, the result is `idle`. | `spec-first-planning`: `intake_request.py` (or `idea_request.py`), `spec_lint.py --unattended`, `spec_to_tasks.py --allowlist`, `spec_to_tasks.py --envelope`; the planner from the grant's `planner` field |
 | `derive-grant` | For each plan that the plan stage hands on, derives a per-plan grant from the pipeline grant. With no plan, the result is `idle`. | `spec-first-planning`: `write_grant.py --under-pipeline <grant> --root <repo> --plan <plan>` |
@@ -210,7 +211,7 @@ tick:
 - prints `STAGE: <name> skipped planner-tamper=<what>` for autopick, plan, derive grant,
   build and release stage;
 - still runs digest, because it runs no sibling code;
-- ends `TICK: done stages=10 tamper=<what>` and exits 4;
+- ends `TICK: done stages=11 tamper=<what>` and exits 4;
 - writes the tamper marker `.skill-contract/pipeline/tamper.json` (the time, the reason
   and the changed paths), and appends a `poison` line to `tamper-log.jsonl`.
 
@@ -574,7 +575,7 @@ When a count is equal to or more than its cap, the tick:
    plan starts, and the grants already derived still reach `build`. A dispatches stop
    also skips `build`. An `uncounted` stop skips all four;
 4. runs the stages that only read, sweep or report, and ends
-   `TICK: done stages=10 cap=<name>[,<name>]` with exit 0.
+   `TICK: done stages=11 cap=<name>[,<name>]` with exit 0.
 
 The tick checks the dispatch cap once before a build starts, because a tick starts at most
 one build. It does not stop a build that is already running. A build that starts below the cap can thus pass it: factory-conductor's

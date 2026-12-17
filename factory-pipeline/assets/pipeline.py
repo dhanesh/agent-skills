@@ -25,7 +25,7 @@ lock file descriptor is not inherited by the tools the tick runs. ops-intake's o
 is a different file, so the two never wait on each other. A state directory that cannot be
 shown to be git-ignored is a refusal: `STOP: state-dir reason=...`, exit 2.
 
-The tick runs ten stages in this order and prints one `STAGE: <name> <result>` line
+The tick runs eleven stages in this order and prints one `STAGE: <name> <result>` line
 per stage, optionally followed by a detail such as `exit=3` or `picked=2`:
 
   sweep           ops-intake `intake sweep`
@@ -47,6 +47,8 @@ per stage, optionally followed by a detail such as `exit=3` or `picked=2`:
                   idea-brief envelope that `check-envelope` accepts and that has no plan
                   yet (no spec, no task-plan naming it, no idea-plans.jsonl record) joins
                   the plan stage's list (R20; see stage_idea_follow_up())
+  sync            ops-intake `intake sync`: ranks the queue and closes the loop; each
+                  `NEXT:` line it prints becomes a digest entry, never a command (R5-R6)
   autopick        ops-intake `intake autopick`; each picked intake-item envelope is kept
                   for the plan stage
   plan            for each picked envelope (R17), spec-first-planning's intake_request.py
@@ -104,7 +106,7 @@ so one tick can pass the daily cap by at most that budget, and the next build (o
 next tick) stops. The stages that only read, sweep or report still run in their places:
 sweep, incident-probe, growth-review and idea-follow-up before the gates, and
 release-stage and digest after them. A cap stop is not an error: the tick still exits 0
-and ends `TICK: done stages=10 cap=<name>[,<name>]`.
+and ends `TICK: done stages=11 cap=<name>[,<name>]`.
 
 The plan stage (R17) starts only the planner that the pipeline grant names in its
 optional `planner` field: an argv list with `{prompt}` once and `{root}` optional, which
@@ -855,6 +857,29 @@ def stage_idea_follow_up(tick):
     if word == "ok" and not (due or go):
         return "idle", ""
     return word, detail
+
+
+# Phase 2 R5-R6 (docs/factory/2026-12-16-software-factory-phase2-spec.md): `intake sync` is
+# the only command that ranks the queue (compute_rank), closes the loop on merged and
+# rolled-back work and asks for missing CI job imports. Before this stage a timed tick never
+# ran it, so a pick policy with min_rank > 0 picked nothing and items never closed. The
+# stage runs sync once, after the idea follow-up and before autopick, and runs none of the
+# NEXT: lines it prints: each one becomes an "Other waits" digest entry for the owner. Like
+# sweep, it runs before the first planner, so its tool is outside TAMPER_SKIP.
+SYNC_NEXT = re.compile(r"^NEXT: (.+?)\s*$")
+SYNC_NEXT_SHOWN = 20  # NEXT lines kept for the digest; the detail counts all of them
+
+
+def stage_sync(tick):
+    intake = find_tool(tick.roots, "ops-intake")
+    if intake is None:
+        return "unavailable", "ops-intake"
+    word, code, out = run_tool(tick, "sync", py(intake, "--root", tick.root, "sync"))
+    nexts = [m.group(1) for m in (SYNC_NEXT.match(line)
+                                  for line in out.decode("utf-8", "replace").splitlines()) if m]
+    for line in nexts[:SYNC_NEXT_SHOWN]:
+        tick.waiting.append(("intake-next", "ops-intake", line))
+    return word, join(exit_detail(code), "next=%d" % len(nexts))
 
 
 def stage_autopick(tick):
@@ -2677,6 +2702,9 @@ def digest_waiting(tick):
                 if IDEA_SLUG.match(subject) else [_no_command("the idea slug")]
             out.append(entry("idea-due", "Idea %s has assumptions due or expired: %s." % (
                 span(subject), span(m.group(1) if m else text)), nxt))
+        elif kind == "intake-next":
+            out.append(entry("other", "ops-intake asks for an import the tick does not run.",
+                             [("run", text)]))
         elif kind == "idea-envelope":
             tool = _tool_cmd(tick, CHECKER[0], CHECKER[1], "contract_check.py")
             ok = (safe_rel(subject) and subject.startswith(IDEA_ENVELOPES + "/")
@@ -2844,6 +2872,7 @@ STAGES = (
     ("incident-probe", stage_incident_probe),
     ("growth-review", stage_growth_review),
     ("idea-follow-up", stage_idea_follow_up),
+    ("sync", stage_sync),
     ("autopick", stage_autopick),
     ("plan", stage_plan),
     ("derive-grant", stage_derive_grant),

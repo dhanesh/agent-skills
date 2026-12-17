@@ -75,8 +75,8 @@ class TestIncidentProbeStage(Fixture):
         self.assertEqual(cp.returncode, 0, cp.stdout + cp.stderr)
         self.assertEqual(stages[0].split()[1], "sweep")
         self.assertEqual(stages[1], "STAGE: incident-probe ok probe=pass commands=4 failed=0")
-        self.assertEqual(len(stages), 10)
-        self.assertTrue(cp.stdout.splitlines()[-1].startswith("TICK: done stages=10"))
+        self.assertEqual(len(stages), 11)
+        self.assertTrue(cp.stdout.splitlines()[-1].startswith("TICK: done stages=11"))
         # The tool's own lines are echoed with the stage prefix, never bare.
         self.assertIn("  incident-probe| PROBE_RESULT: pass commands=4 failed=0 "
                       "consecutive_failures=0", cp.stdout)
@@ -221,14 +221,14 @@ class TestIncidentImport(Fixture):
         self.assertEqual(stages[0], "STAGE: sweep unavailable ops-intake")
         self.assertEqual(stages[1], "STAGE: incident-probe attention exit=3 probe=fail "
                                     "commands=4 failed=1 incident=opened import=unavailable")
-        self.assertTrue(cp.stdout.splitlines()[-1].startswith("TICK: done stages=10"))
+        self.assertTrue(cp.stdout.splitlines()[-1].startswith("TICK: done stages=11"))
 
 
 class TestStageShape(unittest.TestCase):
     def test_stage_sits_right_after_sweep(self):
         names = [n for n, _ in P.STAGES]
         self.assertEqual(names[:3], ["sweep", "incident-probe", "growth-review"])
-        self.assertEqual(len(names), 10)
+        self.assertEqual(len(names), 11)
 
     def test_argv_names_only_the_probe_command(self):
         tmp = tempfile.mkdtemp(prefix="pipeline-incident-argv-")

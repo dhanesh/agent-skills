@@ -135,6 +135,17 @@ owner closed its four decisions on 2026-12-16 (`docs/decisions.md`).
 - Slice 6, the intake watcher: R20 to R24.
 - Slice 7, CI that runs only the affected skills: R25 to R28. Done before it: the gate already runs as six parallel shards on the phase 1 branch (about 4 minutes in place of 15).
 
+## Status after R16 (2026-12-17)
+
+- Slices 0 and 1 are built now. Slices 2 to 4, 6 and 7 are held until a bench on a task where plain sessions fail shows that the factory gains anything (see `docs/decisions.md`, 2026-12-17). R8 no longer builds on `workflow.json`: the router is one deterministic function in `pipeline.py`.
+
+## Proposal: required truths as the execution graph (owner, 2026-12-17, not accepted yet)
+
+- The spec's required truths already form a graph from backward reasoning: each RT has a parent, maps to constraints, names its requirements and carries a `check:` command. The proposal makes the RT the unit of work and of proof: an executor works toward one RT, and a separate verifier marks it satisfied only when its frozen `check:` passes on the merged commit. The loop picks the next RT whose children are satisfied, and stops on all satisfied, on the iteration cap, or after a set number of rounds with no RT changing state.
+- It replaces a fixed step template (the shape that cost 8 to 10 times a plain session in R16) with work driven by what is still unproven.
+- Conditions: every `check:` is a command, frozen and hashed at plan time, so the executor cannot rewrite it; the verifier is never the executor; cycles in the graph are run as a capped fixpoint, not as an order.
+- It needs its own bench arm against a plain session on the harder task before anyone builds it into the conductor.
+
 ## Open questions
 - The owner's `workflow.json` branch is not pushed yet. R8 builds on it, so its shape can still change R8, R9, R12 and R17.
 - Which MCPs does the intake watcher read first? Jira, Mixpanel and Grafana are named. Jenkins and Argo CD are later.
