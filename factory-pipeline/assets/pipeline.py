@@ -25,7 +25,7 @@ lock file descriptor is not inherited by the tools the tick runs. ops-intake's o
 is a different file, so the two never wait on each other. A state directory that cannot be
 shown to be git-ignored is a refusal: `STOP: state-dir reason=...`, exit 2.
 
-The tick runs ten stages in this order and prints one `STAGE: <name> <result>` line
+The tick runs eleven stages in this order and prints one `STAGE: <name> <result>` line
 per stage, optionally followed by a detail such as `exit=3` or `picked=2`:
 
   sweep           ops-intake `intake sweep`
@@ -47,6 +47,8 @@ per stage, optionally followed by a detail such as `exit=3` or `picked=2`:
                   idea-brief envelope that `check-envelope` accepts and that has no plan
                   yet (no spec, no task-plan naming it, no idea-plans.jsonl record) joins
                   the plan stage's list (R20; see stage_idea_follow_up())
+  sync            ops-intake `intake sync`: ranks the queue and closes the loop; each
+                  `NEXT:` line it prints becomes a digest entry, never a command (R5-R6)
   autopick        ops-intake `intake autopick`; each picked intake-item envelope is kept
                   for the plan stage
   plan            for each picked envelope (R17), spec-first-planning's intake_request.py
@@ -104,7 +106,7 @@ so one tick can pass the daily cap by at most that budget, and the next build (o
 next tick) stops. The stages that only read, sweep or report still run in their places:
 sweep, incident-probe, growth-review and idea-follow-up before the gates, and
 release-stage and digest after them. A cap stop is not an error: the tick still exits 0
-and ends `TICK: done stages=10 cap=<name>[,<name>]`.
+and ends `TICK: done stages=11 cap=<name>[,<name>]`.
 
 The plan stage (R17) starts only the planner that the pipeline grant names in its
 optional `planner` field: an argv list with `{prompt}` once and `{root}` optional, which
@@ -855,6 +857,29 @@ def stage_idea_follow_up(tick):
     if word == "ok" and not (due or go):
         return "idle", ""
     return word, detail
+
+
+# Phase 2 R5-R6 (docs/factory/2026-12-16-software-factory-phase2-spec.md): `intake sync` is
+# the only command that ranks the queue (compute_rank), closes the loop on merged and
+# rolled-back work and asks for missing CI job imports. Before this stage a timed tick never
+# ran it, so a pick policy with min_rank > 0 picked nothing and items never closed. The
+# stage runs sync once, after the idea follow-up and before autopick, and runs none of the
+# NEXT: lines it prints: each one becomes an "Other waits" digest entry for the owner. Like
+# sweep, it runs before the first planner, so its tool is outside TAMPER_SKIP.
+SYNC_NEXT = re.compile(r"^NEXT: (.+?)\s*$")
+SYNC_NEXT_SHOWN = 20  # NEXT lines kept for the digest; the detail counts all of them
+
+
+def stage_sync(tick):
+    intake = find_tool(tick.roots, "ops-intake")
+    if intake is None:
+        return "unavailable", "ops-intake"
+    word, code, out = run_tool(tick, "sync", py(intake, "--root", tick.root, "sync"))
+    nexts = [m.group(1) for m in (SYNC_NEXT.match(line)
+                                  for line in out.decode("utf-8", "replace").splitlines()) if m]
+    for line in nexts[:SYNC_NEXT_SHOWN]:
+        tick.waiting.append(("intake-next", "ops-intake", line))
+    return word, join(exit_detail(code), "next=%d" % len(nexts))
 
 
 def stage_autopick(tick):
@@ -2677,6 +2702,9 @@ def digest_waiting(tick):
                 if IDEA_SLUG.match(subject) else [_no_command("the idea slug")]
             out.append(entry("idea-due", "Idea %s has assumptions due or expired: %s." % (
                 span(subject), span(m.group(1) if m else text)), nxt))
+        elif kind == "intake-next":
+            out.append(entry("other", "ops-intake asks for an import the tick does not run.",
+                             [("run", text)]))
         elif kind == "idea-envelope":
             tool = _tool_cmd(tick, CHECKER[0], CHECKER[1], "contract_check.py")
             ok = (safe_rel(subject) and subject.startswith(IDEA_ENVELOPES + "/")
@@ -2844,6 +2872,7 @@ STAGES = (
     ("incident-probe", stage_incident_probe),
     ("growth-review", stage_growth_review),
     ("idea-follow-up", stage_idea_follow_up),
+    ("sync", stage_sync),
     ("autopick", stage_autopick),
     ("plan", stage_plan),
     ("derive-grant", stage_derive_grant),
@@ -3272,12 +3301,46 @@ def load_timer(roots):
     return mod
 
 
+# Phase 2 R7 (docs/factory/2026-12-16-software-factory-phase2-spec.md): a timer must not
+# pin a plugin version. A plugin install lives at <...>/plugins/cache/<marketplace>/
+# <plugin>/<version>/, and an update installs a new version folder and can remove the old
+# one, so a timer whose argv names the version folder breaks or keeps the old code. When
+# this file runs from such a folder, the timer runs a launcher instead: `python -I -c
+# TIMER_LAUNCH <plugin folder> <path inside it> <args>`. Each run it takes the newest installed
+# version that holds the same file (numeric order, so 0.10.0 is newer than 0.9.0), prints
+# `LAUNCH: <version>` and execs it; with none it exits non-zero with a STOP line. Outside a
+# plugin install (a repo checkout or an `npx skills` copy) the argv is direct, as before.
+# The launcher text has no %, quote-free shell words and no newline, so a crontab line, a
+# systemd ExecStart and a launchd plist all carry it unchanged.
+TIMER_PLUGIN_CACHE = re.compile(r"^(?P<base>.+[/\\]plugins[/\\]cache[/\\][^/\\]+[/\\][^/\\]+)"
+                          r"[/\\](?P<ver>[^/\\]+)[/\\](?P<rel>.+)$")
+TIMER_LAUNCH = ("import os,sys;b,r=sys.argv[1],sys.argv[2];"
+          "c=[d for d in (os.listdir(b) if os.path.isdir(b) else []) "
+          "if os.path.isfile(os.path.join(b,d,r))];"
+          "k=lambda v:[int(x) if x.isdigit() else -1 for x in v.split('.')];"
+          "c or sys.exit('STOP: launcher found no installed version of '+r+' under '+b);"
+          "v=max(c,key=k);print('LAUNCH: '+v,flush=True);"
+          "os.execv(sys.executable,[sys.executable,os.path.join(b,v,r)]+sys.argv[3:])")
+
+
+def launch_argv(script, rest):
+    """The argv a timer runs for `script` with `rest`: direct, or through TIMER_LAUNCH when
+    `script` sits in a versioned plugin folder (R7)."""
+    script = os.path.abspath(script)
+    m = TIMER_PLUGIN_CACHE.match(script)
+    if m is None:
+        return [os.path.abspath(sys.executable), script] + list(rest)
+    return [os.path.abspath(sys.executable), "-I", "-c", TIMER_LAUNCH, m.group("base"),
+            m.group("rel")] + list(rest)
+
+
 def tick_argv(a):
-    """What the timer runs: absolute interpreter, absolute pipeline.py, an argv list."""
-    argv = [os.path.abspath(sys.executable), os.path.abspath(__file__), "--root", a.root]
+    """What the timer runs: absolute interpreter, absolute pipeline.py (or the R7 launcher
+    when pipeline.py runs from a versioned plugin folder), an argv list."""
+    rest = ["--root", a.root]
     for d in a.skills_dir or ():
-        argv += ["--skills-dir", os.path.abspath(d)]
-    return argv + ["tick"]
+        rest += ["--skills-dir", os.path.abspath(d)]
+    return launch_argv(__file__, rest + ["tick"])
 
 
 def cmd_schedule(a):

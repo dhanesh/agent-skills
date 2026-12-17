@@ -393,6 +393,8 @@ SINCE_SKILLOPT = "1086e5d"  # SkillOpt trigger run (owner decision 2026-12-09, s
 # takes the description that the run found.
 SINCE_REQ_REVIEW = "9353a02"  # requirements-review 0.1.0 (2026-12-10): the commit that
 # adds the skill, its scanner and its report checker.
+SINCE_PLUGIN_PHASE2 = "950f922"  # software-factory plugin phase 2 (owner, 2026-12-17): the
+# commit that adds the pipeline's sync stage; the timer launcher (R7) follows it.
 SINCE_BENCH_LOGIN = "a78555f"  # bench subscription login: the commit that passes USER and
 # LOGNAME to a subscription session (spike check 18 canary, 2026-12-07).
 
@@ -554,6 +556,7 @@ CHECK_LABELS = {
     "check_skill_trigger": ("scripts (bench)", "spec-first-planning"),
     "check_conductor_handoff": ("scripts (bench)", "spec-first-planning"),
     "check_requirements_review": ("requirements-review",),
+    "check_plugin_phase2": ("factory-pipeline", "factory-conductor"),
 }
 
 _CURRENT_CHECK = [None]   # the check function whose rows row() is recording
@@ -11006,9 +11009,10 @@ def fixture(label, grant=True):
     pid = os.path.basename(K.pipeline_grant(repo))[:-len(".json")] if grant else None
     return repo, K.stubs(os.path.join(tmp, label, "skills")), pid
 def stages(text):
-    # The incident-probe stage (run 4) is new; drop it, so both arms compare one order.
+    # The incident-probe stage (run 4) and the sync stage (plugin phase 2 R5, measured by
+    # check_plugin_phase2) are new; drop them, so both arms compare one order.
     return [ln.split()[1] for ln in text.splitlines()
-            if ln.startswith("STAGE: ") and ln.split()[1:2] != ["incident-probe"]]
+            if ln.startswith("STAGE: ") and ln.split()[1] not in ("incident-probe", "sync")]
 def task_plans(repo):
     d = os.path.join(repo, ".skill-contract", "envelopes")
     return [n for n in (os.listdir(d) if os.path.isdir(d) else [])
@@ -14468,6 +14472,56 @@ def check_requirements_review(old, new):
             note + "; the baseline has no requirements-review, an honest 0 -> 1",
             kind="delta", since=SINCE_REQ_REVIEW)
 
+# ── software-factory plugin, phase 2 (docs/factory/2026-12-16-software-factory-phase2-spec.md)
+# R5: does a tick have a sync stage before autopick? R7: does a timer installed from a
+# versioned plugin folder name that version? The R7 probe copies the tree's script into
+# plugins/cache/m/software-factory/0.1.0/<skill>/assets/ and asks it for its timer argv.
+_P2_STAGES = r"""
+import pipeline as P
+names = [n for n, _f in P.STAGES]
+print(json.dumps({"sync_before_autopick": int("sync" in names and
+                  names.index("sync") < names.index("autopick"))}))
+"""
+_P2_TIMER = r"""
+import argparse, importlib.util, shutil
+skill, script = %r, %r
+tmp = tempfile.mkdtemp(prefix="ab-p2-")
+dst = os.path.join(tmp, "plugins", "cache", "m", "software-factory", "0.1.0", skill, "assets")
+shutil.copytree(sys.path[0], dst, ignore=shutil.ignore_patterns("__pycache__", "test_*"))
+sys.path.insert(0, dst)
+spec = importlib.util.spec_from_file_location("p2_probe", os.path.join(dst, script))
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+if skill == "factory-pipeline":
+    argv = m.tick_argv(argparse.Namespace(root="/r", skills_dir=None))
+else:
+    argv = m.watch_argv("/r", "run-x")
+shutil.rmtree(tmp, ignore_errors=True)
+print(json.dumps({"pinned": int(any("0.1.0" in a for a in argv))}))
+"""
+
+
+def check_plugin_phase2(old, new):
+    a = probe(old, "factory-pipeline/assets", _P2_STAGES).get("sync_before_autopick")
+    b = probe(new, "factory-pipeline/assets", _P2_STAGES).get("sync_before_autopick")
+    row("factory-pipeline", "a tick ranks the queue (intake sync) before autopick "
+        "(higher=better)", a, b, a == 0 and b == 1,
+        "pipeline.STAGES; before R5 a timed tick never ran the only ranker, so a pick "
+        "policy with min_rank > 0 picked nothing. Behaviour: test_pipeline_tick.py "
+        "test_sync_ranks_before_autopick_and_its_next_lines_wait_in_the_digest",
+        kind="delta", since=SINCE_PLUGIN_PHASE2)
+    for skill, script, label in (("factory-pipeline", "pipeline.py", "schedule timer"),
+                                 ("factory-conductor", "conductor.py", "re-entry timer")):
+        code = _P2_TIMER % (skill, script)
+        a = probe(old, skill + "/assets", code).get("pinned")
+        b = probe(new, skill + "/assets", code).get("pinned")
+        row(skill, "a %s installed from a plugin folder names its version (lower=better)"
+            % label, a, b, a == 1 and b == 0,
+            "the script copied to plugins/cache/m/software-factory/0.1.0/; the head's "
+            "argv runs a launcher that takes the newest installed version (R7)",
+            kind="delta", since=SINCE_PLUGIN_PHASE2)
+
+
 def check_conductor_handoff(old, new):
     def body(tree):
         path = os.path.join(tree, "spec-first-planning", "SKILL.md")
@@ -14793,6 +14847,7 @@ def _run(base, explicit, report_dir, only):
         check_skill_trigger(old, REPO)
         check_conductor_handoff(old, REPO)
         check_requirements_review(old, REPO)
+        check_plugin_phase2(old, REPO)
         if report_dir:
             # The evals need the baseline tree, so they run before it is removed.
             import ab_report

@@ -1,0 +1,47 @@
+{
+  "name": "software-factory",
+  "displayName": "Software Factory",
+  "version": "0.1.0",
+  "description": "The software factory as one install: validate an idea, review requirements, plan a spec, build it unattended to a PR, verify with evidence, release and watch production. Start with /software-factory:build.",
+  "author": {
+    "name": "Dhanesh Purohit",
+    "url": "https://github.com/dhanesh"
+  },
+  "homepage": "https://github.com/dhanesh/agent-skills",
+  "repository": "https://github.com/dhanesh/agent-skills",
+  "license": "MIT",
+  "keywords": [
+    "software-factory",
+    "spec-first",
+    "unattended",
+    "verification",
+    "agents"
+  ],
+  "skills": [
+    "./idea-validation",
+    "./requirements-review",
+    "./spec-first-planning",
+    "./clean-code",
+    "./factory-conductor",
+    "./factory-pipeline",
+    "./crafting-self-prompting-loops",
+    "./verifier-installer",
+    "./test-safety-net",
+    "./verification-skill-forge",
+    "./agent-ready-rails",
+    "./security-posture-audit",
+    "./release-conductor",
+    "./incident-watch",
+    "./ops-intake",
+    "./bug-autopsy",
+    "./growth-review"
+  ],
+  "commands": [
+    "./commands/build.md"
+  ],
+  "agents": [
+    "./agents/factory-executor.md",
+    "./agents/factory-reviewer.md",
+    "./agents/factory-verifier.md"
+  ]
+}

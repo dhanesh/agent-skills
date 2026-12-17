@@ -1,0 +1,17 @@
+{
+  "name": "dhanesh-agent-skills",
+  "owner": {
+    "name": "Dhanesh Purohit",
+    "url": "https://github.com/dhanesh"
+  },
+  "metadata": {
+    "description": "Dhanesh Purohit's agent skills. The software-factory plugin bundles the factory skills, a router command and the executor and reviewer agents."
+  },
+  "plugins": [
+    {
+      "name": "software-factory",
+      "source": "./",
+      "description": "The software factory skills, one router command and the executor and reviewer agents."
+    }
+  ]
+}

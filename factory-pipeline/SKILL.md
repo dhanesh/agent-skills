@@ -3,8 +3,8 @@ name: factory-pipeline
 description: >-
   The factory's scheduled driver. Use when the user asks for factory-pipeline,
   to "tick the pipeline" or to "run the whole factory on a schedule". One `pipeline tick`
-  runs, in order: sweep, incident probe, growth review, idea follow-up, autopick, plan,
-  derive grant, build, release stage and digest, one `STAGE: <name> <result>` line each.
+  runs, in order: sweep, incident probe, growth review, idea follow-up, sync, autopick, plan,
+  derive grant, build, release stage and digest, one `STAGE:` line each.
   It calls each sibling skill's tool (ops-intake, growth-review, idea-validation,
   spec-first-planning, factory-conductor, release-conductor) with no shell; a missing one
   is unavailable. No live grant, a held lock or a cap prints `STOP:`. Idea follow-up
@@ -32,7 +32,7 @@ mechanical part of each stage. It stops at the human gates: merge, production de
 rollback, spend, external messages, the release grant and idea decisions stay with the
 owner.
 
-**Status: built.** `pipeline tick` ships with all ten stages. First it takes the repo's pipeline lock
+**Status: built.** `pipeline tick` ships with all eleven stages. First it takes the repo's pipeline lock
 (R14, shipped), so only one tick runs at a time: a tick that finds the lock held prints
 `STOP: locked: ...`, changes nothing and exits 3. Before any stage, it checks the standing
 pipeline grant (R13, shipped): with no live grant it runs no stage, prints
@@ -122,7 +122,9 @@ exists, and prints `STAGE: incident-probe skip no-recipe` when it does not (it r
 the recipe's probes, never a rollback or a deploy) and, when the probe opens an incident,
 imports its signal with ops-intake's `intake import --source incident-watch`; growth review runs `growth auto --source <name>` and hands its stdout to `intake import
 --format intake-signals-jsonl --source <name>` as two separate processes; idea follow-up
-runs idea-validation's read-only `ideas list` and `ideas status <slug>` (below); autopick runs
+runs idea-validation's read-only `ideas list` and `ideas status <slug>` (below); sync runs
+`intake sync`, which ranks the queue and closes the loop, and puts each `NEXT:` line it
+prints in the digest without running it; autopick runs
 `intake autopick`; plan drafts and checks a spec for each picked item (below); derive
 grant runs `write_grant.py --under-pipeline <grant> --root <repo> --plan <plan>` for each
 plan the plan stage hands on; build runs factory-conductor's `conductor init --plan <plan>
@@ -396,7 +398,11 @@ more is a whole number of hours that divides 24 (60, 120, 180, 240, 360, 480, 72
 1440); another one gives `SCHEDULE: failed` and keeps the timer that was there. The timer
 id is `pipeline-<12 hex>` from the repo's real path, so one repo has one timer and it never
 clashes with a conductor run's re-entry timer. The timer runs the absolute interpreter and
-the absolute `pipeline.py` as an argv list with no shell.
+the absolute `pipeline.py` as an argv list with no shell. When `pipeline.py` runs from a versioned
+plugin folder (`plugins/cache/<marketplace>/<plugin>/<version>/`), the timer names no
+version: it runs a launcher that takes the newest installed version of the same plugin at
+each run and prints `LAUNCH: <version>`, so a plugin update neither breaks nor freezes the
+timer (phase 2 R7).
 
 A timer's own PATH is minimal (launchd: `/usr/bin:/bin:/usr/sbin:/sbin`, cron:
 `/usr/bin:/bin`). The tick finds Python by its absolute path, but the checker calls git
@@ -467,7 +473,7 @@ command.
 
 ## Success criteria
 
-- The report shows ten stages in the order of the tick.
+- The report shows eleven stages in the order of the tick.
 - Each stage that is not `ok` or `idle` has a plain reason.
 - No stage that says `pending-R<n>` is called done or run.
 - Each `IDEA: due` line is reported with its `ideas status <slug>` command, and no idea
