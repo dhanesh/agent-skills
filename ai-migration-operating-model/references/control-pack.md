@@ -48,7 +48,7 @@ still an **open question** (the text ends with `?`) or **resolved** (the text co
 assumption — the linter rejects it.
 
 ```md
-- G1: Is loan.amount stored in minor or major currency units?
+- G1: Is order.total stored in minor or major currency units?
 - G2: Nullable customer.email semantics — decision: keep optional, normalize empty string to null.
 ```
 
@@ -155,7 +155,7 @@ parity. Grammar: every bullet is `- <unit> [status]` with status one of `pending
 from facts (which files exist, compile, pass parity) rather than editing it by hand.
 
 ```md
-- src/models/loan.py [migrated]
+- src/models/order.py [migrated]
 - src/services/schedule.py [parity-fail]
 - src/api/handlers.py [pending]
 ```

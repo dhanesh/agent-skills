@@ -45,7 +45,7 @@ GOOD_PACK = {
         """\
         # Gap inventory
 
-        - G1: Is loan.amount stored in minor or major currency units?
+        - G1: Is order.total stored in minor or major currency units?
         - G2: Nullable customer.email semantics — decision: keep optional,
           normalize empty string to null.
         """
@@ -72,7 +72,7 @@ GOOD_PACK = {
         """\
         # Agent work queue
 
-        - src/models/loan.py [migrated]
+        - src/models/order.py [migrated]
         - src/services/schedule.py [parity-fail]
         - src/api/handlers.py [pending]
         """
@@ -230,14 +230,14 @@ class TestTestPlan(LintCase):
 
 class TestWorkQueue(LintCase):
     def test_unknown_status(self):
-        bad = "- src/models/loan.py [done]\n"
+        bad = "- src/models/order.py [done]\n"
         issues = self.lint(overrides={"AGENT_WORK_QUEUE.md": bad})
         self.assertTrue(
             any("unknown status 'done'" in i for i in issues)
         )
 
     def test_unparseable_entry(self):
-        bad = "- src/models/loan.py migrated\n"
+        bad = "- src/models/order.py migrated\n"
         issues = self.lint(overrides={"AGENT_WORK_QUEUE.md": bad})
         self.assertTrue(any("unparseable entry" in i for i in issues))
 

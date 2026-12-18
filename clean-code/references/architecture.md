@@ -84,17 +84,17 @@ pressure is real.
   entities and depends on interfaces the outer layers satisfy.
 
 ```python
-class ProcessLoanApplicationUseCase:
-    def __init__(self, loans: LoanRepository, notifier: NotificationPort):
-        self.loans = loans
+class PlaceOrderUseCase:
+    def __init__(self, orders: OrderRepository, notifier: NotificationPort):
+        self.orders = orders
         self.notifier = notifier
 
-    def execute(self, request: LoanApplicationRequest) -> LoanApplicationResult:
-        loan = Loan(request.amount, request.applicant_id)
-        loan.validate()
-        saved = self.loans.save(loan)
-        self.notifier.notify_applicant(saved.id)
-        return LoanApplicationResult(loan_id=saved.id, status="PENDING")
+    def execute(self, request: PlaceOrderRequest) -> PlaceOrderResult:
+        order = Order(request.items, request.customer_id)
+        order.validate()
+        saved = self.orders.save(order)
+        self.notifier.notify_customer(saved.id)
+        return PlaceOrderResult(order_id=saved.id, status="PENDING")
 ```
 
 *(Illustrative. The shape is the lesson — one entry point, no I/O, depends only
