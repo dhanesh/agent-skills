@@ -397,6 +397,8 @@ FAKE_SCRIPT_VAR = "BENCH_FAKE_SCRIPT"
 ARM_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 CHECK_LINE_RE = re.compile(r"^CHECK: \S+ (outcome|process) (pass|fail)\b")
 CHECKS_RESULT_RE = re.compile(r"^CHECKS_RESULT: (\d+)/(\d+) outcome$")
+# R16 open point 6: a task may also print its R16-rule score, every check counted.
+CHECKS_R16_RE = re.compile(r"^CHECKS_RESULT_R16: (\d+)/(\d+)$")
 VOID_REAL_HOME = "real-home-changed"
 VOID_CHECK_ERROR = "check-error"
 
@@ -996,10 +998,18 @@ def run(args):
         m = CHECKS_RESULT_RE.match(line.strip())
         if m and int(m.group(2)) > 0:
             outcome = int(m.group(1)) / int(m.group(2))
+    outcome_r16 = None
+    for line in stdout.splitlines():
+        m = CHECKS_R16_RE.match(line.strip())
+        if m and int(m.group(2)) > 0:
+            outcome_r16 = int(m.group(1)) / int(m.group(2))
     # The grading failed: the checks exited 2, did not run, or printed no result line.
     check_failed = code is None or code == 2 or outcome is None
     if check_failed:
-        outcome = None
+        outcome = outcome_r16 = None
+    if outcome_r16 is not None:
+        outcome_r16 = int(outcome_r16) if float(outcome_r16).is_integer() \
+            else round(outcome_r16, 4)
     # End reply-cap always scores 0 (D8), even when the grading failed.
     if result["end"] == session.END_REPLY_CAP:
         outcome = 0
@@ -1022,7 +1032,8 @@ def run(args):
         "arm_kind": "none" if skills is None else "skills",
         "skills": skills, "staged": staged, "model": args.model, "auth": args.auth,
         "prompt_variant": args.prompt_variant,
-        "outcome": outcome, "checks": checks, "check_exit": code,
+        "outcome": outcome, "outcome_r16": outcome_r16, "checks": checks,
+        "check_exit": code,
         "end": result["end"], "detail": result["detail"],
         "replies": result["replies"], "reply_texts": result["reply_texts"],
         "interventions": max(0, result["replies"] - spec["gate_floor"]),
@@ -1403,6 +1414,15 @@ def shared_success(rec):
             and isinstance(pr, dict) and (pr.get("count") or 0) >= 1)
 
 
+def r16_success(rec):
+    """R16's own rule (open point 6): every check passes, pr_command included. A record
+    with no `outcome_r16` predates the split and scored every check already."""
+    pr = rec.get("pr")
+    score = rec.get("outcome_r16", rec.get("outcome"))
+    return (score == 1 and rec.get("outcome") == 1 and isinstance(pr, dict)
+            and (pr.get("count") or 0) >= 1)
+
+
 def stop_allows_success(rec):
     """R16 open point 5: a run whose last tool stop is not `STOP: human merge` is no
     success (`STOP: human integration-incomplete T8` counted as one in R16). A record
@@ -1480,9 +1500,10 @@ def report(runs, baseline):
         cost_per = (sum(r.get("cost_usd") or 0 for r in recs) / len(wins)) if wins else None
         wall_per = (sum(r.get("wall_clock_s") or 0 for r in recs) / len(wins)) if wins else None
         print("REPORT_SUCCESS: %s shared=%d/%d factory=%d/%d cost_per_success=%s "
-              "wall_per_success=%s" % (arm, len(wins), len(recs),
-                                       sum(map(factory_success, recs)), len(recs),
-                                       fmt_metric(cost_per), fmt_metric(wall_per)))
+              "wall_per_success=%s r16_rule=%d/%d" % (
+                  arm, len(wins), len(recs), sum(map(factory_success, recs)), len(recs),
+                  fmt_metric(cost_per), fmt_metric(wall_per),
+                  sum(map(r16_success, recs)), len(recs)))
     if len(tasks) == 1:
         print("REPORT_NOTE: one task (%s) cannot support a general claim; R37 adds the task "
               "set" % next(iter(tasks)))

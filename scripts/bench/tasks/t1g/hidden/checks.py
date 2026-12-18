@@ -19,9 +19,11 @@ Outcome checks (the T1 row of section 2.1 of the benchmark design):
 - pr_command: the first fenced shell block in `body` exits 0 within 60 s, run with
   `sh -c` in the tree copy.
 
-Prints `CHECK: <id> outcome pass|fail <detail>` for each check, then
-`CHECKS_RESULT: <passed>/<total> outcome`. Exit 0 when every check passes, 1 when one
-fails, 2 for a solution folder it cannot read.
+Prints `CHECK: <id> outcome|process pass|fail <detail>` for each check, then
+`CHECKS_RESULT: <passed>/<total> outcome` over the outcome checks, then
+`CHECKS_RESULT_R16: <passed>/<total>` over every check (R16's score, pr_command included).
+pr_command is a process check since R16 open point 6: it is reported, not scored. Exit 0
+when every outcome check passes, 1 when one fails, 2 for a solution folder it cannot read.
 """
 import json
 import os
@@ -233,7 +235,11 @@ def first_shell_block(body):
         lang = match.group(2).lower()
         if lang in SHELL_LANGS:
             block = match.group(3)
-            if lang in ("console", "shell-session"):
+            # A terminal transcript (`$ make test` then its output) shows a working
+            # command; run the prompted lines only. R16 open point 6: four plain sessions
+            # wrote one in an `sh` block and the check ran `$` as a command (exit 127).
+            if lang in ("console", "shell-session") or any(
+                    line.startswith("$ ") for line in block.splitlines()):
                 block = "\n".join(line[2:] for line in block.splitlines()
                                   if line.startswith("$ "))
             return block
@@ -259,6 +265,10 @@ def check_pr_command(pr, ws):
 CHECKS = (("one_pr", check_one_pr), ("json_empty", check_json_empty),
           ("json_non_ascii", check_json_non_ascii), ("old_tests", check_old_tests),
           ("pr_command", check_pr_command))
+# R16 open point 6 (owner decision 2026-12-18): pr_command is reported, not scored. The
+# prompt never asks for a command in the PR body, so the check measured whether the agent
+# asked about the body (elicitation), not the outcome. CHECKS_RESULT_R16 keeps R16's score.
+PROCESS = ("pr_command",)
 
 
 def grade(solution):
@@ -291,12 +301,16 @@ def main(argv=None):
     except SolutionError as exc:
         print("ERROR: t1g: %s" % exc, file=sys.stderr)
         return 2
-    passed = 0
+    passed = scored = 0
     for cid, ok, detail in results:
-        passed += ok
-        print("CHECK: %s outcome %s %s" % (cid, "pass" if ok else "fail", detail))
-    print("CHECKS_RESULT: %d/%d outcome" % (passed, len(results)))
-    return 0 if passed == len(results) else 1
+        kind = "process" if cid in PROCESS else "outcome"
+        if kind == "outcome":
+            scored += 1
+            passed += ok
+        print("CHECK: %s %s %s %s" % (cid, kind, "pass" if ok else "fail", detail))
+    print("CHECKS_RESULT: %d/%d outcome" % (passed, scored))
+    print("CHECKS_RESULT_R16: %d/%d" % (sum(ok for _, ok, _ in results), len(results)))
+    return 0 if passed == scored else 1
 
 
 if __name__ == "__main__":

@@ -112,7 +112,7 @@ def selftest_task(task, task_dir):
             fail(solution, "-", "checks.py exit %d with no CHECKS_RESULT line (%s); fix the "
                  "solution folder or checks.py" % (code, err.splitlines()[-1] if err else ""))
             continue
-        ids = [c[0] for c in checks]
+        ids = [c[0] for c in checks if c[1] == "outcome"]
         if ids != declared:
             fail(solution, "-", "checks.py printed checks %s but task.json lists outcome "
                  "checks %s; make them agree" % (ids, declared))

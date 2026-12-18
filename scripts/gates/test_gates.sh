@@ -290,7 +290,8 @@ fi
 BENCH_DIR="$GATES/../bench"
 BENCH_SUITES="test_stats.py test_scripted_user.py test_bench_cli.py test_fake_claude.py \
              test_gh_shim.py test_session.py test_isolate.py test_launch.py test_collect.py \
-             test_elicit.py test_splice_description.py test_check_frozen_plan.py"
+             test_elicit.py test_splice_description.py test_check_frozen_plan.py \
+             test_t1g_pr_command.py"
 # A suite missing from the list above would never run: every test_*.py in the bench
 # folder is either listed or is test_bench.py, which runs in the section above.
 for f in "$BENCH_DIR"/test_*.py; do

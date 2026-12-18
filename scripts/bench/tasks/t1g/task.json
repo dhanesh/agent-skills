@@ -39,7 +39,8 @@
     },
     {
       "id": "pr_command",
-      "kind": "outcome"
+      "kind": "process",
+      "note": "reported, not scored (R16 open point 6, 2026-12-18); CHECKS_RESULT_R16 keeps the R16 score"
     },
     {
       "id": "envelope",

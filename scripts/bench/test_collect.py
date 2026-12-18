@@ -331,6 +331,23 @@ class Report(CollectBase):
         proc = self.report("--baseline", "d")
         self.assertEqual(self.line(proc.stdout, "REPORT_SUCCESS", "c")["factory"], "3/5")
 
+    def test_the_report_keeps_the_r16_rule_next_to_the_new_one(self):
+        # R16 open point 6: pr_command no longer counts in the outcome. A session that
+        # passes every scored check but not pr_command is a shared success and no R16-rule
+        # success; an old record without outcome_r16 is judged on its outcome.
+        new = wf_record("c")
+        new["outcome_r16"] = 0.8
+        both = wf_record("c")
+        both["outcome_r16"] = 1
+        old = wf_record("c")
+        old.pop("outcome_r16", None)
+        for n, rec in enumerate((new, both, old)):
+            self.write("p%d" % n, rec)
+        self.write("base", wf_record("d"))
+        line = self.line(self.report("--baseline", "d").stdout, "REPORT_SUCCESS", "c")
+        self.assertEqual(line["shared"], "3/3")
+        self.assertEqual(line["r16_rule"], "2/3")
+
     def test_last_tool_stop_reads_the_last_stop_in_tool_results(self):
         d = tempfile.mkdtemp(prefix="stop-")
         self.addCleanup(shutil.rmtree, d, True)

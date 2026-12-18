@@ -215,7 +215,12 @@ Three tasks exist:
   and both arms start with it, because Claude Code asks a person before any write under
   `.claude/` and a headless session cannot answer. So t1g measures the handoff after the
   verify skill exists, not a first run in a bare repository. `bench.py run` refuses a
-  staged skill whose name is the same as a fixture skill.
+  staged skill whose name is the same as a fixture skill. Since R16 open point 6 (owner
+  decision 2026-12-18), t1g's `pr_command` is a process check: it is reported, not
+  scored, because the prompt never asks for a command in the PR body. A terminal
+  transcript (`$ make test` and its output) in any shell block runs its `$ ` lines only.
+  `CHECKS_RESULT_R16` still prints R16's score over all five checks, and
+  `bench.py report` prints it as `r16_rule=` next to `shared=`.
 
 Every task has the prompt variant `plan` (see `--prompt-variant`). t1g also has
 `away`, a step-away wording that was not used to write spec-first-planning 2.17.0. It
