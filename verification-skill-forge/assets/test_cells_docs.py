@@ -20,7 +20,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SKILL = os.path.dirname(HERE)
 REPO = os.path.dirname(SKILL)
 
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 CELL_FAIL = ("FAIL: <task> covers <cell>, but no feature it declares lists that cell; "
              "add the cell to the feature's cells or declare the feature that drives it")
 CLAIM = "verifier's claim, as --observed is"

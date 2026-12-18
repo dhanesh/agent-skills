@@ -618,27 +618,34 @@ class TestIgnoredSpecPath(unittest.TestCase):
             f.write("*\n")  # what ops-intake writes
 
     def test_plan_and_grant_work_from_the_ignored_spec_path(self):
+        # A ready repo (workflow_testkit, spec R8): every pre-grant workflow step passes
+        # once the human approves the intake plan's commands.
+        import workflow_testkit as K
         rel = ".skill-contract/intake/specs/%s.md" % ITEM_ID
-        spec = os.path.join(self.root, *rel.split("/"))
-        r = run(INTAKE_REQUEST, write_envelope(self.root, payload("customer text: acct 4242")))
-        self.assertEqual(r.returncode, 0, r.stderr)
-        with open(spec, "w", encoding="utf-8") as f:
-            f.write(r.stdout + FULL.split("\n", 1)[1])
+        env_path = write_envelope(self.root, payload("customer text: acct 4242"))
+        skeleton = run(INTAKE_REQUEST, env_path)
+        self.assertEqual(skeleton.returncode, 0, skeleton.stderr)
+        shutil.rmtree(os.path.join(self.root, ".git"))
+        ready = K.ready_repo(root=self.root, spec_rel=rel,
+                             edit_spec=lambda t: skeleton.stdout + t.split("\n", 1)[1])
         ign = subprocess.run(["git", "-C", self.root, "check-ignore", "-q", rel])
         self.assertEqual(ign.returncode, 0)
-        r = run(SPEC_TO_TASKS, spec, "--envelope", self.root)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        plan = [ln[len("ENVELOPE: "):] for ln in r.stdout.splitlines()
-                if ln.startswith("ENVELOPE: ")][0]
+        plan = os.path.join(self.root, ready["plan"])
         self.assertEqual(CC.check_envelope(plan, root=self.root)["violations"], [])
         with open(plan, encoding="utf-8") as f:
             self.assertNotIn("acct 4242", f.read())
-        answers = os.path.join(self.root, "answers.json")
+        answers = os.path.join(tempfile.mkdtemp(), "answers.json")
         with open(answers, "w", encoding="utf-8") as f:
-            json.dump({"branch_pattern": "factory/*", "expires_at": _in_one_day(),
-                       "gate_policy": {"read_only": "auto", "local_reversible": "grant"}}, f)
-        r = run(os.path.join(_HERE, "write_grant.py"), "--root", self.root, "--spec", rel,
-                "--plan", plan, "--answers", answers, "--accepted-by", "Dana")
+            json.dump(K.good_answers(ready), f)
+        grant = [os.path.join(_HERE, "write_grant.py"), "--root", self.root, "--spec", rel,
+                 "--plan", plan, "--answers", answers, "--accepted-by", "Dana"]
+        r = run(*grant)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)    # commands not approved
+        self.assertIn("approve-commands", r.stdout)
+        r = run(os.path.join(_HERE, "workflow.py"), "approve-commands", "--root", self.root,
+                "--feature", ITEM_ID, "--by", "Dana")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        r = run(*grant)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("GRANT: ", r.stdout)
         tracked = subprocess.run(["git", "-C", self.root, "status", "--porcelain",

@@ -151,6 +151,25 @@ class TestAutonomyGrant(IsolatedEnv):
         with mock.patch.dict(sys.modules, {"installed_check": None}):
             self.assertEqual(write_grant.stale_installed(self.spec), [])
 
+
+class TestAutonomyGrantCli(IsolatedEnv):
+    """The CLI on a ready repo (workflow_testkit: every pre-grant workflow step passes,
+    spec R8) whose main also holds demo-skill 2.10.0."""
+
+    def setUp(self):
+        super().setUp()
+        import workflow_testkit as K
+        r = K.ready_repo(root=os.path.join(self.tmp, "repo"), slug="spec")
+        self.root, self.plan_rel = r["root"], r["plan"]
+        _git(self.root, self.home, "switch", "-q", "main")
+        write_skill(self.root, SKILL, SKILL, "2.10.0")
+        _git(self.root, self.home, "add", SKILL)
+        _git(self.root, self.home, "commit", "-q", "-m", "skill 2.10.0")
+        _git(self.root, self.home, "switch", "-q", r["work_branch"])
+        self.answers = K.good_answers(r)
+
+    cli = TestAutonomyGrant.cli
+
     # The proof: REFUSED naming the STALE skill, update the copy, then GRANT:
     def test_cli_refuses_then_grants_after_reinstall(self):
         d = self.install("2.9.0")

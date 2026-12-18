@@ -23,7 +23,7 @@ REPO = os.path.dirname(SKILL)
 sys.path.insert(0, HERE)
 import gate_plan  # noqa: E402
 
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 OLD_VERSION = ".".join(("1", "3", "0"))  # built, so this file does not pin it
 DOCS = (("SKILL.md",), ("README.md",), ("references", "gate-plan.md"))
 TIME_LINE = "TIME: - <seconds>s <command> (exit <n>)"

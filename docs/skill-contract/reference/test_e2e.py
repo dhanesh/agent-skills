@@ -175,90 +175,46 @@ class HandoffTests(unittest.TestCase):
         self.assertEqual(rep["claims"], {"spec-lint": "PROVEN", "coverage-total": "PROVEN"})
 
 
-GRANT_SPEC = """# Spec: Export
+ANSWERS = {"branch_pattern": "*", "gate_policy": {"read_only": "auto", "local_reversible": "grant",
+                                                 "push_branch": "grant", "open_pr": "grant"},
+           "budget": {"wall_clock_min": 120}, "expires_at": _in_one_day()}
 
-## Problem
-Users cannot export rows.
 
-## Users
-- analysts
-
-## Goals
-- export works
-
-## Non-goals
-- PDF
-
-## Constraints
-- B1 [invariant]: No row is lost.
-- T1 [boundary]: Export finishes within 10 s for 10000 rows.
-
-## Required truths
-- RT1 [SPECIFICATION_READY]: Every row reaches the file. (parent: OUTCOME; maps_to: B1; reqs: R1; confidence: 0.8; check: python3 -m pytest -k rows)
-- RT2 [SPECIFICATION_READY]: The writer streams. (parent: RT1; maps_to: T1; reqs: R1; confidence: 0.6; check: python3 bench.py --max 10)
-
-## Requirements
-- R1: The export must include every row. [feature: export-rows] [proof: the downloaded CSV lists every seeded row] [parallel-safe]
-
-## Acceptance criteria
-- R1: run `python3 -m pytest -k rows`, expect exit 0. [cmd: {python} -m pytest -k rows]
-
-## Verification
-Verify skill: `.claude/skills/verify-export`
-
-## Open questions
-
-## Tensions
-- TN1 [trade_off]: Streaming vs. atomic write. (between: B1, T1; status: resolved; strategy: Partition)
-
-## Solution options
-- OPT-A: Stream rows to a temp file, rename at end. (complexity: Low; reversibility: TWO_WAY; satisfies: RT1, RT2)
-- OPT-B: Build in memory, then write. (complexity: Medium; reversibility: TWO_WAY; satisfies: RT1)
-Recommended: OPT-A — satisfies every RT at the lowest complexity.
-
-## Iterations
-- I1: constrained, tensioned, anchored; chose OPT-A.
-
-## Decisions
-- D1: May the export add a dependency? -> no (source: sweep)
-"""
-ANSWERS = {"branch_pattern": "*", "gate_policy": {"read_only": "auto", "local_reversible": "grant"},
-           "expires_at": _in_one_day()}
+# write_grant.py runs the workflow's pre-grant checks (spec-first-planning R8), which use
+# these installed siblings; verification-skill-forge keeps eval/ for the notes-app fixture
+# that workflow_testkit's ready repo is built from.
+WORKFLOW_SIBLINGS = ("factory-conductor", "security-posture-audit", "test-safety-net",
+                     "verification-skill-forge", "verifier-installer")
 
 
 class GrantE2ETests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="sc-grant-e2e-")
         self.universe = os.path.join(self.tmp, "skills")
-        for name in (PRODUCER, CONSUMER):
+        for name in (PRODUCER, CONSUMER) + WORKFLOW_SIBLINGS:
+            skip = ("__pycache__", "*.pyc") + (() if name == "verification-skill-forge"
+                                               else ("eval",))
             shutil.copytree(os.path.join(REPO, name), os.path.join(self.universe, name),
-                            ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "eval"))
+                            ignore=shutil.ignore_patterns(*skip))
         self.repo = os.path.join(self.tmp, "repo")
-        os.makedirs(os.path.join(self.repo, "docs"))
-        self.spec = os.path.join(self.repo, "docs", "spec.md")
-        with open(self.spec, "w", encoding="utf-8", newline="\n") as f:
-            f.write(GRANT_SPEC)
         home = os.path.join(self.tmp, "home")
         os.makedirs(home)
         self.env = dict(os.environ, SKILL_CONTRACT_PATH=self.universe, HOME=home, USERPROFILE=home,
                         SKILL_CONTRACT_PYTHON=quoted_python(), PYTHONDONTWRITEBYTECODE="1",
                         SKILL_CONTRACT_ALLOWED_SIGNERS="")
         self.assets = os.path.join(self.universe, PRODUCER, "assets")
-        # Make the test repo its own git repo on a non-default branch that matches
-        # ANSWERS' "*" pattern. contract_check.py's git_env() deliberately strips
-        # GIT_CEILING_DIRECTORIES (so a caller can't redirect the branch probe) and
-        # in_git_work_tree() is a plain filesystem walk, so the only reliable way to
-        # keep an enclosing repo from leaking into check-grant's branch probes is for
-        # self.repo to have its own .git: `git -C root ...` then finds it first.
-        if shutil.which("git"):
-            commit_env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t",
-                              GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
-            subprocess.run(["git", "init", "-q", "-b", "main", self.repo], check=True)
-            # An empty commit so "main" is a real, checkout-able ref (test_f switches
-            # back to it): an unborn branch has no ref at all until the first commit.
-            subprocess.run(["git", "-C", self.repo, "commit", "-q", "--allow-empty", "-m", "x"],
-                           check=True, env=commit_env)
-            subprocess.run(["git", "-C", self.repo, "checkout", "-q", "-b", "factory/x"], check=True)
+        # A ready repo (every pre-grant workflow step passes) on the work branch
+        # factory/x, its own git repo so no enclosing repo leaks into the branch probes.
+        sys.path.insert(0, self.assets)
+        try:
+            import workflow_testkit
+        finally:
+            sys.path.remove(self.assets)
+        ready = workflow_testkit.ready_repo(root=self.repo, slug="spec", work_branch="factory/x",
+                                            env=dict(self.env, SPEC_LINT_SKILL_ROOTS=""))
+        sys.modules.pop("workflow_testkit", None)
+        self.spec = os.path.join(self.repo, ready["spec"])
+        self.plan = ready["plan"]
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
@@ -268,9 +224,7 @@ class GrantE2ETests(unittest.TestCase):
                               capture_output=True, text=True, timeout=120, cwd=self.repo, env=self.env)
 
     def grant(self, answers=None):
-        r = self.run_py("spec_to_tasks.py", self.spec, "--envelope", self.repo)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        plan = [ln[len("ENVELOPE: "):] for ln in r.stdout.splitlines() if ln.startswith("ENVELOPE: ")][0]
+        plan = self.plan
         ans = os.path.join(self.tmp, "answers.json")
         with open(ans, "w", encoding="utf-8") as f:
             json.dump(answers or ANSWERS, f)
@@ -327,19 +281,23 @@ class GrantE2ETests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("git"), "git not installed")
     def test_e_a_branch_outside_the_pattern_asks(self):
-        # setUp already put self.repo on "factory/x"; move to a branch outside the
-        # narrower pattern this test grants against.
-        subprocess.run(["git", "-C", self.repo, "checkout", "-q", "-b", "other/x"], check=True)
+        # Grant on "factory/x" under the narrower pattern (write_grant refuses a pattern
+        # that misses the work branch), then move to a branch outside it.
         self.grant(dict(ANSWERS, branch_pattern="factory/*"))
+        subprocess.run(["git", "-C", self.repo, "checkout", "-q", "-b", "other/x"], check=True)
         rc, last = self.check("local_reversible")
         self.assertEqual(rc, 3)
         self.assertIn("reason=branch", last)
 
     @unittest.skipUnless(shutil.which("git"), "git not installed")
     def test_f_the_default_branch_is_never_covered(self):
-        # setUp already put self.repo on "factory/x"; move back onto the default branch.
-        subprocess.run(["git", "-C", self.repo, "checkout", "-q", "main"], check=True)
+        # write_grant refuses on the default branch (the workflow's work-branch step), so
+        # grant on "factory/x", then move back onto the default branch.
         self.grant()  # branch_pattern "*" would match main, but the A7 floor wins
+        subprocess.run(["git", "-C", self.repo, "checkout", "-q", "main"], check=True)
+        # main gets the same spec and plan, so only the A7 floor can answer
+        subprocess.run(["git", "-C", self.repo, "merge", "-q", "--ff-only", "factory/x"],
+                       check=True)
         rc, last = self.check("local_reversible")
         self.assertEqual(rc, 3)
         self.assertIn("reason=default-branch", last)
@@ -382,8 +340,7 @@ class GrantE2ETests(unittest.TestCase):
             self.assertIn("reason=ci-config", last)
 
     def test_g_a_grant_for_merge_is_refused(self):
-        r = self.run_py("spec_to_tasks.py", self.spec, "--envelope", self.repo)
-        plan = [ln[len("ENVELOPE: "):] for ln in r.stdout.splitlines() if ln.startswith("ENVELOPE: ")][0]
+        plan = self.plan
         ans = os.path.join(self.tmp, "answers.json")
         with open(ans, "w", encoding="utf-8") as f:
             json.dump(dict(ANSWERS, gate_policy={"local_reversible": "grant", "merge": "grant"}), f)

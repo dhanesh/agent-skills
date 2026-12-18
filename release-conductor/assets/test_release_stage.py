@@ -102,6 +102,7 @@ class StageBase(unittest.TestCase):
         self.bare = tmpdir()
         subprocess.run(["git", "init", "-q", "--bare", self.bare], check=True)
         git(root, "remote", "add", "origin", self.bare)
+        git(root, "push", "-q", "origin", "main")    # origin has main, as in a real clone
         argv = ["prep", "--root", root, "--driver", DRIVER, "--approved-by", "Dana Human",
                 "--pr-cmd", '["true"]']
         if policy:

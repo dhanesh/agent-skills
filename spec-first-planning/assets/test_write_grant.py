@@ -50,6 +50,23 @@ def _write_recipe(root, deploy_prod, rollback):
         json.dump({"deploy_prod": deploy_prod, "rollback": rollback}, f)
 
 
+class ReadyBase(unittest.TestCase):
+    """A ready repo (workflow_testkit): every pre-grant workflow step passes, so the CLI
+    writes a grant (spec R8: no flag or variable skips those checks)."""
+
+    def setUp(self):
+        import workflow_testkit as K
+        r = K.ready_repo(slug="spec")
+        self.root = r["root"]
+        self.spec = os.path.join(self.root, r["spec"])
+        self.plan_rel = r["plan"]
+        self.plan_path = os.path.join(self.root, r["plan"])
+        self.answers = K.good_answers(r)
+
+    def tearDown(self):
+        shutil.rmtree(self.root, ignore_errors=True)
+
+
 class WriteGrantBase(unittest.TestCase):
     """A temp repo with docs/spec.md = FULL and a written task-plan envelope."""
 
@@ -130,6 +147,14 @@ class TestBuildGrant(WriteGrantBase):
     def test_refused_when_accepted_by_is_blank(self):
         with self.assertRaises(write_grant.GrantRefused):
             write_grant.build_grant(self.root, "docs/spec.md", self.plan_rel, self.answers, "   ")
+
+    def test_refused_when_accepted_by_is_an_agent_id(self):
+        for name in ("agent:x", " agent:x", "Agent:planner", "AGENT:1"):
+            with self.subTest(name=name):
+                with self.assertRaises(write_grant.GrantRefused) as cm:
+                    write_grant.build_grant(self.root, "docs/spec.md", self.plan_rel,
+                                            self.answers, name)
+                self.assertIn("agent:", str(cm.exception))
 
     def test_subjects_pin_spec_and_plan(self):
         st = write_grant.build_grant(self.root, "docs/spec.md", self.plan_rel, self.answers, "Dana")
@@ -314,15 +339,6 @@ class TestCli(WriteGrantBase):
         return subprocess.run([sys.executable, _SCRIPT, *args], capture_output=True, text=True,
                               timeout=60)
 
-    def test_cli_writes_a_grant(self):
-        answers_path = self._write_answers()
-        r = self.cli("--root", self.root, "--spec", "docs/spec.md", "--plan", self.plan_path,
-                     "--answers", answers_path, "--accepted-by", "Dana")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertTrue(r.stdout.strip().startswith("GRANT: "), r.stdout)
-        path = r.stdout.strip()[len("GRANT: "):]
-        self.assertTrue(os.path.isfile(path))
-
     def test_cli_refuses_on_invalid_gate_policy(self):
         answers_path = self._write_answers(dict(self.answers, gate_policy={"merge": "auto"}))
         r = self.cli("--root", self.root, "--spec", "docs/spec.md", "--plan", self.plan_path,
@@ -440,16 +456,32 @@ class TestCli(WriteGrantBase):
         finally:
             shutil.rmtree(outside, ignore_errors=True)
 
+
+class TestCliGrant(ReadyBase):
+    """The CLI writes a grant in a ready repo."""
+
+    _write_answers = TestCli._write_answers
+    cli = TestCli.cli
+
+    def test_cli_writes_a_grant(self):
+        answers_path = self._write_answers()
+        r = self.cli("--root", self.root, "--spec", "docs/spec.md", "--plan", self.plan_path,
+                     "--answers", answers_path, "--accepted-by", "Dana")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        last = r.stdout.strip().splitlines()[-1]
+        self.assertTrue(last.startswith("GRANT: "), r.stdout)
+        path = last[len("GRANT: "):]
+        self.assertTrue(os.path.isfile(path))
+
     def test_cli_dotslash_spec_and_plan_still_succeed(self):
         answers_path = self._write_answers()
         r = self.cli("--root", self.root, "--spec", "./docs/spec.md", "--plan",
                      "./" + self.plan_rel, "--answers", answers_path, "--accepted-by", "Dana")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertTrue(r.stdout.strip().startswith("GRANT: "))
+        self.assertTrue(r.stdout.strip().splitlines()[-1].startswith("GRANT: "))
 
 
-
-class TestReentry(WriteGrantBase):
+class TestReentry(ReadyBase):
     """Task 5: the grant can carry consent to scheduled re-entry, from answers.reentry.
     `reentry_problems`/`REENTRY_DEFAULTS` are Task 1's, in contract_check.py — this only
     checks that write_grant.py wires answers.reentry into the payload and refuses to
@@ -936,7 +968,7 @@ class TestReleaseDefaults(WriteGrantBase):
         self.assertEqual(contract_check.grant_violations(st), [])
 
 
-class TestGitExclude(WriteGrantBase):
+class TestGitExclude(ReadyBase):
     """A grant is one person's acceptance: write_grant keeps it out of commits (I1)."""
 
     _write_answers = TestCli._write_answers
@@ -955,9 +987,7 @@ class TestGitExclude(WriteGrantBase):
         with open(os.path.join(self.root, ".git", "info", "exclude"), encoding="utf-8") as f:
             return f.read()
 
-    @unittest.skipIf(shutil.which("git") is None, "git is not installed")
     def test_the_exclude_line_is_added_exactly_once(self):
-        subprocess.run(["git", "init", "-q", self.root], check=True)
         before = self._exclude()
         r = self._run()
         self.assertIn("kept out of commits", r.stdout)
@@ -969,23 +999,35 @@ class TestGitExclude(WriteGrantBase):
                              "--untracked-files=all"], capture_output=True, text=True, check=True)
         self.assertNotIn("autonomy-grant-v1-", st.stdout)
 
+    # A grant needs a git repo now (the workflow's work-branch step), so the shapes of
+    # .git that no grant can reach are tested on exclude_grants itself.
+    def bare(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        return d
+
+    def read_exclude(self, d):
+        with open(os.path.join(d, ".git", "info", "exclude"), encoding="utf-8") as f:
+            return f.read()
+
     def test_a_missing_info_dir_is_created(self):
-        os.makedirs(os.path.join(self.root, ".git"))
-        self._run()
-        self.assertEqual(self._exclude().splitlines(), [self.EXCLUDE_LINE])
+        d = self.bare()
+        os.makedirs(os.path.join(d, ".git"))
+        self.assertTrue(write_grant.exclude_grants(d))
+        self.assertEqual(self.read_exclude(d).splitlines(), [self.EXCLUDE_LINE])
 
     def test_an_exclude_without_a_trailing_newline_keeps_its_last_line(self):
-        os.makedirs(os.path.join(self.root, ".git", "info"))
-        with open(os.path.join(self.root, ".git", "info", "exclude"), "w",
-                  encoding="utf-8") as f:
+        d = self.bare()
+        os.makedirs(os.path.join(d, ".git", "info"))
+        with open(os.path.join(d, ".git", "info", "exclude"), "w", encoding="utf-8") as f:
             f.write("*.log")
-        self._run()
-        self.assertEqual(self._exclude().splitlines(), ["*.log", self.EXCLUDE_LINE])
+        write_grant.exclude_grants(d)
+        self.assertEqual(self.read_exclude(d).splitlines(), ["*.log", self.EXCLUDE_LINE])
 
     def test_no_git_dir_writes_no_exclude(self):
-        r = self._run()
-        self.assertFalse(os.path.exists(os.path.join(self.root, ".git")))
-        self.assertNotIn("kept out of commits", r.stdout)
+        d = self.bare()
+        self.assertFalse(write_grant.exclude_grants(d))
+        self.assertFalse(os.path.exists(os.path.join(d, ".git")))
 
 class MatcherIdentityTests(unittest.TestCase):
     """#10: the matcher (and R43's release.py argv list) is copied from release-conductor's

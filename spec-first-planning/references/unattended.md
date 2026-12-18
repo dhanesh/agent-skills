@@ -106,13 +106,12 @@ merges, the checked rule fails the decision. So when a decision has no
 as a whole token, `spec_lint.py --unattended` prints one line:
 
 ```
-NOTE: <decision id> cites <names>, which no tracked code holds yet and <requirement ids> name; once one is built, the checked rule fails this decision: add a [checked: <argv>] that holds after the merge, or write the names without backticks
+NOTE: <decision id> cites <names>, which no tracked code holds yet and <requirement ids> name; once one is built, the checked rule fails this decision: a [checked: <argv>] cannot hold before the build, so write the names without backticks
 ```
 
 The note is for the CLI only. It is not a FAIL, it is not a survey line, and a grant can
 still be written. It uses the same search as the checked rule, so a name gets the note or
-the FAIL, never both. Before the grant, do one of the two things that the line says: add
-a checked command that holds after the merge, or write the names without backticks.
+the FAIL, never both. Before the grant, write the names without backticks. Do not add a checked command: it runs before the build, so it cannot hold yet.
 
 A version bump also prints one `PIN-RECIPE: <file> pins "<old>" for <skill>; recipes are
 owner edits: ask the owner to update it` line for each tracked recipe under
@@ -238,10 +237,11 @@ and skip what the conversation has already answered:
     constraints supply the predicates: `forge.py coverage` lists each one with its proof.
     A requirement with no observable predicate ("tests pass" is not one) leaves the
     unattended plan: plan it attended.
-11. **Branch.** Which branches the grant covers (`branch_pattern`). Use a work-branch
-    glob such as `factory/*`, and start the run on a branch that matches it, e.g.
-    `git switch -c factory/work` — any name but `factory/<plan-slug>`, which
-    factory-conductor creates as its run branch.
+11. **Branch.** Which branches the grant covers (`branch_pattern`). It must match the
+    work branch you are on and the run branch `factory/<plan-slug>`, which
+    factory-conductor creates. Give a list of the work branch and `factory/*`, for
+    example `["feat/export-csv", "factory/*"]`. The work branch can be any name but
+    `factory/<plan-slug>`.
 12. **Release defaults (optional, only when the project uses release-conductor).** Ask:
     "When this work is released, what bump level — patch, minor or major? May the run
     grant staging deploys? May it grant tag pushes?" The answer becomes
@@ -338,6 +338,8 @@ After `TASKS_RESULT: PASS` and the plan envelope, show the user one screen:
 - the budget: which caps are enforced, and which parts are only recorded (`stop_on`, and
   tokens and dollars that `enforce` does not name);
 - the System One setting;
+- every `CHANGES_TESTS: <path>` line that `write_grant.py --check-answers` prints: the test
+  files whose pinned behaviour the spec changes on purpose, which finish lets change;
 - the gate-plan result: the `GATE_PLAN:` line and the slowest `TIME:` line for a plain
   plan, "not timed" for an intake or idea plan, or "gate-plan not run:
   verification-skill-forge is not installed" (SKILL.md, Unattended mode, gives the command);
@@ -364,14 +366,48 @@ not need the flag.
 
 ## answers.json
 
+**The workflow checks.** Before it writes the grant, `write_grant.py` runs every step
+of the feature's workflow before the grant (`workflow.py`: work-branch, spec, lint,
+verify-loop, safety-net, security-baseline, plan, verify-skill, gate-plan). It runs each
+check again, every time. No flag or variable skips them. While a step is not done, it
+prints `REFUSED: workflow step <step> is not done: <the step's line>` and writes
+no grant. It records its last `REFUSED:` line in the workflow file. A refusal that is
+not a workflow step or an answer check (a stale plan, for one) makes `workflow.py next`
+print `STOP: human grant <reason>`. When the feature has no workflow file, it makes one. It also refuses answers
+that would stop a later step:
+
+- `gate_policy` must give `push_branch` and `open_pr` the value `grant`.
+- `gate_policy` must give `local_reversible` the value `grant` or `auto`.
+- `branch_pattern` must match the work branch and the run branch `factory/<plan-slug>`:
+  a list of the work branch and `factory/*`, as in the example below.
+- `budget.wall_clock_min` must be a positive whole number.
+
+Run `write_grant.py ... --check-answers` (no `--accepted-by` needed) before you show the
+grant summary. It applies every refusal, the workflow checks included. It writes no grant, no
+workflow file and no refusal record; its check runs keep their captures under the
+git-excluded `.skill-contract/`.
+It prints `CHECK_ANSWERS: PASS` when the grant would be written. The grant carries a
+`workflow` block (the slug, the grant commit, the work branch, the plan and the rails),
+and `workflow.py next` reads it, so the steps before the grant do not run again.
+
+**Renew a lapsed grant mid-run.** When the grant expires or is revoked after
+`conductor init`, `workflow.py next` prints `STOP: human grant`. Show the human the
+summary again. After their yes, run `write_grant.py` with the same arguments and add
+`--renew <old grant id>` (the old grant's file name without `.json`). It checks only the
+answers and the plan pin. It runs no workflow step check, because the tree is on the run
+branch with merged tasks. It copies the old grant's `workflow` block, so the grant commit
+and the human records stay the same, and prints them on `RENEW:` lines. Then `next`
+prints `NEXT: conductor factory-conductor resume`.
+
 `write_grant.py` accepts exactly these 9 keys and refuses any other:
-`branch_pattern`, `gate_policy` and `expires_at` are required, and `budget`,
+`branch_pattern` (one glob, or a list of globs), `gate_policy` and `expires_at` are
+required, and `budget`,
 `stop_on`, `defaults`, `system_one`, `reentry` and `release_defaults` are optional. A
 filled example:
 
 ```json
 {
-  "branch_pattern": "factory/*",
+  "branch_pattern": ["feat/export-csv", "factory/*"],
   "gate_policy": {
     "read_only": "auto",
     "local_reversible": "auto",

@@ -147,7 +147,7 @@ def _newest_grant_time(root):
 
 
 def write_grant(root, plan, policy=None, minutes=60, now=None, budget=None,
-                branch_pattern="factory/*", reentry=None):
+                branch_pattern="factory/*", reentry=None, extra=None):
     """A human-accepted grant pinning docs/spec.md and the plan envelope at `plan`.
 
     `minutes` sets expires_at relative to generatedAtTime; a negative value writes an
@@ -168,6 +168,7 @@ def write_grant(root, plan, policy=None, minutes=60, now=None, budget=None,
            "system_one": {"allowed": False}, "revoked": False}
     if reentry is not None:
         pay["reentry"] = reentry
+    pay.update(extra or {})                  # more payload keys (workflow_waivers, say)
     a = {"test": "grant-accepted", "assertedBy": {"human": "Dana"},
          "result": {"outcome": "passed"},
          "command": ["{python}", "{skill_dir:spec-first-planning}/assets/spec_lint.py",
@@ -192,7 +193,7 @@ def revoke(root):
 
 
 def new_run(root, plan, run_branch="factory/p", base_branch="main", budget=None, grant=True,
-            policy=None):
+            policy=None, grant_extra=None):
     """A State over a real task-plan envelope (holding the payload `plan`) and, unless
     grant=False, a covering grant (its gate_policy is `policy`, DEFAULT_POLICY when None).
     Returns (state, plan envelope path)."""
@@ -201,7 +202,7 @@ def new_run(root, plan, run_branch="factory/p", base_branch="main", budget=None,
         sha = hashlib.sha256(f.read()).hexdigest()
     gid = None
     if grant:
-        g = write_grant(root, path, policy=policy)
+        g = write_grant(root, path, policy=policy, extra=grant_extra)
         gid = os.path.basename(g)[:-len(".json")]
     st = C.State.new(root=root, run_id=C.new_run_id(), plan=plan, plan_envelope=path,
                      plan_sha256=sha, grant_id=gid, run_branch=run_branch,

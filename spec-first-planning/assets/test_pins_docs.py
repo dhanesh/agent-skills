@@ -91,7 +91,7 @@ class CheckedSentenceScope(unittest.TestCase):
     def test_skill_md_scopes_the_must_to_unattended(self):
         t = flat(read("SKILL.md"))
         self.assertIn("the lint sees only backticked names, so under `--unattended` you must "
-                      "give every decision that claims something about code a "
+                      "give every decision that claims something about existing code a "
                       "`[checked: <argv>]` command, with or without backticks, because", t)
 
     def test_readme_and_spec_format_scope_it_too(self):

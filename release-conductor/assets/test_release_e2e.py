@@ -123,6 +123,7 @@ class Project:
         self.bare = tmpdir()
         subprocess.run(["git", "init", "-q", "--bare", self.bare], check=True)
         git(self.root, "remote", "add", "origin", self.bare)
+        git(self.root, "push", "-q", "origin", "main")    # origin has main, as in a real clone
 
     # -- fixtures --
     def commit_file(self, rel, text, msg="change", root=None):

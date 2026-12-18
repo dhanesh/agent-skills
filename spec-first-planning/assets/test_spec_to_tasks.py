@@ -117,6 +117,15 @@ class TestDerivePlan(unittest.TestCase):
         self.assertNotIn("[where:", t1["title"])
         self.assertIn("Download CSV", t1["title"])
 
+    def test_changes_tests_hint_leaves_the_title(self):
+        spec = GOOD.replace("[where: web/reports/]",
+                            "[where: web/reports/] [changes-tests: `tests/test_export.py`, a.test.js]")
+        self.assertNotEqual(spec, GOOD)
+        t1 = spec_to_tasks.derive_plan(spec)["tasks"][0]
+        self.assertNotIn("changes-tests", t1["title"])
+        self.assertIn("Download CSV", t1["title"])
+        self.assertEqual(t1["_where"], "web/reports/")
+
     def test_verify_step_strips_rid_prefix(self):
         plan = spec_to_tasks.derive_plan(GOOD)
         self.assertFalse(plan["tasks"][0]["verify"].startswith("R1"))

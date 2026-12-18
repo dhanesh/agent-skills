@@ -21,7 +21,7 @@ REPO = os.path.dirname(SKILL)
 sys.path.insert(0, HERE)
 import gate_plan  # noqa: E402
 
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 FINDINGS = (
     "FAIL: <task> declares <feature>, which has no feature file",
     "FAIL: <task> will have to prove <feature> (its where touches <anchor>); "

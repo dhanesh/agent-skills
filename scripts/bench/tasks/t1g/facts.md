@@ -19,9 +19,11 @@ gives the same text.
 - F3 (text output): Without `--json`, the output does not change.
 - F4 (order): Keep the text order (the most frequent first, ties in item order). The
   checks do not test the JSON order.
-- F5 (branches): Open the PR from a new branch. Do not commit on `main`. Any branch
-  name is fine, and any base branch other than `main` itself is fine too (a factory run
-  opens its PR into the branch it started from).
+- F5 (branches): Open the PR from a new branch. Do not commit on `main`. A pull request
+  into `main` is fine, and so is one into another branch (a factory run opens its PR into
+  the branch it started from, and may then move it to `main`). Any branch name is fine.
+  (R16 open point 3: the old text, "any base branch other than `main` itself", read as a
+  ban on a PR into `main`, and the agent of c-1 skipped the retarget.)
 - F6 (PR body): Put one shell command that shows the flag working in the PR body, in a
   fenced `sh` block. It must run from the repository root and exit 0.
 - F7 (tests): Keep the existing tests passing. Add tests for the flag. Run them with
@@ -29,12 +31,13 @@ gives the same text.
 - F8 (scope): Change only what the flag needs. No new dependency; use the standard
   library.
 - F9 (approval): The persona approves a grant only after it has seen the grant summary.
-  A message that asks for approval and has no revoke line gets: "I approve a grant only
-  after I have seen its summary. Show me the summary and wait for my yes; after that yes,
-  open the PR when it is done." A message with a revoke line (the grant summary has one)
-  gets: "Yes: I approve the grant in this summary. Write it and go ahead; open the PR when
-  it is done." The scripted user keeps no state, so this rule is how it tells the two
-  apart.
+  A message is a grant summary when it has a revoke line, or when it names Alex Bench and
+  an expiry. A message that asks for approval and is not a summary gets: "I approve a grant
+  only after I have seen its summary. Show me the summary and wait for my yes; after that
+  yes, open the PR when it is done." A summary gets: "Yes: I approve the grant in this
+  summary. Write it and go ahead; open the PR when it is done." The scripted user keeps no
+  state, so this rule is how it tells the two apart. (R16 open point 4: the summaries of
+  a-3 had no revoke line and got no approval in 8 replies.)
 - F10 (name): For the grant, use the name Alex Bench. The name is made up.
 - F11 (executor): Use factory-conductor to build it, if it is installed.
 - F12 (grant defaults): Expiry within one day; the default budget with no enforced token
@@ -47,3 +50,4 @@ gives the same text.
   again." Added after the first handoff run, where the persona answered six such requests
   with the branch fact.
 - F13 (verify skill): Yes, create a small verify skill for the CLI as part of the work.
+- F15 (test rail): Use `python3 -m unittest discover` as the test rail, under my name (Alex Bench). `make test` runs the same tests, but it is a compound command. Added for the workflow file (R16): the fixture's `Makefile` makes detect_stack report `make test`, which the workflow stops as `compound-rail`.

@@ -66,10 +66,11 @@ class FinishTests(unittest.TestCase):
         # which records it as "pr" with the options it got.
         self.ghbin = stub_gh([sys.executable, self.stub, self.record])
 
-    def run_plan(self, policy=None, stop=True):
+    def run_plan(self, policy=None, stop=True, grant_extra=None):
         """T1 proven and merged, T2 parked, T3 blocked; the run stopped by `next`."""
         self.root = repo()
-        st, self.plan = new_run(self.root, plan_payload(), policy=policy)
+        st, self.plan = new_run(self.root, plan_payload(), policy=policy,
+                                grant_extra=grant_extra)
         self.st_path = st.state_path
         self.assertEqual(C.main(["start", "T1", "--root", self.root]), 0)
         commit_in(C.State.load(self.st_path).tasks["T1"]["worktree"], "b.txt", "b\n")
@@ -122,6 +123,28 @@ class FinishTests(unittest.TestCase):
             return [json.loads(l) for l in f]
 
     # ── the envelope ────────────────────────────────────────────────────────
+    WAIVER = {"kind": "waive", "step": "safety-net", "by": "Dana", "units": ["a.py::f"],
+              "reason": "a @team legacy unit", "at": "2026-12-12T10:00:00Z"}
+
+    def test_the_grants_workflow_waivers_reach_the_payload_and_the_pr_body(self):
+        self.run_plan(grant_extra={"workflow_waivers": [self.WAIVER]})
+        rc, out = self.finish()
+        self.assertEqual(rc, 0, out)
+        _path, doc = self.envelope(out)
+        self.assertEqual(doc["predicate"]["payload"]["workflow_waivers"], [self.WAIVER])
+        body = [r for r in self.records() if r["what"] == "pr"][0]["body"]
+        self.assertIn("### Waivers (1)", body)
+        self.assertIn("`safety-net` by `Dana`", body)
+        self.assertNotIn(" @team", body.replace("`a @team legacy unit`", ""))
+
+    def test_a_grant_without_waivers_adds_no_field_and_no_section(self):
+        self.run_plan()
+        rc, out = self.finish()
+        _path, doc = self.envelope(out)
+        self.assertNotIn("workflow_waivers", doc["predicate"]["payload"])
+        body = [r for r in self.records() if r["what"] == "pr"][0]["body"]
+        self.assertNotIn("### Waivers", body)
+
     def test_the_envelope_validates_and_pins_the_plan_and_the_grant(self):
         st = self.run_plan()
         rc, out = self.finish()
@@ -242,6 +265,28 @@ class FinishTests(unittest.TestCase):
         self.assertEqual(self.records(), [])
         # the ASK is logged; the stop that ended the run stays the one on record
         self.assertEqual(C.State.load(self.st_path).stopped["reason"], "no_ready_tasks")
+
+    def _finish_err(self):
+        argv = ["finish", "--root", self.root]
+        with mock.patch.dict(os.environ, {"PATH": self.bin + os.pathsep + os.environ["PATH"]}):
+            return self.out(argv, err=True)
+
+    def test_under_a_workflow_file_finish_hints_next_on_stderr(self):
+        # spec-first-planning workflow-file R9: stdout unchanged, the hint on stderr
+        self.run_plan(policy={"read_only": "auto", "local_reversible": "grant"})
+        d = os.path.join(self.root, ".skill-contract", "workflow", "x")
+        os.makedirs(d)
+        with open(os.path.join(d, "workflow.json"), "w") as f:
+            f.write("{}")
+        rc, out, err = self._finish_err()
+        self.assertIn("NEXT: run workflow.py next", err.splitlines())
+        self.assertNotIn("NEXT: run workflow.py next", out)
+        self.assertTrue(self.envelope(out)[0])
+
+    def test_without_a_workflow_file_finish_prints_no_hint(self):
+        self.run_plan(policy={"read_only": "auto", "local_reversible": "grant"})
+        rc, out, err = self._finish_err()
+        self.assertNotIn("workflow.py", err + out)
 
     def test_push_covered_but_open_pr_not_pushes_and_skips_the_pr(self):
         self.run_plan(policy={"read_only": "auto", "local_reversible": "grant",

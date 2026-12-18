@@ -32,13 +32,14 @@ flowchart LR
     out_factory_conductor["factory-conductor"]
     out_ops_intake["ops-intake"]
     out_release_conductor["release-conductor"]
+    out_security_posture_audit["security-posture-audit"]
     out_test_safety_net["test-safety-net"]
     out_verification_skill_forge["verification-skill-forge"]
     out_verifier_installer["verifier-installer"]
   end
   in_ai_migration_operating_model --o|"when: the ask changes behaviour instead of keeping it<br/>why: a contract change is a feature"| self_spec_first_planning
   in_bug_autopsy --o|"when: a post-mortem proposes a Missing rule and the owner promotes it<br/>why: specs import the rule from docs/ontology.md with USE"| self_spec_first_planning
-  in_factory_conductor -->|"when: the plan has no grant<br/>why: unattended mode asks every decision, then writes the grant"| self_spec_first_planning
+  in_factory_conductor -->|"when: the plan has no grant, or a run under a workflow file stops<br/>why: it writes the grant, and its workflow judges each stop"| self_spec_first_planning
   in_factory_pipeline -->|"when: before any stage, and for each plan<br/>why: it checks the grant, drafts and checks specs, derives plan grants"| self_spec_first_planning
   in_idea_validation ==>|"when: the human decides go<br/>why: the brief becomes a spec and a plan<br/>envelope: idea-brief/v1"| self_spec_first_planning
   in_ops_intake ==>|"when: the human picks a queue item<br/>why: the item becomes a spec and a plan<br/>envelope: intake-item/v1"| self_spec_first_planning
@@ -47,6 +48,7 @@ flowchart LR
   self_spec_first_planning ==>|"when: unattended mode, after the human says yes<br/>why: it runs the plan to an open PR<br/>envelope: task-plan/v1, autonomy-grant/v1"| out_factory_conductor
   self_spec_first_planning ==>|"when: the plan comes from an intake item<br/>why: ops-intake marks the item planned<br/>envelope: task-plan/v1"| out_ops_intake
   self_spec_first_planning ==>|"when: the project releases with release-conductor<br/>why: the grant carries release defaults<br/>envelope: autonomy-grant/v1"| out_release_conductor
+  self_spec_first_planning -->|"when: unattended: the workflow's security-baseline step<br/>why: the baseline must match a clean clone of HEAD before the grant"| out_security_posture_audit
   self_spec_first_planning ==>|"when: an unattended grant covers the run<br/>why: the grant lifts its confirm step<br/>envelope: autonomy-grant/v1"| out_test_safety_net
   self_spec_first_planning -->|"when: unattended: before the grant summary, or no verify skill or contract<br/>why: gate-plan checks the plan, and it writes verify skills and contracts"| out_verification_skill_forge
   self_spec_first_planning ==>|"when: an unattended grant covers the run<br/>why: the grant lifts its confirm step<br/>envelope: autonomy-grant/v1"| out_verifier_installer
@@ -56,6 +58,8 @@ flowchart LR
 
 An arrow from A to B means A sends work or data to B. `==>` contract envelope, `-->` required, `--o` handoff (you start the next skill), `-.->` optional (only when installed). The map of all skills is in the [root README](../README.md#how-the-skills-fit-together).
 <!-- skill-graph:end -->
+**2.19.0.** `assets/workflow.py` sequences the 15-step feature-unattended template: `init`, then `next`, which prints one line (`NEXT:`, `WAIT:`, `STOP:` or `DONE`) from work branch to merge. It adds the human commands `waive`, `attest`, `clear-progress`, `changes-tests` and `restart-run`, and `summary`. `write_grant.py` gains `--renew` and copies waivers, attestations and approvals into the grant payload. SKILL.md tells the agent to run `workflow.py init` and `next`, to show `summary` before the yes, and that the workflow line wins. The planned-code note now says only "write the names without backticks": gate-plan runs each `[checked: <argv>]` before the build, so a command that holds only after the merge fails there. The rule that every decision about code needs a checked command now covers existing code only. Spec: `docs/factory/2026-12-10-workflow-file-spec.md`.
+
 **2.18.0.** The description was rewritten by a SkillOpt run (microsoft/SkillOpt) against one-call trigger probes. It now opens with the ask-first, step-away case, quotes four ways a user says it, and names what it is not for (one-line edits, renames, typo fixes, explanations, test runs). On 2026-12-10, with 3 sessions a probe: the held-out step-away requests went from 0/6 to 6/6, all step-away requests from 0/12 to 12/12, and the four requests that must not trigger it stayed 12/12. All probes share one template (a flag for a small CLI, then a PR), so this shows generalisation within that family only. The run plan and the result are in `docs/decisions.md`.
 
 **2.17.0.** Two rules for unattended mode. When the skill chooses it, it tells the user in the question round that one more explicit yes will be needed on the grant summary, after the plan exists, and asks for the name that goes on the grant. When it cannot write a grant (no name, no yes, or the user is gone), it does not call the work unattended or hand it to factory-conductor: it says that no grant was written and why, then waits, or builds in the session as attended work when the user asked it to build anyway. In the value-given-use runs (2026-12-07), all three sessions with this skill announced unattended mode, got no name and no second yes, and then built the change themselves under that label.

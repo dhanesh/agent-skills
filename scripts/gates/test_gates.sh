@@ -198,6 +198,26 @@ else
   bad "ab-report unit suite"
 fi
 
+# ── check_dropped_rows: a lean body names what replaces each dropped rule ────
+# workflow-file spec R17. The unit suite builds a small register, body and log.
+CDR="$GATES/test_check_dropped_rows.py"
+if out="$(python3 "$CDR" 2>&1)"; then
+  ok "check_dropped_rows drop table and refusals ($(printf '%s\n' "$out" | sed -n 's/^Ran \([0-9]*\) tests.*/\1/p') tests)"
+else
+  printf '%s\n' "$out" | tail -20 | sed 's/^/  /'
+  bad "check_dropped_rows unit suite"
+fi
+
+# ── install-factory: pinned sha256, every harness, never ~/.continue ─────────
+# workflow-file spec R21. A temporary HOME, fake harness folders, a local tarball.
+INST="$GATES/../test_install_factory.sh"
+if out="$(sh "$INST" 2>&1)"; then
+  ok "install-factory.sh pins, targets and doctor ($(printf '%s\n' "$out" | grep -c '^ok:') checks)"
+else
+  printf '%s\n' "$out" | grep -v '^ok:' | tail -20 | sed 's/^/  /'
+  bad "install-factory suite"
+fi
+
 # ── software-factory plugin: manifest, router and agent tool limits ─────────
 # docs/factory/2026-12-16-software-factory-plugin-spec.md, R1 to R7. The suite
 # checks the shipped package and plants one fault per rule in a temp copy.
@@ -268,9 +288,20 @@ fi
 # suite is offline: the launcher suites use fake_claude.py, never the real
 # claude, and point HOME and BENCH_REAL_HOME at scratch folders.
 BENCH_DIR="$GATES/../bench"
-for suite in test_stats.py test_scripted_user.py test_bench_cli.py test_fake_claude.py \
+BENCH_SUITES="test_stats.py test_scripted_user.py test_bench_cli.py test_fake_claude.py \
              test_gh_shim.py test_session.py test_isolate.py test_launch.py test_collect.py \
-             test_elicit.py test_splice_description.py; do
+             test_elicit.py test_splice_description.py test_check_frozen_plan.py \
+             test_t1g_pr_command.py"
+# A suite missing from the list above would never run: every test_*.py in the bench
+# folder is either listed or is test_bench.py, which runs in the section above.
+for f in "$BENCH_DIR"/test_*.py; do
+  name="$(basename "$f")"
+  case " $(echo $BENCH_SUITES) test_bench.py " in
+    *" $name "*) ;;
+    *) bad "bench $name is in no suite list of test_gates.sh; add it to BENCH_SUITES" ;;
+  esac
+done
+for suite in $BENCH_SUITES; do
   if [ ! -f "$BENCH_DIR/$suite" ]; then
     bad "bench $suite not found at $BENCH_DIR/$suite; restore scripts/bench/$suite"
     continue

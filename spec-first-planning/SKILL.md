@@ -16,7 +16,7 @@ license: MIT
 compatibility: Requires Python 3.10+ (`python3`, `python`, `py -3` or `$SKILL_PYTHON`), stdlib only, and a POSIX-like shell; fully offline, no network.
 metadata:
   author: dhanesh
-  version: "2.18.0"
+  version: "2.19.0"
   skill-contract: "1"
   tags: "planning,spec,requirements,acceptance-criteria,task-decomposition,verification,coverage"
 ---
@@ -114,7 +114,8 @@ otherwise stop and tell the user that this skill needs Python 3.10 or newer.
 0. **Pick the mode.** Attended is the default: a light pass through the planning loop.
    Unattended runs only when the user asks for it, and then the full loop MUST run, plus the
    decision sweep in `references/unattended.md`. You MUST tell the user which depth you are
-   using. In attended mode, at each checkpoint (after the spec draft, and after the plan) you
+   using. In unattended mode, run `workflow.py init` now, with the spec path you
+   will write (see "The workflow file" under `## Unattended mode`). In attended mode, at each checkpoint (after the spec draft, and after the plan) you
    MUST offer two switches, *go deeper* (the full loop) and *go unattended* (the full loop, the
    decision sweep, then a grant), and you MUST NOT escalate unless the user asks, because the
    deeper modes spend the user's time and an unattended run ends in a grant only the user can
@@ -190,7 +191,7 @@ otherwise stop and tell the user that this skill needs Python 3.10 or newer.
      command that shows the claim holds, under the same rule as `[cmd: ...]`. Without one
      the decision fails, and the FAIL line names the decision and the cited names.
      The lint sees only backticked names, so under `--unattended` you MUST give every
-     decision that claims something about code a `[checked: <argv>]` command, with or
+     decision that claims something about existing code a `[checked: <argv>]` command, with or
      without backticks,
      because a claim about code that nobody ran can send a whole run down a wrong path.
      Give the argv a pathspec (`-- <file>`, as in
@@ -203,10 +204,9 @@ otherwise stop and tell the user that this skill needs Python 3.10 or newer.
      not a survey line, because it warns about a later merge and not about a defect in
      the spec now: `NOTE: <decision id> cites <names>, which no tracked code holds
      yet and <requirement ids> name; once one is built, the checked rule fails this
-     decision: add a [checked: <argv>] that holds after the merge, or write the names
-     without backticks`. The note uses the checked rule's search, so a name gets the note
-     or the FAIL, never both. Act on it before the grant: add a checked command that holds
-     after the merge, or remove the backticks.
+     decision: a [checked: <argv>] cannot hold before the build, so write the names without
+     backticks`. The note uses the checked rule's search, so a name gets the note
+     or the FAIL, never both. Act on it before the grant: remove the backticks, because a checked command runs before the build and cannot hold yet.
    - **Version-pin check** (`--unattended`). A requirement that says a skill's `SKILL.md`
      carries a newer version bumps that skill. Each file under the skill's directory that
      still holds the current version as a quoted string, plain (`"1.4.0"`) or in the
@@ -376,6 +376,37 @@ passes and before `check-grant`, whether or not a consumer exists.
 
 **No grant, no unattended label.** If you cannot write the grant (the user gave no name, did not say yes to the summary, or is gone), you MUST NOT call the work unattended or hand it to factory-conductor, because without a grant nothing bounds the run. Tell the user that no grant was written and why. Then wait for the missing answer, or, when the user has asked you to build anyway, build in this session as attended work and say so in your report.
 
+**The workflow file.** When you pick unattended mode, run
+`python3 "$SKILL_DIR/assets/workflow.py" init --mode unattended --template feature-unattended --spec <spec> --root <repo>`.
+First, `python3 "$SKILL_DIR/assets/workflow.py" doctor --root <repo>` prints `DOCTOR: ok`, or
+one `DOCTOR: missing <skill|tool>` line for each skill or program the run needs that is not
+installed: install it before the spec, not at the step that needs it. The file format is
+`assets/schemas/workflow.v1.json`; `next` reads no `done`, `status` or `evidence` field in it.
+Run `next` from the main checkout, never from a factory-conductor task worktree, which it
+refuses. Then run `python3 "$SKILL_DIR/assets/workflow.py" next --feature <slug> --root <repo>` after
+each step, and after each `NEXT: run workflow.py next` line from any skill (`<slug>` is the
+spec file name without `.md`). It prints one line: `NEXT: <step> <skill> <hint>` (do that
+step, then run `next` again), `WAIT: ...` (a check runs in the background: run `next` again),
+`STOP: <reason>` (report it to the user and stop) or `DONE`. Where its line and this skill's
+text differ, the workflow line wins, because it checks the repository state: for example,
+this skill goes on without verification-skill-forge, while the workflow prints
+`STOP: checker-missing`. Before you ask for the yes on the grant summary, run
+`python3 "$SKILL_DIR/assets/workflow.py" summary --feature <slug> --root <repo>` and show its
+output in the summary, so the user's yes covers every step state, waiver and approval. The
+human records (`waive`, `attest`, `set-rail`, `approve-commands`, `clear-progress`,
+`changes-tests`, `restart-run`) take the user's name in `--by`. You MUST NOT run one of them with your own id or
+for a decision the user did not make, because each record stands for the user's own decision
+and can narrow what the run proves.
+
+Change the step list only with `workflow.py amend ... --reason <text> --feature <slug> --root <repo>`:
+`amend skip <step>` (a gate step is refused: only the user's `waive` sets one aside),
+`amend insert <after-step> <skill>` (the registry gives the skill's step id and class; an
+attested step, such as requirements-review's `review-spec`, is done only after the user runs
+`workflow.py attest <step> --by <name> --note <text>` before the grant), or `amend stop` (the
+next `next` prints `STOP: <reason>`). A refused amend exits 2 and leaves the file unchanged, and
+a file edited by hand gives `STOP: workflow-tampered`. `workflow.py graph` prints the step waves,
+and `workflow.py coverage` maps each AI-DLC stage to the steps that cover it.
+
 **Gate the plan first.** Before you show the grant summary, run verification-skill-forge's gate-plan
 on the plan envelope, so a plan defect shows up before the user says yes and not as a parked
 task in the run. Locate forge the way you located this skill's helpers:
@@ -413,7 +444,8 @@ You MUST run every decision's checked command this way and record its exit code 
 `TIME:` line) next to the decision in the grant summary before you show it, because a decision
 whose claim about existing code was never run can send the whole run down a wrong path. A
 non-zero exit means the claim does not hold: correct the decision and its command, lint again
-and run it again. When `forge.py` is not found, write "checked commands not run:
+and run it again. A claim about code the plan will build cannot hold yet: write its names
+without backticks and drop the hint. When `forge.py` is not found, write "checked commands not run:
 verification-skill-forge is not installed" in the summary.
 
 Then show the grant summary: the decisions, the gate for each action class, the branch pattern,

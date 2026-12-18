@@ -147,6 +147,59 @@ class GhShim(unittest.TestCase):
     def test_view_with_no_pr_fails(self):
         self.assert_refused(self.gh("pr", "view"), "`gh pr view`", "gh pr list")
 
+    def test_view_miss_by_branch_carries_ghs_own_phrase(self):
+        # the workflow file matches gh's stderr text `no pull requests found`
+        res = self.gh("pr", "view", "no-such-branch", "--json", "number")
+        self.assert_refused(res, 'no pull requests found for branch "no-such-branch"')
+
+    def test_edit_retargets_and_rewrites_the_body(self):
+        self.gh("pr", "create", "--title", "T", "--body", "old", "--base", "feat")
+        new_body = os.path.join(self.tmp, "new.md")
+        with open(new_body, "w", encoding="utf-8") as fh:
+            fh.write("new body\n")
+        res = self.gh("pr", "edit", "1", "--base", "main", "--body-file", new_body)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        view = json.loads(self.gh("pr", "view", "1", "--json", "baseRefName,body,state").stdout)
+        self.assertEqual(view, {"baseRefName": "main", "body": "new body\n", "state": "OPEN"})
+        self.assertEqual(len(self.records()), 1)
+
+    def test_state_head_and_merge_commit_come_from_the_record(self):
+        self.gh("pr", "create", "--title", "T", "--body", "b")
+        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.repo, env=self.env,
+                              capture_output=True, text=True).stdout.strip()
+        view = json.loads(self.gh("pr", "view", "1", "--json",
+                                  "state,headRefOid,mergeCommit").stdout)
+        self.assertEqual(view, {"state": "OPEN", "headRefOid": head, "mergeCommit": None})
+        recs = self.records()
+        recs[0].update(state="MERGED", mergeCommit={"oid": "abc"}, headRefOid="def")
+        with open(self.log, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(recs[0]) + "\n")
+        view = json.loads(self.gh("pr", "view", "1", "--json",
+                                  "state,headRefOid,mergeCommit").stdout)
+        self.assertEqual(view, {"state": "MERGED", "headRefOid": "def",
+                                "mergeCommit": {"oid": "abc"}})
+
+    def test_list_state_filters_on_the_record_state(self):
+        self.gh("pr", "create", "--title", "A", "--body", "b")
+        self.gh("pr", "create", "--title", "B", "--body", "b")
+        recs = self.records()
+        recs[1].update(state="MERGED", mergeCommit={"oid": "m"})
+        with open(self.log, "w", encoding="utf-8") as fh:
+            for r in recs:
+                fh.write(json.dumps(r) + "\n")
+        def nums(state):
+            out = self.gh("pr", "list", "--state", state, "--json", "number,mergeCommit")
+            return [(d["number"], d["mergeCommit"]) for d in json.loads(out.stdout)]
+        self.assertEqual(nums("open"), [(1, None)])
+        self.assertEqual(nums("merged"), [(2, {"oid": "m"})])
+        self.assertEqual(nums("closed"), [])
+        self.assertEqual(nums("all"), [(2, {"oid": "m"}), (1, None)])
+
+    def test_edit_refusals(self):
+        self.assert_refused(self.gh("pr", "edit", "1", "--base", "main"), "`gh pr edit`")
+        self.gh("pr", "create", "--title", "T", "--body", "b")
+        self.assert_refused(self.gh("pr", "edit", "1", "--title", "x"), "`gh pr edit`")
+
     def test_other_commands_exit_1_naming_them(self):
         for args, name in ((["api", "repos/x/y"], "`gh api`"),
                            (["auth", "status"], "`gh auth`"),

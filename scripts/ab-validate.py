@@ -393,10 +393,18 @@ SINCE_SKILLOPT = "1086e5d"  # SkillOpt trigger run (owner decision 2026-12-09, s
 # takes the description that the run found.
 SINCE_REQ_REVIEW = "9353a02"  # requirements-review 0.1.0 (2026-12-10): the commit that
 # adds the skill, its scanner and its report checker.
+SINCE_WORKFLOW = "0fc5c3e"  # workflow.py slice 1 (workflow-file spec R15): the commit that
+# adds spec-first-planning/assets/workflow.py with its gate-skip refusal.
 SINCE_PLUGIN_PHASE2 = "950f922"  # software-factory plugin phase 2 (owner, 2026-12-17): the
 # commit that adds the pipeline's sync stage; the timer launcher (R7) follows it.
 SINCE_BENCH_LOGIN = "a78555f"  # bench subscription login: the commit that passes USER and
 # LOGNAME to a subscription session (spike check 18 canary, 2026-12-07).
+SINCE_R17 = "63756b6"  # R17 tool checks (owner decision 2026-12-13 23:00 IST): the commit
+# that makes write_grant.py refuse an agent: name in any case or spacing (c17).
+SINCE_PLANNED_NOTE = "4cd7502"  # planned-code advice (owner decision 2026-12-14 11:26 IST):
+# the commit whose NOTE stops advising a [checked:] that holds only after the merge.
+SINCE_R16_WRITES = "a808f68"  # R16 point 2 (owner go-ahead 2026-12-17): the commit
+# that adds forge.py write/replace and makes .skill-contract/ ignore itself.
 
 
 def _git_out(*args):
@@ -472,6 +480,9 @@ CHECK_LABELS = {
     "check_factory_trust_vi": ("verifier-installer",),
     "check_factory_trust_ba": ("bug-autopsy",),
     "check_autonomy_grant": ("skill-contract",),
+    "check_ci_walk": ("skill-contract",),
+    "check_agent_name": ("spec-first-planning",),
+    "check_r17_workflow": ("spec-first-planning",),
     "check_factory_conductor": ("factory-conductor",),
     "check_factory_conductor_q3": ("factory-conductor",),
     "check_factory_conductor_q3_review": ("factory-conductor",),
@@ -556,6 +567,8 @@ CHECK_LABELS = {
     "check_skill_trigger": ("scripts (bench)", "spec-first-planning"),
     "check_conductor_handoff": ("scripts (bench)", "spec-first-planning"),
     "check_requirements_review": ("requirements-review",),
+    "check_workflow_file": ("spec-first-planning",),
+    "check_r16_writes": ("verification-skill-forge", "factory-conductor"),
     "check_plugin_phase2": ("factory-pipeline", "factory-conductor"),
 }
 
@@ -5454,6 +5467,133 @@ _AG_SKILLS = ("spec-first-planning", "crafting-self-prompting-loops", "verifier-
               "test-safety-net")
 
 
+_CI_WALK_PROBE = r"""
+import subprocess, shutil
+import contract_check as C
+CI = ".github/workflows/ci.yml"
+ENV = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@x", GIT_COMMITTER_NAME="t",
+           GIT_COMMITTER_EMAIL="t@x", GIT_CONFIG_NOSYSTEM="1")
+def g(cwd, *a):
+    subprocess.run(["git", *a], cwd=cwd, check=True, capture_output=True, env=ENV)
+def commit(cwd, path):
+    full = os.path.join(cwd, path); os.makedirs(os.path.dirname(full) or cwd, exist_ok=True)
+    open(full, "a").write("x\n"); g(cwd, "add", path); g(cwd, "commit", "-qm", path)
+def origin():
+    t = tempfile.mkdtemp(); o, w = os.path.join(t, "o.git"), os.path.join(t, "w")
+    g(t, "init", "-q", "--bare", "-b", "main", o); g(t, "clone", "-q", o, w)
+    commit(w, "a.py"); g(w, "push", "-q", "origin", "main"); return t, o, w
+def upstream_ci(t, o):
+    w2 = os.path.join(t, "w2"); g(t, "clone", "-q", o, w2); commit(w2, CI)
+    g(w2, "push", "-q", "origin", "main")
+out = {}
+t, o, w = origin(); upstream_ci(t, o); g(w, "fetch", "-q")
+g(w, "switch", "-qc", "feat/x", "origin/main"); commit(w, "b.py")
+out["stale_local_main"] = sorted(C.changed_since_default(w, C.detect_default_branches(w)) or [])
+t, o, w = origin(); g(w, "switch", "-qc", "feat/x"); commit(w, "b.py"); upstream_ci(t, o)
+g(w, "fetch", "-q"); g(w, "merge", "-q", "--no-edit", "origin/main")
+out["merge_brings_origin_ci"] = sorted(C.changed_since_default(w, C.detect_default_branches(w)) or [])
+t, o, w = origin(); commit(w, CI); g(w, "switch", "-qc", "feat/x"); commit(w, "b.py")
+out["unpushed_local_ci"] = sorted(C.changed_since_default(w, C.detect_default_branches(w)) or [])
+print(json.dumps(out))
+"""
+
+
+_R17_TESTS = (
+    ("c12", "a 6th lint iteration is a sticky STOP that only a human clears",
+     ["LintStepTest.test_a_sixth_iteration_stops_and_deleting_it_does_not_clear_the_stop"]),
+    ("c16", "a force-push over origin's post-grant commit stops the push step, and an "
+     "earlier clear-progress does not accept it",
+     ["PushTest.test_a_force_push_over_a_commit_next_saw_stops",
+      "PushTest.test_a_force_push_over_a_fetched_commit_stops_before_next_saw_it",
+      "PushTest.test_an_earlier_clear_progress_does_not_accept_a_later_force_push"]),
+    ("c32", "gate-plan runs each decision's [checked:] command and names a failing one",
+     ["GatePlanTest.test_a_decisions_checked_command_that_fails_names_the_decision",
+      "GatePlanTest.test_a_checked_command_with_no_exit_is_named_as_not_run",
+      "ApproveCommandsTest.test_a_decisions_checked_command_is_approved_with_the_plan_and_judged"]),
+)
+
+
+def _wf_tests_pass(tree, names):
+    """1 when every named test_workflow.py test exists in the tree and passes, else 0."""
+    path = os.path.join(tree, "spec-first-planning", "assets", "test_workflow.py")
+    if not os.path.isfile(path):
+        return 0
+    r = subprocess.run([sys.executable, path] + list(names), cwd=os.path.dirname(path),
+                       capture_output=True, text=True, timeout=600)
+    return int(r.returncode == 0 and "\nOK" in r.stderr)
+
+
+def check_r17_workflow(old, new):
+    """spec-first-planning (R17 c12, c16, c32): the workflow's tool checks that replace
+    three rule rows the lean body drops, measured by their tests in each tree."""
+    for cid, what, names in _R17_TESTS:
+        a, b = _wf_tests_pass(old, names), _wf_tests_pass(new, names)
+        row("spec-first-planning", "workflow.py: %s (R17 %s; higher=better)" % (what, cid),
+            a, b, a == 0 and b == 1,
+            "the test_workflow.py tests %s pass on the head; the baseline has no "
+            "workflow.py, an honest 0 -> 1. Once merged this row is a regression guard"
+            % ", ".join(n.split(".")[1] for n in names), kind="delta", since=SINCE_R17)
+
+
+_AGENT_NAME_PROBE = r"""
+import write_grant as W
+def refused(name):
+    try:
+        W._check_accepted_by(name)
+        return False
+    except W.GrantRefused:
+        return True
+names = ["agent:x", " agent:x", "Agent:planner", "AGENT:1"]
+print(json.dumps({"agents": sum(refused(n) for n in names), "human": refused("Dana")}))
+"""
+
+
+def check_agent_name(old, new):
+    """spec-first-planning (R17 c17): write_grant.py refuses an agent:<id> name in
+    --accepted-by, in any case or spacing, and still takes a human name."""
+    a = probe(old, "spec-first-planning/assets", _AGENT_NAME_PROBE)
+    b = probe(new, "spec-first-planning/assets", _AGENT_NAME_PROBE)
+    if _errored(a, b):
+        return
+    row("spec-first-planning",
+        "write_grant.py refuses agent:<id> as --accepted-by (of 4 spellings; higher=better)",
+        a["agents"], b["agents"], a["agents"] == 0 and b["agents"] == 4,
+        "agent:x, ' agent:x', Agent:planner and AGENT:1. A grant is a human's recorded "
+        "yes; the baseline checks only for an empty name or a control character",
+        since=SINCE_R17)
+    row("spec-first-planning", "write_grant.py still takes a human name as --accepted-by",
+        int(a["human"]), int(b["human"]), not a["human"] and not b["human"],
+        "Dana is accepted in both arms: the refusal matches only the agent: prefix",
+        kind="guard")
+
+
+def check_ci_walk(old, new):
+    """skill-contract: check-grant's ci-config probe lists what a push of HEAD brings to
+    origin (the workflow-file spec, line 122), not the union of every default-named ref's
+    merge-base diff."""
+    a = probe(old, "docs/skill-contract/reference", _CI_WALK_PROBE)
+    b = probe(new, "docs/skill-contract/reference", _CI_WALK_PROBE)
+    if _errored(a, b):
+        return
+    ci = ".github/workflows/ci.yml"
+    for shape, why in (("stale_local_main", "a work branch from origin/main, whose CI commit "
+                        "the local main lacks"),
+                       ("merge_brings_origin_ci", "a merge of origin/main, which brings in a CI "
+                        "commit origin already has")):
+        row("skill-contract", "ci-config probe lists origin's own CI file (%s; lower=better)"
+            % shape.replace("_", " "), int(ci in a[shape]), int(ci in b[shape]),
+            ci in a[shape] and ci not in b[shape],
+            "%s. The head lists only b.py, so check-grant no longer asks ci-config for a "
+            "push that brings no CI change; the baseline unions each default-named ref's "
+            "merge-base diff" % why, since=SINCE_WORKFLOW)
+    row("skill-contract", "ci-config probe still lists an unpushed CI commit on local main",
+        int(ci in a["unpushed_local_ci"]), int(ci in b["unpushed_local_ci"]),
+        ci in a["unpushed_local_ci"] and ci in b["unpushed_local_ci"],
+        "a CI commit on local main that origin lacks: a push of the branch carries it, so "
+        "both arms must list it (a newest-merge-base rule would drop it and fail open)",
+        kind="guard")
+
+
 def check_autonomy_grant(old, new):
     def gates(tree):
         n = 0
@@ -6000,18 +6140,28 @@ Recommended: OPT-A — satisfies every RT at the lowest complexity.
 
 def _fc_planner_run(tree):
     """1 when a plan the tree's own planner derives is proven end to end by the tree's
-    conductor, else 0: a real spec -> spec_to_tasks.py --envelope -> write_grant.py ->
+    conductor, else 0: a real spec -> spec_to_tasks.py --envelope -> a grant ->
     conductor init, start, verify, review, merge, finish, with at least one task
     `proven` in the `status` lines. A tree without the conductor scores 0.
 
-    None (PROBE_ERRORS) when the planner or write_grant itself fails in a tree that has
-    the conductor: a broken fixture must not read as an honest 0."""
+    On a tree that ships workflow_testkit.py (spec-first-planning R8: write_grant.py runs
+    the workflow's pre-grant checks, and every caller builds a ready repo through that one
+    helper), the repo is its ready repo and the grant comes from the tree's own
+    write_grant.py; on an older tree, the one-file fixture below and its write_grant.py.
+
+    None (PROBE_ERRORS) when the planner fails in a tree that has the conductor: a
+    broken fixture must not read as an honest 0."""
     conductor = os.path.join(tree, "factory-conductor", "assets", "conductor.py")
     if not os.path.isfile(conductor):
         return 0
     assets = os.path.join(tree, "spec-first-planning", "assets")
     tmp = tempfile.mkdtemp()
     root = os.path.join(tmp, "repo")
+    if os.path.isfile(os.path.join(assets, "workflow_testkit.py")):
+        try:
+            return _fc_planner_run_ready(tree, assets, conductor, root)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
     try:
         subprocess.run(["git", "init", "-q", "-b", "main", root], check=True,
                        capture_output=True)
@@ -6066,6 +6216,57 @@ def _fc_planner_run(tree):
         return 1 if proven else 0
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _fc_planner_run_ready(tree, assets, conductor, root):
+    """_fc_planner_run on a tree with workflow_testkit.py: its ready repo (built in a child
+    process, so nothing of the tree is imported here), the tree's write_grant.py with
+    every pre-grant workflow check, then the same conductor drive. {skill_dir:<name>}
+    resolves to the tree's own skills (SKILL_CONTRACT_PATH)."""
+    env = dict(os.environ, SKILL_CONTRACT_PATH=os.path.abspath(tree), SPEC_LINT_SKILL_ROOTS="")
+    build = ("import sys, json; sys.path.insert(0, %r); import workflow_testkit as K; "
+             "r = K.ready_repo(root=%r, slug='spec', work_branch='factory/work'); "
+             "r['answers'] = K.good_answers(r); print(json.dumps(r))" % (assets, root))
+    r = subprocess.run([sys.executable, "-c", build], capture_output=True, text=True,
+                       timeout=300, env=env)
+    try:
+        ready = json.loads(r.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        PROBE_ERRORS.append((tree, "spec-first-planning/assets/workflow_testkit.py",
+                             "planner-derived run: ready_repo failed: %s"
+                             % (r.stderr or r.stdout).strip()[-200:]))
+        return None
+    plan = os.path.join(root, ready["plan"])
+    answers = os.path.join(os.path.dirname(root), "answers.json")
+    with open(answers, "w", encoding="utf-8") as f:
+        json.dump(dict(ready["answers"], budget={"wall_clock_min": 120,
+                                                 "max_dispatches": 10}), f)
+    r = subprocess.run([sys.executable, "-I", os.path.join(assets, "write_grant.py"),
+                        "--root", root, "--spec", ready["spec"], "--plan", plan,
+                        "--answers", answers, "--accepted-by", "Dana"],
+                       capture_output=True, text=True, timeout=600, env=env)
+    if r.returncode != 0:
+        PROBE_ERRORS.append((tree, "spec-first-planning/assets/write_grant.py",
+                             "planner-derived run: write_grant failed: %s"
+                             % (r.stderr or r.stdout).strip()[-200:]))
+        return None
+
+    def run(*argv):
+        return subprocess.run([sys.executable, "-I", conductor, *argv, "--root", root],
+                              capture_output=True, text=True, timeout=300, env=env)
+
+    with open(plan, encoding="utf-8") as f:
+        ids = [t["id"] for t in json.load(f)["predicate"]["payload"]["tasks"]]
+    run("init", "--plan", plan)
+
+    def record(tid, sha):
+        for feature in ("notes-create", "notes-list"):
+            _fc_record(root, feature, sha)
+
+    _fc_drive(run, ids, record)
+    proven = _fc_status_proven(run, ids)
+    run("finish")
+    return 1 if proven else 0
 
 
 def check_factory_conductor(old, new):
@@ -7718,6 +7919,7 @@ if case in ci:
     with open(os.path.join(root, ".github", "workflows", "ci.yml"), "w") as f:
         f.write(ci[case])
 git("add", "-A"); git("commit", "-q", "-m", "x")
+git("update-ref", "refs/remotes/origin/main", "main")    # origin has main (a fetched clone)
 git("checkout", "-q", "-b", "release/1.2.0")
 with open(os.path.join(root, ".git", "info", "exclude"), "a") as f:
     f.write("/.skill-contract/\n")
@@ -11530,6 +11732,13 @@ M.INTAKE = os.path.join(HERE, "intake.py")
 M.PLANNING = os.path.join(SKILLS, "spec-first-planning", "assets")
 M.CONDUCTOR = os.path.join(SKILLS, "factory-conductor", "assets", "conductor.py")
 M.RELEASE_DIR = os.path.join(SKILLS, "release-conductor", "assets")
+if not os.path.isfile(os.path.join(M.PLANNING, "workflow.py")):
+    # a tree from before the workflow file: its write_grant runs no workflow checks, so
+    # the driver's workflow init and approve-commands steps have nothing to drive there
+    _planning = M.SquashEndToEnd.planning
+    def _no_workflow(self, tool, *argv, **kw):
+        return "" if tool == "workflow.py" else _planning(self, tool, *argv, **kw)
+    M.SquashEndToEnd.planning = _no_workflow
 out = {}
 for mode in ("url", "none"):
     t = M.SquashEndToEnd("test_a_squash_merge_of_the_runs_pr_resolves_with_no_resolve")
@@ -12814,16 +13023,32 @@ text = text.replace("\n## Requirements\n",
 text = text.replace("[parallel-safe]", "[parallel-safe] [covers: PlanKind.plain x static]", 1)
 HERE = sys.path[0]
 root = tempfile.mkdtemp(prefix="ab-oc-grant-")
-os.makedirs(os.path.join(root, "docs"))
-with open(os.path.join(root, "docs", "spec.md"), "w", encoding="utf-8") as f:
-    f.write(text)
-with open(os.path.join(root, "docs", "ontology.md"), "w", encoding="utf-8") as f:
-    f.write(DURABLE)
-import spec_to_tasks
-plan = spec_to_tasks.write_task_plan_envelope(spec_to_tasks.derive_plan(text),
-                                              os.path.join(root, "docs", "spec.md"), root)
-answers = dict(FIX["answers"], expires_at=(datetime.now(timezone.utc) + timedelta(days=1))
-               .replace(microsecond=0).strftime("%%Y-%%m-%%dT%%H:%%M:%%SZ"))
+try:
+    import workflow_testkit       # spec-first-planning R8: a grant needs a ready repo
+except ImportError:
+    workflow_testkit = None
+if workflow_testkit:
+    # the same USE edit and durable file, on a repo where every pre-grant step passes
+    def use(t):
+        t = t.replace("\n## Requirements\n",
+                      "\n## Ontology\n- USE PlanKind: plain over static\n\n## Requirements\n", 1)
+        return t.replace("[parallel-safe]", "[parallel-safe] [covers: PlanKind.plain x static]", 1)
+    ready = workflow_testkit.ready_repo(root=root, slug="spec", edit_spec=use,
+                                        files={"docs/ontology.md": DURABLE},
+                                        feature_cells=["PlanKind.plain x static"])
+    plan = os.path.join(root, ready["plan"])
+    answers = workflow_testkit.good_answers(ready)
+else:
+    os.makedirs(os.path.join(root, "docs"))
+    with open(os.path.join(root, "docs", "spec.md"), "w", encoding="utf-8") as f:
+        f.write(text)
+    with open(os.path.join(root, "docs", "ontology.md"), "w", encoding="utf-8") as f:
+        f.write(DURABLE)
+    import spec_to_tasks
+    plan = spec_to_tasks.write_task_plan_envelope(spec_to_tasks.derive_plan(text),
+                                                  os.path.join(root, "docs", "spec.md"), root)
+    answers = dict(FIX["answers"], expires_at=(datetime.now(timezone.utc) + timedelta(days=1))
+                   .replace(microsecond=0).strftime("%%Y-%%m-%%dT%%H:%%M:%%SZ"))
 ans = os.path.join(root, "answers.json")
 with open(ans, "w", encoding="utf-8") as f:
     json.dump(answers, f)
@@ -13759,8 +13984,8 @@ print(json.dumps({"spec": spec_with([d], r1=" and add the ab-monitor target")}))
 """
 
 _BB_NOTE_LINE = ("NOTE: D3 cites `ab-monitor`, which no tracked code holds yet and R1 name; "
-                 "once one is built, the checked rule fails this decision: add a "
-                 "[checked: <argv>] that holds after the merge, or write the names without "
+                 "once one is built, the checked rule fails this decision: a "
+                 "[checked: <argv>] cannot hold before the build, so write the names without "
                  "backticks")
 
 
@@ -13897,6 +14122,17 @@ def check_bench_briefs(old, new):
                 "head prints one NOTE and still passes; the baseline says nothing, so the "
                 "decision fails the checked rule only once the name is built",
                 since=SINCE_BENCH_BRIEFS)
+            post = lambda m: ("advises a post-merge check"
+                              if any("holds after the merge" in ln for ln in _bb_cites(m))
+                              else "no post-merge advice")
+            row("spec-first-planning", "the planned-code NOTE does not advise a [checked:] "
+                "that holds only after the merge",
+                post(a), post(b),
+                post(b) == "no post-merge advice" and _bb_cites(b) == [_BB_NOTE_LINE],
+                "gate-plan runs each [checked:] before the build (R17 c32), so a command "
+                "that holds only after the merge fails there; the head NOTE says only to "
+                "write the names without backticks",
+                since=SINCE_PLANNED_NOTE)
     a, b = bench_briefs_monitor(old), bench_briefs_monitor(new)
     if not _errored(a, b):
         row("scripts (ab-monitor)", "ab_monitor.py check names a row whose mark changed "
@@ -14048,6 +14284,10 @@ def launcher_gate_suites(tree):
     loop = re.search(r'(?ms)^BENCH_DIR="\$GATES/\.\./bench"\nfor suite in (.*?); do$', text)
     if loop:
         names += re.findall(r"\btest_\w+\.py\b", loop.group(1))
+    # later the list moved into a BENCH_SUITES variable that the loop iterates
+    listed = re.search(r'(?ms)^BENCH_DIR="\$GATES/\.\./bench"\nBENCH_SUITES="(.*?)"$', text)
+    if listed and re.search(r'(?m)^for suite in \$BENCH_SUITES; do$', text):
+        names += re.findall(r"\btest_\w+\.py\b", listed.group(1))
     return {"suites": sorted(set(names))}
 
 
@@ -14091,8 +14331,8 @@ def check_launcher(old, new):
             "bench.py has no collect command",
             since=SINCE_LAUNCHER)
     a, b = launcher_gate_suites(old), launcher_gate_suites(new)
-    la, lb = (len(set(m["suites"]) - {"test_splice_description.py", "test_elicit.py"})
-              for m in (a, b))
+    later = {"test_splice_description.py", "test_elicit.py", "test_check_frozen_plan.py"}
+    la, lb = (len(set(m["suites"]) - later) for m in (a, b))
     row("scripts (bench)", "bench suites that the gate self-test runs",
         la, lb,
         la == 1 and lb == 10 and "test_bench.py" in b["suites"]
@@ -14101,6 +14341,13 @@ def check_launcher(old, new):
         "`for suite in` list. The head runs test_bench.py and nine unit suites of the "
         "harness; the baseline runs only test_bench.py",
         since=SINCE_LAUNCHER)
+    row("scripts (bench)", "the gate self-test runs the check_frozen_plan.py suite",
+        "test_check_frozen_plan.py" in a["suites"], "test_check_frozen_plan.py" in b["suites"],
+        "test_check_frozen_plan.py" not in a["suites"]
+        and "test_check_frozen_plan.py" in b["suites"],
+        "scripts/gates/test_gates.sh BENCH_SUITES list. The head runs the suite of the "
+        "frozen-plan check that R16's bench freeze relies on; the baseline has no such suite",
+        since=SINCE_WORKFLOW)
     row("scripts (bench)", "the gate self-test runs the splice_description.py suite",
         "test_splice_description.py" in a["suites"], "test_splice_description.py" in b["suites"],
         "test_splice_description.py" not in a["suites"]
@@ -14461,6 +14708,116 @@ _RR_ROWS = [
 ]
 
 
+def _wf_gate_skip_refused(tree):
+    """1 when the tree's workflow.py refuses `amend skip lint` (a gate) with exit 2, 0 when
+    the tree has no workflow.py or the skip is accepted."""
+    tool = os.path.join(tree, "spec-first-planning", "assets", "workflow.py")
+    if not os.path.isfile(tool):
+        return 0
+    root = tempfile.mkdtemp(prefix="ab-wf-")
+    try:
+        env = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", SPEC_LINT_SKILL_ROOTS="")
+        for args in (["init", "-q", "-b", "main"], ["config", "user.name", "ab"],
+                     ["config", "user.email", "ab@x.invalid"],
+                     ["commit", "-q", "--allow-empty", "-m", "base"]):
+            subprocess.run(["git", "-C", root] + args, check=True, capture_output=True, env=env)
+        subprocess.run([sys.executable, tool, "init", "--mode", "unattended", "--template",
+                        "feature-unattended", "--spec", "docs/x.md", "--root", root],
+                       check=True, capture_output=True, env=env)
+        p = subprocess.run([sys.executable, tool, "amend", "skip", "lint", "--reason", "ab",
+                            "--feature", "x", "--root", root], capture_output=True, text=True,
+                           env=env)
+        return 1 if p.returncode == 2 else 0
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+
+_R16_FORGE = r"""
+import os, shutil, subprocess, sys, tempfile
+tree = sys.argv[1]
+forge = os.path.join(tree, "verification-skill-forge", "assets", "forge.py")
+fixture = os.path.join(tree, "verification-skill-forge", "eval", "fixtures", "notes-app")
+tmp = tempfile.mkdtemp()
+try:
+    root = os.path.join(tmp, "app")
+    shutil.copytree(fixture, root)
+    env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t",
+               GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+    for argv in (["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-qm", "x"],
+                 ["worktree", "add", "-q", os.path.join(tmp, "wt"), "-b", "t1"]):
+        subprocess.run(["git", "-C", root] + argv, check=True, capture_output=True, env=env)
+    vd = os.path.join(tmp, "wt", ".claude", "skills", "verify-notes")
+    feat = os.path.join(vd, "features", "notes-create.md")
+    r = subprocess.run([sys.executable, forge, "replace", vd, "features/notes-create.md",
+                        "--old", "## Gotchas", "--new", "## Gotchas\n\nR16 probe.\n"],
+                       capture_output=True, text=True)
+    changed = "R16 probe." in open(feat, encoding="utf-8").read()
+    print("rc=%d changed=%s" % (r.returncode, changed))
+finally:
+    shutil.rmtree(tmp, ignore_errors=True)
+"""
+
+_R16_IGNORE = r"""
+import os, subprocess, sys
+sys.path.insert(0, os.path.join(sys.argv[1], "factory-conductor", "assets"))
+from conductor_testkit import new_run, payload, repo
+root = repo()
+open(os.path.join(root, ".git", "info", "exclude"), "w").close()
+new_run(root, payload({"T1": ([], [{"text": "t", "command": ["true"]}])}))
+out = subprocess.run(["git", "-C", root, "status", "--porcelain", "-uall"],
+                     capture_output=True, text=True, check=True).stdout
+print(sum(1 for ln in out.splitlines() if ".skill-contract/" in ln))
+"""
+
+
+def _r16_run(tree, code):
+    r = subprocess.run([sys.executable, "-c", code, tree], capture_output=True, text=True,
+                       timeout=120)
+    return r.stdout.strip().splitlines()[-1] if r.returncode == 0 and r.stdout.strip() \
+        else "error: %s" % (r.stderr.strip().splitlines() or ["?"])[-1][:80]
+
+
+def check_r16_writes(old, new):
+    """Bench run R16 (2026-12-16): Claude Code refused every Edit/Write of a verify
+    skill's feature map (a .claude/ path) and a redirect into .git/info/exclude, because
+    an unattended session has nobody to approve. The fix gives each write a script."""
+    a, b = _r16_run(old, _R16_FORGE), _r16_run(new, _R16_FORGE)
+    row("verification-skill-forge",
+        "a task worktree's feature map changes from the shell, with no Edit tool",
+        a, b, b == "rc=0 changed=True" and a != b,
+        "forge.py replace in a git worktree of the notes fixture; the baseline has no "
+        "replace command (argparse exit 2)", since=SINCE_R16_WRITES)
+    a, b = _r16_run(old, _R16_IGNORE), _r16_run(new, _R16_IGNORE)
+    row("factory-conductor",
+        ".skill-contract/ paths in git status after a run starts (lower=better)",
+        a, b, b == "0" and a.isdigit() and int(a) > 0,
+        "a run state over a real plan and grant, with .git/info/exclude emptied; the "
+        "baseline shows the envelopes as untracked, which is what sent R16's agent to "
+        ".git/info/exclude", since=SINCE_R16_WRITES)
+
+    def brief(tree):
+        path = os.path.join(tree, "factory-conductor", "SKILL.md")
+        t = " ".join(open(path, encoding="utf-8").read().split()) \
+            if os.path.isfile(path) else ""
+        return ("on a file under a `.claude/` or `.git/` folder" in t
+                and "`forge.py write` or `forge.py replace`" in t)
+    a, b = brief(old), brief(new)
+    row("factory-conductor",
+        "the executor brief forbids Edit/Write under .claude/ and .git/ and names forge",
+        a, b, b and not a, "text check of the brief template; whether a model obeys it "
+        "needs a bench rerun", since=SINCE_R16_WRITES)
+
+def check_workflow_file(old, new):
+    a, b = _wf_gate_skip_refused(old), _wf_gate_skip_refused(new)
+    row("spec-first-planning",
+        "workflow.py refuses an amendment that skips a gate step (higher=better)", a, b,
+        a == 0 and b == 1,
+        "`amend skip lint` on a feature-unattended workflow exits 2 on the head; the "
+        "baseline has no workflow.py, an honest 0 -> 1 (workflow-file spec R15)",
+        kind="delta", since=SINCE_WORKFLOW)
+
+
 def check_requirements_review(old, new):
     s = "requirements-review"
     if not os.path.isfile(os.path.join(new, s, "assets", "req_review.py")):
@@ -14778,6 +15135,9 @@ def _run(base, explicit, report_dir, only):
         check_factory_trust_vi(old, REPO)
         check_factory_trust_ba(old, REPO)
         check_autonomy_grant(old, REPO)
+        check_ci_walk(old, REPO)
+        check_agent_name(old, REPO)
+        check_r17_workflow(old, REPO)
         check_factory_conductor(old, REPO)
         check_factory_conductor_q3(old, REPO)
         check_factory_conductor_q3_review(old, REPO)
@@ -14847,6 +15207,8 @@ def _run(base, explicit, report_dir, only):
         check_skill_trigger(old, REPO)
         check_conductor_handoff(old, REPO)
         check_requirements_review(old, REPO)
+        check_workflow_file(old, REPO)
+        check_r16_writes(old, REPO)
         check_plugin_phase2(old, REPO)
         if report_dir:
             # The evals need the baseline tree, so they run before it is removed.

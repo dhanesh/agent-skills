@@ -230,11 +230,18 @@ def _kind(path):
     return "dir" if os.path.isdir(path) else "file"
 
 
+# Entries of a skills folder that are not skills. `.trash` is where a skill manager moves
+# what it removes: on 2026-12-19 a smoke session was voided because ~/.claude/skills/.trash
+# changed while it ran (618 entries, no tool call of the session touched the real home).
+# A skill moved into it still changes the listing, because it leaves its own entry.
+IGNORED_ENTRIES = (".trash",)
+
+
 def _listing(root):
     if not os.path.isdir(root):
         return ["missing"]
     lines = []
-    for name in sorted(os.listdir(root)):
+    for name in sorted(n for n in os.listdir(root) if n not in IGNORED_ENTRIES):
         path = os.path.join(root, name)
         lines.append("%s %s" % (name, _kind(path)))
         if os.path.isdir(path):

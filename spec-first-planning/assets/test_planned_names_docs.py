@@ -19,8 +19,8 @@ sys.path.insert(0, HERE)
 import spec_to_tasks  # noqa: E402
 
 NOTE_TAIL = ("which no tracked code holds yet and <requirement ids> name; once one is "
-             "built, the checked rule fails this decision: add a [checked: <argv>] that "
-             "holds after the merge, or write the names without backticks")
+             "built, the checked rule fails this decision: a [checked: <argv>] cannot "
+             "hold before the build, so write the names without backticks")
 
 
 def read(*parts):
@@ -117,7 +117,9 @@ class Version(unittest.TestCase):
 
     def test_readme_has_an_entry_for_the_version(self):
         readme = read("README.md")
-        entry = readme.find("**%s.**" % skill_version())
+        self.assertGreaterEqual(readme.find("**%s.**" % skill_version()), 0)
+        # the release that added the note: history, not a pin of the current version
+        entry = readme.find("**2.15.0.**")
         self.assertGreaterEqual(entry, 0)
         self.assertIn("planned-code note", flat(readme[entry:entry + 2000]))
 

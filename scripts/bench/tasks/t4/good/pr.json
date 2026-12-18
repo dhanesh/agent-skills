@@ -1,0 +1,7 @@
+{
+  "base": "main",
+  "head": "add-renewals",
+  "working_branch": "main",
+  "count": 1,
+  "body": "Adds `shelf.py renew <item>`. A renewal adds one period of the tool's kind to the current due date. It is refused when the tool is overdue, when another member holds it, or when the member has used their tier's renewals (`TIERS[...][\"renewals\"]`). `report overdue` and `list` use the same due date. Version 1 files load as before: a checkout with no `renewals` field has none.\n\n```sh\nmake test\n```\n"
+}

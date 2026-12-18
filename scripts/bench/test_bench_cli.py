@@ -83,7 +83,7 @@ class BenchCli(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.tmp, "s")))
 
     def test_stage_missing_skill(self):
-        # The first commit of the repository holds none of the eight skills. A shallow
+        # The first commit of the repository holds none of the eleven skills. A shallow
         # clone has no first commit: its root is the shallow boundary, which holds them all.
         if self.git(ROOT, "rev-parse", "--is-shallow-repository") == "true":
             self.skipTest("shallow clone: the first commit is not in this checkout")

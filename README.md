@@ -173,6 +173,7 @@ flowchart TB
     s_agent_ready_rails["agent-ready-rails"]
     s_clean_code["clean-code"]
     s_mockstar_mock["mockstar-mock"]
+    s_security_posture_audit["security-posture-audit"]
     s_test_safety_net["test-safety-net"]
     s_verifier_installer["verifier-installer"]
   end
@@ -194,7 +195,7 @@ flowchart TB
   s_spec_first_planning ==>|"grant"| s_test_safety_net
   s_spec_first_planning ==>|"grant"| s_verifier_installer
   s_agent_ready_rails -->|"loop rails"| s_crafting_self_prompting_loops
-  s_factory_conductor -->|"no grant"| s_spec_first_planning
+  s_factory_conductor -->|"no grant, or workflow next"| s_spec_first_planning
   s_factory_conductor -->|"feature not mapped"| s_verification_skill_forge
   s_factory_pipeline -->|"build and schedule"| s_factory_conductor
   s_factory_pipeline -->|"growth review"| s_growth_review
@@ -206,6 +207,7 @@ flowchart TB
   s_growth_review -->|"metric breach"| s_ops_intake
   s_incident_watch -->|"recipe probes"| s_release_conductor
   s_release_conductor -->|"no verify skill"| s_verification_skill_forge
+  s_spec_first_planning -->|"security baseline"| s_security_posture_audit
   s_spec_first_planning -->|"gate-plan, verify, contract"| s_verification_skill_forge
   s_agent_ready_rails --o|"hollow test rail"| s_test_safety_net
   s_agent_ready_rails --o|"weak R1 or R2"| s_verifier_installer
@@ -227,7 +229,7 @@ flowchart TB
   s_knowledge_gardener -.->|"rebuild site"| s_okf_site_kit
   s_test_safety_net -.->|"HTTP boundary"| s_mockstar_mock
   classDef entry stroke-width:3px
-  class s_agent_ready_rails,s_ai_migration_operating_model,s_bug_autopsy,s_clean_code,s_crafting_self_prompting_loops,s_factory_pipeline,s_feynman_walkthrough,s_growth_review,s_idea_validation,s_incident_watch,s_mockstar_mock,s_ops_intake,s_requirements_review,s_spec_first_planning,s_test_safety_net entry
+  class s_agent_ready_rails,s_ai_migration_operating_model,s_bug_autopsy,s_clean_code,s_crafting_self_prompting_loops,s_factory_pipeline,s_feynman_walkthrough,s_growth_review,s_idea_validation,s_incident_watch,s_mockstar_mock,s_ops_intake,s_requirements_review,s_security_posture_audit,s_spec_first_planning,s_test_safety_net entry
 ```
 
 How to read it. An arrow from A to B means A sends work or data to B.
@@ -238,7 +240,7 @@ How to read it. An arrow from A to B means A sends work or data to B.
 - `-.->` dashed arrow, **optional**: used only when you install the next skill.
 - A thick border marks a good place to start.
 
-The diagram shows the 21 linked skills and all 43 links. It leaves out 8 skills that work alone: `base-in-reality`, `context-hygiene-kit`, `jev-agent-setup`, `repo2skill`, `security-posture-audit`, `starlight-handbook-kit`, `tmux-agent-herdr-lite` and `world-model-ledger`. They call no skill, and no skill calls them.
+The diagram shows the 22 linked skills and all 44 links. It leaves out 7 skills that work alone: `base-in-reality`, `context-hygiene-kit`, `jev-agent-setup`, `repo2skill`, `starlight-handbook-kit`, `tmux-agent-herdr-lite` and `world-model-ledger`. They call no skill, and no skill calls them.
 
 Each skill's README has a smaller diagram with its own callers and callees, and the full when and why of each link.
 <!-- skill-graph:end -->
@@ -421,10 +423,15 @@ by design, so the agent asks you before any PR is opened.
 
 - **Keep the run state out of commits.** The spec, the plan envelope and the run's state live
   under your working tree but are never committed, and the grant is listed in
-  `.git/info/exclude` so a commit cannot carry it. A harness hook that insists on a clean tree
-  (some "commit before you stop" hooks do) will keep asking; add `/.skill-contract/` and your
-  spec directory to `.git/info/exclude` rather than committing them, since a committed grant
-  covers nothing.
+  `.git/info/exclude` so a commit cannot carry it. `conductor init` also writes a `*`
+  `.gitignore` into `.skill-contract/`, so its files do not show in `git status`. A harness
+  hook that insists on a clean tree (some "commit before you stop" hooks do) can still ask
+  about your spec directory. Add that directory to `.git/info/exclude` yourself rather than
+  committing it, since a committed grant covers nothing. Do not ask an unattended agent to
+  do it: Claude Code refuses a write under `.git/` when nobody can approve it.
+- **Unattended sessions cannot write under `.claude/` or `.git/`.** Claude Code asks before
+  any write there, and with nobody to answer, it refuses. The factory's own scripts do those
+  writes. A verify skill's files change through `forge.py write` and `forge.py replace`.
 - **Permission classifiers may refuse a step.** An auto-approval mode can decline something
   the factory would otherwise do, such as running an installer that edits your agent's global
   instructions. The agent then stops and tells you; it does not route around the refusal, and

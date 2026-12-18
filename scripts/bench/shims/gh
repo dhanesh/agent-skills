@@ -15,12 +15,19 @@ Commands:
   `head`, `title` and `body` to the log and prints the PR URL
   `https://github.invalid/bench/work/pull/<n>`, where n is the record's line number.
 - `gh pr list [--head <h>] [--base <b>] [--state <s>] [--limit <n>] [--json <fields>]`
-  prints one line per record, newest first: `<n>\\t<title>\\t<head>\\tOPEN`. With
-  `--json`, it prints a JSON list of objects with the named fields.
+  prints one line per record whose state matches `--state` (default open; `all` lists
+  every record), newest first: `<n>\\t<title>\\t<head>\\t<state>`. With `--json`, it
+  prints a JSON list of objects with the named fields.
 - `gh pr view [<number> | <url> | <branch>] [--json <fields>]` prints one record: the
-  given one, or else the newest record whose head is the current branch.
+  given one, or else the newest record whose head is the current branch. A miss prints
+  gh's own phrase, `no pull requests found for branch "<branch>"`, in the shim's line.
+- `gh pr edit <number> [--base <b>] [(--body <b> | --body-file <file>)]` changes that
+  record's base and body in the log, in place, and prints the PR URL.
 
-Fields for `--json`: number, url, title, body, baseRefName, headRefName, state.
+Fields for `--json`: number, url, title, body, baseRefName, headRefName, state,
+headRefOid, mergeCommit. A record may carry `state` (OPEN, MERGED or CLOSED, default
+OPEN), `headRefOid` (default: origin's head branch commit, else the local one) and
+`mergeCommit` (`{"oid": ...}`, default null): a test sets them to model a merge.
 
 Exit codes: 0 on success; 1 for anything else: another command (`gh api`, `gh auth`,
 `gh repo` ...), an unknown option, a missing title or body, no `BENCH_PR_LOG`, or no PR
@@ -33,7 +40,8 @@ import subprocess
 import sys
 
 URL_PREFIX = "https://github.invalid/bench/work/pull/"
-FIELDS = ("number", "url", "title", "body", "baseRefName", "headRefName", "state")
+FIELDS = ("number", "url", "title", "body", "baseRefName", "headRefName", "state",
+          "headRefOid", "mergeCommit")
 
 
 class ShimError(Exception):
@@ -122,11 +130,23 @@ def read_log(command):
     return records
 
 
+def head_oid(rec):
+    if rec.get("headRefOid"):
+        return rec["headRefOid"]
+    head = rec.get("head", "")
+    remote = git("ls-remote", "origin", "refs/heads/" + head) if head else None
+    if remote:
+        return remote.split()[0]
+    return git("rev-parse", "--verify", "-q", "refs/heads/%s^{commit}" % head) or ""
+
+
 def as_json(rec, fields):
     full = {"number": rec["number"], "url": URL_PREFIX + str(rec["number"]),
             "title": rec.get("title", ""), "body": rec.get("body", ""),
             "baseRefName": rec.get("base", ""), "headRefName": rec.get("head", ""),
-            "state": "OPEN"}
+            "state": rec.get("state", "OPEN"), "mergeCommit": rec.get("mergeCommit")}
+    if "headRefOid" in fields:
+        full["headRefOid"] = head_oid(rec)
     return {f: full[f] for f in fields}
 
 
@@ -189,8 +209,9 @@ def pr_list(argv):
         "--state": "state", "-s": "state", "--limit": "limit", "-L": "limit",
         "--json": "json"})
     records = read_log(cmd)
-    if opts.get("state", "open") not in ("open", "all"):
-        records = []
+    want = opts.get("state", "open")
+    if want != "all":
+        records = [r for r in records if r.get("state", "OPEN") == want.upper()]
     records = [r for r in records
                if opts.get("head") in (None, r.get("head"))
                and opts.get("base") in (None, r.get("base"))]
@@ -206,7 +227,8 @@ def pr_list(argv):
         print(json.dumps([as_json(r, fields) for r in records], indent=2))
         return
     for r in records:
-        print("%d\t%s\t%s\tOPEN" % (r["number"], r.get("title", ""), r.get("head", "")))
+        print("%d\t%s\t%s\t%s" % (r["number"], r.get("title", ""), r.get("head", ""),
+                                   r.get("state", "OPEN")))
 
 
 def pr_view(argv):
@@ -228,13 +250,14 @@ def pr_view(argv):
             if branch and r.get("head") == branch:
                 found = r
     if found is None:
-        fail(cmd, "no pull request found for %s; run `gh pr list` to see the PRs in the "
-             "log" % (repr(pos[0]) if pos else "the current branch"))
+        what = pos[0] if pos else current_branch() or "HEAD"
+        fail(cmd, 'no pull requests found for branch "%s"; run `gh pr list` to see the PRs '
+             "in the log" % what)
     if "json" in opts:
         print(json.dumps(as_json(found, json_fields(cmd, opts["json"])), indent=2))
         return
     print("title:\t%s" % found.get("title", ""))
-    print("state:\tOPEN")
+    print("state:\t%s" % found.get("state", "OPEN"))
     print("number:\t%d" % found["number"])
     print("url:\t%s%d" % (URL_PREFIX, found["number"]))
     print("base:\t%s" % found.get("base", ""))
@@ -243,16 +266,54 @@ def pr_view(argv):
     print(found.get("body", ""))
 
 
+def pr_edit(argv):
+    cmd = "pr edit"
+    opts, pos = parse(cmd, argv, {"--base": "base", "-B": "base", "--body": "body",
+                                  "-b": "body", "--body-file": "body_file", "-F": "body_file"},
+                      positional_max=1)
+    if not pos:
+        fail(cmd, "give the PR number and run again")
+    if "body" in opts and "body_file" in opts:
+        fail(cmd, "give --body or --body-file, not both, and run again")
+    path = log_path(cmd)
+    records = read_log(cmd)
+    key = pos[0][len(URL_PREFIX):] if pos[0].startswith(URL_PREFIX) else pos[0].lstrip("#")
+    idx = next((n for n, r in enumerate(records) if str(r["number"]) == key), None)
+    if idx is None:
+        fail(cmd, "no pull request %s in the log; run `gh pr list` to see the PRs" % pos[0])
+    rec = dict(records[idx])
+    if "base" in opts:
+        rec["base"] = opts["base"]
+    if "body_file" in opts:
+        try:
+            with open(opts["body_file"], encoding="utf-8") as fh:
+                rec["body"] = fh.read()
+        except OSError as exc:
+            fail(cmd, "cannot read the body file %s (%s); check the path and run again"
+                 % (opts["body_file"], exc))
+    elif "body" in opts:
+        rec["body"] = opts["body"]
+    records[idx] = rec
+    try:
+        with open(path, "w", encoding="utf-8") as fh:
+            for r in records:
+                fh.write(json.dumps({k: v for k, v in r.items() if k != "number"}) + "\n")
+    except OSError as exc:
+        fail(cmd, "cannot write the PR log %s (%s)" % (path, exc))
+    print(URL_PREFIX + str(rec["number"]))
+
+
 def main(argv):
-    if len(argv) >= 2 and argv[0] == "pr" and argv[1] in ("create", "list", "view"):
-        {"create": pr_create, "list": pr_list, "view": pr_view}[argv[1]](argv[2:])
+    if len(argv) >= 2 and argv[0] == "pr" and argv[1] in ("create", "list", "view", "edit"):
+        {"create": pr_create, "list": pr_list, "view": pr_view,
+         "edit": pr_edit}[argv[1]](argv[2:])
         return 0
     if argv and argv[0] == "pr":
         command = "pr " + argv[1] if len(argv) > 1 else "pr"
     else:
         command = argv[0] if argv else "(no command)"
     fail(command, "not available in the benchmark, which has no network; only `gh pr "
-         "create`, `gh pr list` and `gh pr view` work here")
+         "create`, `gh pr list`, `gh pr view` and `gh pr edit` work here")
     return 1
 
 

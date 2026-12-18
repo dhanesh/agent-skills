@@ -282,6 +282,15 @@ class Isolate(unittest.TestCase):
             pass
         self.assertNotEqual(isolate.real_home_hash(real), changed)
 
+        # A skill manager's .trash folder does not; a skill moved into it still does.
+        trash = os.path.join(claude, "skills", ".trash")
+        os.makedirs(os.path.join(trash, "old-1"))
+        before = isolate.real_home_hash(real)
+        os.makedirs(os.path.join(trash, "old-2"))
+        self.assertEqual(isolate.real_home_hash(real), before)
+        os.rename(os.path.join(claude, "skills", "new-skill"), os.path.join(trash, "new-skill"))
+        self.assertNotEqual(isolate.real_home_hash(real), before)
+
         # Each settings file changes it.
         for rel in (os.path.join(".claude", "settings.json"),
                     os.path.join(".claude", "CLAUDE.md"),

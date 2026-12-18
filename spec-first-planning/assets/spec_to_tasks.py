@@ -99,7 +99,7 @@ import ontology_grammar  # noqa: E402  ([covers: ...] hint parser, same dir)
 
 TASK_PLAN_KIND = "https://github.com/dhanesh/agent-skills/skill-contract/task-plan/v1"
 SKILL_NAME = "spec-first-planning"
-SKILL_VERSION = "2.18.0"  # keep in step with SKILL.md metadata.version (a unit test checks)
+SKILL_VERSION = "2.19.0"  # keep in step with SKILL.md metadata.version (a unit test checks)
 USAGE = ("usage: spec_to_tasks.py <spec.md> [--json] [--waves] [--envelope <repo-root>] "
          "| <spec.md> --allowlist <file>")
 ALLOWLIST_FAIL_EXIT = 3
@@ -250,7 +250,8 @@ def derive_plan(text):
         # [covers: ...] is stripped first, with ontology_grammar's code-span rule, so
         # a backticked `[covers: ...]` in the prose survives into the title.
         title = spec_lint.strip_proof_hints(spec_lint.AFTER_RE.sub(
-            "", WHERE_RE.sub("", ontology_grammar.strip_covers(rtext)))).strip().rstrip(".")
+            "", WHERE_RE.sub("", spec_lint.CHANGES_TESTS_RE.sub(
+                "", ontology_grammar.strip_covers(rtext))))).strip().rstrip(".")
         title = re.sub(r"\s{2,}", " ", title)
         tasks.append(
             {
@@ -790,6 +791,10 @@ def main(argv):
             print("ERROR: cannot write the envelope: %s" % exc, file=sys.stderr)
             return 2
         print("ENVELOPE: %s" % path, file=sys.stderr if as_json else sys.stdout)
+        slug = os.path.splitext(os.path.basename(args[0]))[0]
+        if os.path.isfile(os.path.join(envelope_root, ".skill-contract", "workflow", slug,
+                                       "workflow.json")):
+            print("NEXT: run workflow.py next", file=sys.stderr)   # stdout unchanged
     return 0
 
 

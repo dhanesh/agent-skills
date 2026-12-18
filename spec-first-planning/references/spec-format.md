@@ -32,7 +32,13 @@ A spec is one markdown file:
   `[after: R<n>, ...]` — the requirement ids this one must follow; `R` is
   matched case-insensitively. It becomes the derived task's `depends_on`
   (mapped to the task(s) that cover each id) and is stripped from the
-  title the same way `[where: ...]` is.
+  title the same way `[where: ...]` is. Optional hint
+  `[changes-tests: <path>, ...]` — the test files whose pinned behaviour this spec
+  changes on purpose. It is stripped from the title. The workflow file
+  (`workflow.py`) reads the paths from the spec as it was at the grant commit. At
+  finish, those files keep the head's copy in the old-tests run, their test ids are
+  not required to pass, and the protected rule lets them change. A hint inside an
+  inline code span is prose, not a hint.
 - **Runtime-proof hints** on a requirement, each stripped from the task title and
   ignored by the modal and vague-term rules: `[feature: <id>, ...]` (feature-map
   ids, lowercase kebab-case), `[proof: <observable predicate>]` (what an agent can
@@ -422,7 +428,7 @@ it is not part of a dotted name), the name is planned code: a task of this
 plan builds it. `spec_lint.py` prints one line for the decision:
 
 ```
-NOTE: <decision id> cites <names>, which no tracked code holds yet and <requirement ids> name; once one is built, the checked rule fails this decision: add a [checked: <argv>] that holds after the merge, or write the names without backticks
+NOTE: <decision id> cites <names>, which no tracked code holds yet and <requirement ids> name; once one is built, the checked rule fails this decision: a [checked: <argv>] cannot hold before the build, so write the names without backticks
 ```
 
 The names are in the decision's order and the requirement ids in number

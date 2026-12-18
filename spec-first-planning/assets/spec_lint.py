@@ -49,8 +49,8 @@ references/spec-template.md. This linter enforces the mechanical half of
       on either side, and it is not part of a dotted name), prints one
       "NOTE: <decision id> cites <names>, which no tracked code holds yet and
       <requirement ids> name; once one is built, the checked rule fails this
-      decision: add a [checked: <argv>] that holds after the merge, or write the
-      names without backticks" line, names in the decision's order and requirement
+      decision: a [checked: <argv>] cannot hold before the build, so write the names
+      without backticks" line, names in the decision's order and requirement
       ids in number order. A name never gets both this NOTE and the checked rule's
       FAIL, and the NOTE is not counted as an issue.
   5h. The version-pin rule (--unattended, CLI only): a requirement whose text says
@@ -324,6 +324,10 @@ FEATURE_RE = re.compile(r"\[feature:\s*([^\]]*)\]", re.IGNORECASE)
 # A hint value that may hold one level of brackets ("clauses [null]", a route segment
 # "[id]"): the hint ends at its own closing bracket, not at the first "]" inside it.
 NESTED_VALUE = r"((?:[^\[\]]|\[[^\[\]]*\])*)"
+# [changes-tests: <path>, ...] (workflow file spec R3): test files whose pinned behaviour
+# the spec changes on purpose; spec_to_tasks.py strips it from titles like [where: ...],
+# and workflow.py reads its paths from the spec as recorded at the grant commit.
+CHANGES_TESTS_RE = re.compile(r"\s*\[changes-tests:\s*" + NESTED_VALUE + r"\]", re.IGNORECASE)
 PROOF_RE = re.compile(r"\[proof:\s*" + NESTED_VALUE + r"\]", re.IGNORECASE)
 PSAFE_RE = re.compile(r"\[parallel-safe\]", re.IGNORECASE)
 _FEATURE_ID_RE = re.compile(r"^[a-z][a-z0-9]*(-[a-z0-9]+)*$")
@@ -694,8 +698,8 @@ def planned_code_notes(spec, todo, hits):
         if cited:
             notes.append(
                 "%s cites %s, which no tracked code holds yet and %s name; once one is "
-                "built, the checked rule fails this decision: add a [checked: <argv>] "
-                "that holds after the merge, or write the names without backticks" % (
+                "built, the checked rule fails this decision: a [checked: <argv>] cannot "
+                "hold before the build, so write the names without backticks" % (
                     d["id"], ", ".join(code(c) for c in cited),
                     ", ".join("R%d" % n for n in sorted(reqs))))
     return notes

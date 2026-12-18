@@ -10,7 +10,8 @@ Negative fixtures: a scaffold with FILL: markers, a placeholder name, screen
 coordinates, a cleanup that deletes evidence, a proven feature whose source is gone, a
 port claimed by a second owner, a feature map rewritten to match a bug, a proof tool
 outside its tier, a mutant the check does not notice, a mutant that only breaks the
-build, and for gate-plan the run 1 plan against the map before the fix, a declared
+build, a forge write to the vendored recorder or outside the skill, a map
+rewritten through forge replace, and for gate-plan the run 1 plan against the map before the fix, a declared
 feature with no file, a verify command that outlives --cap and an intake plan under
 --time. Each MUST be rejected.
 
@@ -426,6 +427,37 @@ def main():
         rc2, _ = forge("check-maintain", os.path.join(root8, SKILL), "--base", "HEAD")
         check("probe 8: the bug is recorded as a finding and the map stays",
               rc == 0 and rc2 == 0 and "FINDING:" in out)
+
+        # 7b. Writes through forge (R16): an unattended agent cannot Edit under .claude/,
+        # so forge write/replace is its route. It works in a task worktree, lints what it
+        # wrote, cannot touch the recorder or leave the skill, and the maintain guard still
+        # catches a map rewritten through it.
+        rw = repo(tmp, "rw")
+        wt = os.path.join(tmp, "rw-wt")
+        sh(rw, "git", "worktree", "add", "-q", wt, "-b", "t1")
+        wvd = os.path.join(wt, SKILL)
+        rc, out = forge("replace", wvd, "features/notes-create.md", "--old", "## Gotchas",
+                        "--new", "## Gotchas\n\nTwo notes with one title are both kept.\n")
+        check("write: forge replace changes a feature file inside a task worktree and "
+              "lints it", rc == 0 and "WRITTEN:" in out and "FEATURE_LINT: PASS" in out
+              and "both kept" in F.read(os.path.join(wvd, "features", "notes-create.md"))
+              and "both kept" not in F.read(os.path.join(rw, SKILL, "features",
+                                                         "notes-create.md")), out.strip())
+        rec = os.path.join(wvd, "scripts", "verify_evidence.py")
+        before = F.read(rec)
+        rc, _, err = forge_err("replace", wvd, "scripts/verify_evidence.py", "--old",
+                               "import", "--new", "import")
+        rc2, _, err2 = forge_err("replace", wvd, "../../../a.txt", "--old", "a",
+                                 "--new", "b")
+        check("negative: forge refuses the vendored recorder and a path outside the skill",
+              rc == 2 and rc2 == 2 and F.read(rec) == before and "vendor" in err
+              and "relative" in err2, (err + err2).strip()[:120])
+        rc, out = forge("replace", os.path.join(rw, SKILL), "features/notes-create.md",
+                        "--old", "The response is 201", "--new", "The response is 500")
+        rc2, out2 = forge("check-maintain", os.path.join(rw, SKILL), "--base", "HEAD")
+        check("negative: a map rewritten through forge replace still fails the maintain "
+              "guard", rc == 0 and rc2 == 1 and "FAIL: notes-create" in out2,
+              out2.strip()[-80:])
 
         # 8. Proof tiers: the real recorder refuses a tool outside its tier, a mutant
         # the check does not notice and a mutant that only breaks the build.

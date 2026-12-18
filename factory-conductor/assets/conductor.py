@@ -278,7 +278,7 @@ DEFAULT_REPAIRS = 2  # max_repairs_per_task when neither the grant nor --budget 
 TASK_PLAN_KIND = "https://github.com/dhanesh/agent-skills/skill-contract/task-plan/v1"
 RUN_RESULT_KIND = "https://github.com/dhanesh/agent-skills/skill-contract/run-result/v1"
 CONDUCTOR_SKILL = "factory-conductor"
-CONDUCTOR_VERSION = "1.11.0"
+CONDUCTOR_VERSION = "1.12.0"
 # The task-plan/v1 fields this conductor knows (spec-first-planning's task-plan schema
 # properties, plus the top-level `critical` list). An installed conductor cannot read
 # the planner's schema, so the list lives here; docs/skill-contract/task-plan-fields.md
@@ -607,6 +607,11 @@ class State:
         directory = run_dir(root, run_id)
         os.makedirs(directory, exist_ok=False)
         _ignore_runs_dir(os.path.dirname(directory))
+        # The whole .skill-contract/ is local state (plan and grant envelopes, the ledger,
+        # workflow state). Left untracked, it dirties `git status`, and an agent then tries
+        # to append it to .git/info/exclude, which Claude Code refuses in an unattended run
+        # (bench run R16). A `*` .gitignore inside it keeps it out with no .git write.
+        _ignore_runs_dir(os.path.dirname(os.path.dirname(directory)))
         st = cls({"root": root, "run_id": run_id, "plan_envelope": plan_envelope,
                   "plan_sha256": plan_sha256, "grant_id": grant_id,
                   "run_branch": run_branch, "base_branch": base_branch,
@@ -1391,6 +1396,42 @@ def check_stop(st):
     return None
 
 
+def under_workflow(root, run_id, plan_envelope):
+    """True when a spec-first-planning workflow file under the root
+    (.skill-contract/workflow/<slug>/workflow.json) claims this run: its identity names the
+    run id, or the plan envelope this run was started from (the grant step records it
+    before init). Then that file's `workflow.py next`, not this tool, says what comes after
+    a stop. A leftover workflow file for another plan claims nothing."""
+    base = os.path.join(root, ".skill-contract", "workflow")
+    plan_id = os.path.basename(str(plan_envelope or ""))
+    plan_id = plan_id[:-len(".json")] if plan_id.endswith(".json") else plan_id
+    try:
+        names = sorted(os.listdir(base))
+    except OSError:
+        return False
+    for d in names:
+        try:
+            with open(os.path.join(base, d, "workflow.json"), encoding="utf-8") as f:
+                ident = json.load(f).get("identity") or {}
+        except (OSError, ValueError, AttributeError):
+            continue
+        if not isinstance(ident, dict):
+            continue
+        if (run_id and ident.get("run_id") == run_id) or (
+                plan_id and ident.get("plan_envelope") == plan_id):
+            return True
+    return False
+
+
+def _print_stop(st, reason):
+    """Print STOP: <reason>, then, under a workflow file that claims this run, NEXT: run
+    workflow.py next: the workflow re-runs no-commits tasks and judges the stop before
+    conductor finish."""
+    print("STOP: %s" % reason)
+    if under_workflow(st.root, st.run_id, st.plan_envelope):
+        print("NEXT: run workflow.py next")
+
+
 def _record_stop(st, reason, quiet=False, **detail):
     """Record the run as stopped, log `stop`, print STOP: <reason> (unless quiet, for a
     command whose output contract is one line of its own). Returns 3."""
@@ -1398,7 +1439,7 @@ def _record_stop(st, reason, quiet=False, **detail):
     st.save()
     st.log("stop", reason=reason, **detail)
     if not quiet:
-        print("STOP: %s" % reason)
+        _print_stop(st, reason)
     return 3
 
 
@@ -2037,7 +2078,7 @@ def _stopped(st):
         return False
     reason = st.stopped.get("reason") if isinstance(st.stopped, dict) else st.stopped
     sys.stderr.write("the run is stopped: %s\n" % json.dumps(st.stopped, sort_keys=True))
-    print("STOP: %s" % reason)
+    _print_stop(st, reason)
     return True
 
 
@@ -2070,7 +2111,7 @@ def _park_and_stop(st, task, detail):
                   "at": _rfc3339(_now())}
     _park(st, task, detail)
     st.log("stop", reason="new_human_decision", detail=detail, task=task)
-    print("STOP: new_human_decision")
+    _print_stop(st, "new_human_decision")
     return 3
 
 
@@ -4382,6 +4423,17 @@ def _plan_form(runs, steps):
     return out
 
 
+def _grant_waivers(grant_path):
+    """The grant's workflow_waivers (spec-first-planning's workflow.py R19): the waivers a
+    human's yes covered. [] when the grant has none or cannot be read."""
+    try:
+        with open(grant_path, encoding="utf-8") as f:
+            w = json.load(f)["predicate"]["payload"].get("workflow_waivers")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return []
+    return [r for r in w if isinstance(r, dict)] if isinstance(w, list) else []
+
+
 def run_result_payload(st, plan_doc=None, integration=None):
     """The run-result/v1 payload for a run. `log_sha256` and `log_bytes` are None here:
     finish sets them once the `finish` event is the log's last line. `integration` is
@@ -4422,6 +4474,7 @@ def run_result_payload(st, plan_doc=None, integration=None):
         stopped = {k: s[k] for k in ("reason", "at", "detail", "task", "previous") if k in s}
     grant_path = os.path.join(st.root, *_grant_rel(st).split("/")) if st.grant_id else None
     assured = assurance(st, plan_doc, integration)
+    waivers = _grant_waivers(grant_path) if grant_path and os.path.isfile(grant_path) else []
     return {
         "run_id": st.run_id,
         "plan": {"id": (pred or {}).get("id"), "path": plan_subject(st),
@@ -4438,7 +4491,8 @@ def run_result_payload(st, plan_doc=None, integration=None):
         "tasks": tasks, "leftover_worktrees": _leftover_worktrees(st),
         "evidence_gate": bool(st.verification), "trail": trail(st)["units"],
         **({"usage": usage_summary(st)} if _enforced(st) or st.usage else {}),
-        **({"assurance": assured} if assured is not None else {})}
+        **({"assurance": assured} if assured is not None else {}),
+        **({"workflow_waivers": waivers} if waivers else {})}
 
 
 def _run_result_assertions(st, plan_doc, integration=None):
@@ -4763,6 +4817,16 @@ def pr_body(payload, envelope_rel):
         lines += ["", "Integration: every proven task's verify commands re-ran on the merged "
                   "run branch %s: %s." % (code((integ.get("head") or "")[:12]),
                                           "passed" if integ.get("passed") else "failed")]
+    waivers = payload.get("workflow_waivers") or []
+    if waivers:
+        lines += ["", "### Waivers (%d)" % len(waivers),
+                  "A human waived these workflow steps before the grant; the run did not "
+                  "prove what they would have checked."]
+        for w in waivers:
+            units = w.get("units") or []
+            lines.append("- %s by %s: %s%s" % (
+                code(w.get("step")), code(w.get("by")), code(w.get("reason")),
+                " (units %s)" % ", ".join(code(u) for u in units) if units else ""))
     lines += ["", "### Budget",
               "Dispatches: %d; budget: %s." % (payload["dispatches"],
                                                code(json.dumps(payload["budget"],
@@ -4914,7 +4978,35 @@ def _pending_remote(st):
     return [k for k, done in (("push", fin.get("pushed")), ("pr", fin.get("pr"))) if not done]
 
 
+_FINISH_SAID = []
+
+
+def _say_finish(path):
+    """Print FINISH: <path> on stdout and remember it for the workflow hint."""
+    print("FINISH: %s" % path)
+    _FINISH_SAID.append(path)
+
+
+def _workflow_exists(root):
+    """True when spec-first-planning's workflow file exists for some feature."""
+    d = os.path.join(root, ".skill-contract", "workflow")
+    try:
+        return any(os.path.isfile(os.path.join(d, n, "workflow.json")) for n in os.listdir(d))
+    except OSError:
+        return False
+
+
 def cmd_finish(args):
+    """`finish` (see _cmd_finish). Under a workflow file, a FINISH: line is followed by
+    `NEXT: run workflow.py next` on stderr; stdout is unchanged."""
+    del _FINISH_SAID[:]
+    rc = _cmd_finish(args)
+    if _FINISH_SAID and _workflow_exists(args.root):
+        sys.stderr.write("NEXT: run workflow.py next\n")
+    return rc
+
+
+def _cmd_finish(args):
     """Write the run-result/v1 envelope (FINISH: <path>), then push the run branch and open
     the PR, each only when its gate is COVERED.
 
@@ -4972,12 +5064,12 @@ def cmd_finish(args):
     rc, payload, env_rel, stop_reason = _judge_and_write(st, plan_doc)
     if rc is not None:
         return rc
-    print("FINISH: %s" % st.finished["envelope"])
+    _say_finish(st.finished["envelope"])
     if stop_reason:
         # The envelope is honest evidence and is written; a merged result that is red, or
         # that could not be re-verified because the grant asked, is never pushed and no PR
         # is opened.
-        print("STOP: %s" % stop_reason)
+        _print_stop(st, stop_reason)
         return 3
     return _finish_remote(st, payload, env_rel, push_cmd, pr_cmd)
 
@@ -5078,7 +5170,7 @@ def _finish_again(st, args, push_cmd, pr_cmd):
     stop_reason = _integration_stop(integration) if isinstance(integration, dict) else None
     if isinstance(integration, dict):
         _print_integration(integration)  # the recorded result: integration never re-runs
-    print("FINISH: %s" % path)
+    _say_finish(path)
     if stop_reason == "grant_ask" and args.retry_remote:
         return _retry_skipped(st, path, push_cmd, pr_cmd)
     if stop_reason:
@@ -5087,7 +5179,7 @@ def _finish_again(st, args, push_cmd, pr_cmd):
                              "never pushed and no PR is opened: a human must fix it; not "
                              "retrying\n" % integration.get("head"))
             return 2
-        print("STOP: %s" % stop_reason)
+        _print_stop(st, stop_reason)
         return 3
     pending = _pending_remote(st)
     if not pending:
@@ -5147,15 +5239,15 @@ def _retry_skipped(st, path, push_cmd, pr_cmd):
         return 2
     covered, _ = _gate_logged(st, "local_reversible")
     if not covered:
-        print("STOP: grant_ask")
+        _print_stop(st, "grant_ask")
         return 3
     rc, payload, env_rel, stop_reason = _judge_and_write(st, plan_doc, covered=True,
                                                          superseded=path)
     if rc is not None:
         return rc
-    print("FINISH: %s" % st.finished["envelope"])
+    _say_finish(st.finished["envelope"])
     if stop_reason:
-        print("STOP: %s" % stop_reason)
+        _print_stop(st, stop_reason)
         return 3
     return _finish_remote(st, payload, env_rel, push_cmd, pr_cmd)
 

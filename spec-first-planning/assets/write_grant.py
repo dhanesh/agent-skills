@@ -24,8 +24,16 @@ call, so a spec with a USE bullet is refused without it (the O6 message names th
 and gets a grant with it. A relative path is resolved against --root. An unreadable file
 is a refusal. Without the flag, the lint runs exactly as before.
 
+Before it writes, write_grant.py runs the workflow's pre-grant checks (workflow.py, spec
+R8), fresh, and refuses with "REFUSED: workflow step <step> is not done: <line>" while one
+fails. It also refuses answers that would block a later step: push_branch and open_pr must
+be "grant", local_reversible "grant" or "auto", and budget.wall_clock_min a positive whole
+number. --check-answers applies every refusal and writes nothing (CHECK_ANSWERS: PASS);
+--accepted-by is optional with it. The grant payload carries a "workflow" block.
+
 answers.json keys (only these 9 are recognised; any other key is refused):
-    branch_pattern (str, required)   -- a glob, e.g. "factory/*"
+    branch_pattern (str or list, required) -- a glob, e.g. "factory/*", or a list of globs;
+                                        it must match the work branch and factory/<plan-slug>
     gate_policy    (dict, required)  -- action class -> "auto" | "grant" | "ask"
     expires_at     (str, required)   -- RFC 3339 UTC, in the future, at most 7 days after
                                         generatedAtTime
@@ -133,7 +141,8 @@ import spec_lint  # noqa: E402  (shared parser lives beside this script)
 import spec_to_tasks  # noqa: E402
 
 USAGE = ("usage: write_grant.py --root DIR --spec REL_SPEC --plan PLAN_ENVELOPE_PATH "
-        "--answers ANSWERS.json --accepted-by NAME [--ontology FILE]")
+        "--answers ANSWERS.json (--accepted-by NAME | --check-answers) [--ontology FILE] "
+        "[--renew GRANT_ID]")
 PIPELINE_USAGE = ("usage: write_grant.py --pipeline --root DIR --answers ANSWERS.json "
                   "--accepted-by NAME")
 
@@ -684,6 +693,9 @@ def _check_accepted_by(accepted_by):
         raise GrantRefused("--accepted-by must name the human who said yes")
     if any(unicodedata.category(c)[0] == "C" for c in accepted_by):
         raise GrantRefused("--accepted-by must not contain control characters")
+    if accepted_by.strip().lower().startswith("agent:"):
+        raise GrantRefused("--accepted-by must be the name the human gave, never agent:<id>: "
+                           "a grant is a human's recorded yes, and an agent cannot say it")
 
 
 def _validate_plan(contract_check, root, spec_rel, spec_path, plan_rel):
@@ -746,7 +758,8 @@ def stale_installed(spec_path):
     return list(spec_lint.installed_skill_findings(spec_path)["stale"])
 
 
-def build_grant(root, spec_rel, plan_rel, answers, accepted_by, now=None, ontology=None):
+def build_grant(root, spec_rel, plan_rel, answers, accepted_by, now=None, ontology=None,
+                workflow=None):
     """Build (but do not write) the autonomy-grant/v1 statement.
 
     Raises GrantRefused when: an answers key is unrecognised or malformed,
@@ -814,6 +827,15 @@ def build_grant(root, spec_rel, plan_rel, answers, accepted_by, now=None, ontolo
         **({"reentry": dict(contract_check.REENTRY_DEFAULTS, **reentry)} if reentry else {}),
         **({"release_defaults": answers["release_defaults"]}
            if "release_defaults" in answers else {}),
+        **({"workflow": workflow} if workflow else {}),
+        # R19: the human's yes covers these records; a later one is workflow-tampered
+        **({"workflow_waivers": [r for r in workflow.get("human_records") or []
+                                 if r.get("kind") == "waive"],
+            "workflow_attestations": [r for r in workflow.get("human_records") or []
+                                      if r.get("kind") == "attest"],
+            "workflow_approvals": [r for r in workflow.get("human_records") or []
+                                   if r.get("kind") == "approve-commands"]}
+           if workflow else {}),
     }
     accepted = {"test": "grant-accepted", "assertedBy": {"human": accepted_by.strip()},
                 "result": {"outcome": "passed"},
@@ -1361,12 +1383,48 @@ def build_parser():
                     help="the task-plan envelope path, relative to --root (or absolute) — "
                          "must resolve inside --root")
     ap.add_argument("--answers", required=True, help="path to a JSON file of answers")
-    ap.add_argument("--accepted-by", required=True, dest="accepted_by",
-                    help="the human who said yes")
+    ap.add_argument("--check-answers", action="store_true", dest="check_answers",
+                    help="apply every refusal, including the workflow's pre-grant checks, "
+                         "and write nothing; prints CHECK_ANSWERS: PASS")
+    ap.add_argument("--accepted-by", default=None, dest="accepted_by",
+                    help="the human who said yes (not needed with --check-answers)")
+    ap.add_argument("--renew", default=None, metavar="GRANT_ID",
+                    help="renew this feature's lapsed workflow grant mid-run: re-check only "
+                         "the answers and the plan pin, copy its workflow block, run no "
+                         "pre-grant step check")
     ap.add_argument("--ontology", default=None,
                     help="the durable ontology file the spec's USE bullets import from "
                          "(the repo's docs/ontology.md), relative to --root or absolute")
     return ap
+
+
+def renew_block(root, slug, plan_rel, answers, gid):
+    """(refusal, stop) or (None, block): the workflow block of grant `gid`, when it is an
+    autonomy grant of this feature that pins this plan, and the answers pass the workflow's
+    answer check against it."""
+    import contract_check
+    import workflow
+    if not contract_check.ID_RE.match(gid or ""):
+        return "--renew %s is not a grant id" % gid, True
+    path = os.path.join(contract_check.envelope_dir(root), gid + ".json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            env = json.load(f)
+        block = env["predicate"]["payload"]["workflow"]
+        kind = env.get("predicateType")
+    except (OSError, ValueError, KeyError, TypeError):
+        return "--renew %s names no workflow grant in %s" % (
+            gid, contract_check.envelope_dir(root)), True
+    if kind != workflow.GRANT_KIND or not isinstance(block, dict) or block.get("slug") != slug:
+        return "--renew %s is not a workflow grant of feature %s" % (gid, slug), True
+    pinned = (block.get("plan") or {}).get("path")
+    if os.path.normpath(str(pinned)) != os.path.normpath(plan_rel):
+        return "--renew %s pins plan %s, not --plan %s" % (gid, pinned, plan_rel), True
+    problem = workflow.workflow_answer_problem(answers, block.get("work_branch"),
+                                               (block.get("plan") or {}).get("run_branch"))
+    if problem:
+        return problem, False
+    return None, block
 
 
 def main(argv=None):
@@ -1411,11 +1469,62 @@ def main(argv=None):
         print("usage: --answers is missing %s" % ", ".join(missing), file=sys.stderr)
         return 2
 
-    try:
-        st = build_grant(root, spec_rel, plan_rel, answers, a.accepted_by, ontology=a.ontology)
-    except GrantRefused as exc:
-        print("REFUSED: %s" % exc)
+    if not a.check_answers and a.accepted_by is None:
+        print(USAGE, file=sys.stderr)
+        print("usage: --accepted-by is required (it is optional only with --check-answers)",
+              file=sys.stderr)
+        return 2
+    accepted_by = a.accepted_by if a.accepted_by is not None else "check-answers"
+    import workflow
+    slug = workflow.slug_of(spec_rel)
+
+    def refuse(reason, stop):
+        # R8: the last REFUSED line is recorded in the workflow file (not under
+        # --check-answers, which writes nothing); a refusal that is neither a workflow
+        # step nor an answer check is shown by next as STOP: human grant <reason>
+        if not a.check_answers:
+            workflow.record_grant(root, slug, refusal=reason, stop=stop)
+        print("REFUSED: %s" % reason)
         return 1
+
+    try:
+        st = build_grant(root, spec_rel, plan_rel, answers, accepted_by, ontology=a.ontology)
+    except GrantRefused as exc:
+        return refuse(str(exc), True)
+
+    if a.renew:
+        # R8 --renew: the tree is on the run branch with merged tasks, where the posture
+        # keys or the branch check would fail for no fault; the old block (grant_commit,
+        # human records) is copied, so every later check keeps the original baseline
+        refusal, block = renew_block(root, slug, plan_rel, answers, a.renew)
+        if refusal:
+            return refuse(refusal, block is True)
+        print("RENEW: %s grant_commit=%s work_branch=%s" % (
+            a.renew, block["grant_commit"], block["work_branch"]))
+        for rec in block.get("human_records") or []:
+            print("RENEW: record %s by %s" % (rec.get("kind"), rec.get("by")))
+    else:
+        # The workflow's pre-grant checks (spec R8): run fresh, and no flag skips them.
+        try:
+            refusal, block = workflow.grant_gate(root, spec_rel, plan_rel, answers,
+                                                 ontology=a.ontology,
+                                                 write=not a.check_answers)
+        except workflow.Refused as exc:
+            refusal, block = str(exc), True
+        if refusal:
+            return refuse(refusal, block is True)
+    # R3: the spec's [changes-tests:] paths go in the grant summary for the human's yes
+    with open(os.path.join(root, spec_rel), encoding="utf-8", errors="replace") as f:
+        for path in workflow.changes_tests_of(f.read()):
+            print("CHANGES_TESTS: %s" % path)
+    if a.check_answers:
+        print("CHECK_ANSWERS: PASS")
+        return 0
+    try:
+        st = build_grant(root, spec_rel, plan_rel, answers, accepted_by, ontology=a.ontology,
+                         workflow=block)
+    except GrantRefused as exc:
+        return refuse(str(exc), True)
 
     import contract_check  # lazy: needs Python >= 3.10 (see the module docstring)
     try:
@@ -1439,7 +1548,9 @@ def main(argv=None):
         if not os.path.isabs(reentry["agent_cmd"][0]):
             print("warning: agent_cmd[0] is not an absolute path; the timer's PATH is the "
                   "one captured at reentry install", file=sys.stderr)
+    workflow.record_grant(root, slug, block=block)
     print("GRANT: %s" % path)
+    print("NEXT: run workflow.py next", file=sys.stderr)   # stdout unchanged (R9)
     return 0
 
 

@@ -1,0 +1,15 @@
+{
+  "checkouts": {
+    "saw": {"member": "ana", "out": "2030-02-20"}
+  },
+  "holds": [],
+  "items": {
+    "drill": {"kind": "power", "name": "Cordless drill"},
+    "saw": {"kind": "hand", "name": "Hand saw"}
+  },
+  "members": {
+    "ana": {"name": "Ana", "tier": "standard"},
+    "ben": {"name": "Ben", "tier": "patron"}
+  },
+  "version": 1
+}

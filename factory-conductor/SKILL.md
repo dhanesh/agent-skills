@@ -17,7 +17,7 @@ license: MIT
 compatibility: Requires a POSIX system (macOS or Linux; it does not start on Windows), Python 3.10+ (`python3`, `python`, `py -3` or `$SKILL_PYTHON`), stdlib only, git >= 2.31 and a harness that can dispatch subagents; the default PR step uses the gh CLI. Offline except the push and PR.
 metadata:
   author: dhanesh
-  version: "1.11.0"
+  version: "1.12.0"
   skill-contract: "1"
   tags: "factory,autonomy,conductor,skill-contract"
 ---
@@ -304,6 +304,13 @@ that outcome. Once nothing is in flight, the run stops with `budget_unmetered`,
 `conductor status` and park every in-flight task (`running`, `verifying`, `reviewing`) you are
 not waiting on, with the reason it is stuck. Otherwise the run cannot end.
 
+**Under a workflow file.** When spec-first-planning's `workflow.py` drives the run, `conductor`
+prints `NEXT: run workflow.py next` after each `STOP:` line. Then run `workflow.py next`
+before `conductor finish`, and follow its line: it re-runs each check-only task parked
+`no-commits` first, and prints `NEXT: finish` only after those re-runs. Where its line and
+this skill differ, the workflow line wins, because it checks the run against the grant and
+the plan.
+
 **Ending the run.** When the run stops for any reason but `grant_ask` or `budget_unmetered`, you MUST stop or wait for
 the subagents still working, then run `conductor finish`: it is how a stopped run ends, and it parks any task still in flight
 as `in_flight_at_stop`. A `GATE: ASK`, followed by `REMOTE: pending …` (exit 3) naming the push, the PR or
@@ -347,6 +354,12 @@ PATH. You MUST NOT edit, delete or recreate
 `state.json`, `autonomy-log.jsonl` or anything under `.skill-contract/`, because they are the
 run's record that `resume` and `finish` read back and the human audits; report a mismatch
 instead.
+
+Under a workflow file, two steps outside `conductor` are allowed, because `workflow.py`
+checks the grant before it prints them and records them, and the human sees both in the PR:
+the push of the work branch at the push step (`git push origin <work branch>`, never with
+`--force`), and `gh pr edit <n> --base <default branch> --body-file <file>` at the retarget
+step. Run each exactly as its `NEXT:` line gives it.
 
 ## Resume after a crash
 
@@ -497,8 +510,12 @@ the repository root, and {python} means a Python 3.10+ interpreter: <verify comm
 
 Work only in this git worktree: <absolute worktree path>. Commit inside the worktree, on its
 current branch; uncommitted work is not verified. You MUST NOT dispatch subagents, push, merge
-or switch branches. If a choice is not settled by the constraints above and a wrong guess would
-be costly, do not guess: report NEEDS_DECISION with one question.
+or switch branches. You MUST NOT use the Edit or Write tool, or a shell redirect, on a file
+under a `.claude/` or `.git/` folder, because Claude Code refuses those writes when nobody can
+approve them and the task then stalls. Change a verify skill's files with
+verification-skill-forge's `forge.py write` or `forge.py replace` instead. If a choice is not
+settled by the constraints above and a wrong guess would be costly, do not guess: report
+NEEDS_DECISION with one question.
 If the step costs money (a domain, an API tier, a hosting upgrade), buy nothing and do not run
 the ledger, because the controller checks the budget from the repository root and a check run
 in this worktree would reserve budget in the wrong place. Report NEEDS_DECISION, and make the

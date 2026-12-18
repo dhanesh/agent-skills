@@ -37,9 +37,9 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest]
-        shard: [repo, factory-pipeline, factory-conductor, test-safety-net, release-conductor, rest]
+        shard: [repo, spec-first-planning, factory-pipeline, factory-conductor, test-safety-net, release-conductor, rest]
     env:
-      HEAVY: factory-pipeline factory-conductor test-safety-net release-conductor
+      HEAVY: spec-first-planning factory-pipeline factory-conductor test-safety-net release-conductor
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:

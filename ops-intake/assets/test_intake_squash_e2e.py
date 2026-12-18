@@ -5,7 +5,8 @@ The flow, through each skill's real command line:
 - ops-intake: init, import one GitHub issue, pick it;
 - spec-first-planning: intake_request.py turns the pick envelope into a spec, spec_lint.py
   --unattended, spec_to_tasks.py --envelope (the plan names the item in intake_items),
-  write_grant.py;
+  workflow.py init and approve-commands, and write_grant.py, whose pre-grant workflow
+  checks pass on the ready product (workflow_testkit.ready_product) on the base branch;
 - factory-conductor: init, start, verify, review, merge and finish on a one-task plan, with
   the default PR command and a stub `gh` first on PATH that prints a PR URL for #42, and a
   local bare remote;
@@ -33,49 +34,14 @@ CONDUCTOR = os.path.join(SKILLS, "factory-conductor", "assets", "conductor.py")
 RELEASE_DIR = os.path.join(SKILLS, "release-conductor", "assets")
 NEEDED = [INTAKE, CONDUCTOR, os.path.join(RELEASE_DIR, "release.py")] + [
     os.path.join(PLANNING, n) for n in ("intake_request.py", "spec_lint.py",
-                                        "spec_to_tasks.py", "write_grant.py")]
+                                        "spec_to_tasks.py", "write_grant.py",
+                                        "workflow.py", "workflow_testkit.py")]
 RUN_KIND = "https://github.com/dhanesh/agent-skills/skill-contract/run-result/v1"
 PR = 42
 VERSION = "1.2.0"
 # The grant covers factory/* and never the default branch, so the owner plans on a
 # factory/* base branch; the run's PR targets it.
 BASE = "factory/fixes"
-VERIFY_SKILL = ".claude/skills/verify-app"
-# One feature-map entry in the shape verification-skill-forge writes (the same shape
-# factory-conductor's evidence suite commits). Its anchor is the file the task changes.
-FEATURE = """# login: login
-
-- id: login
-- proven: no
-- anchors: app.txt
-
-## What it is
-
-The login button.
-
-## How to reach it
-
-The start page.
-
-## Drive it
-
-```sh
-true
-```
-
-Expect exit 0.
-
-## Proof
-
-A click on login reaches the handler.
-
-## Gotchas
-
-None.
-"""
-
-# The stub `gh`: records its argv, then prints what `gh pr create` prints when the mode
-# file says "url", and a line with no PR URL otherwise.
 GH = r'''#!%s
 import json, os, sys
 here = os.path.dirname(os.path.abspath(__file__))
@@ -101,52 +67,15 @@ ISSUE = [{"number": 7, "title": "Login button does nothing", "body": "Click logi
 
 # Everything after the skeleton intake_request.py prints: a decision-closed spec (it passes
 # spec_lint.py --unattended) with one requirement and one verify command.
-SPEC_REST = """
-## Problem
-The login button does nothing.
-
-## Users
-- people who sign in
-
-## Goals
-- login works
-
-## Non-goals
-- new login methods
-
-## Constraints
-- B1 [invariant]: No account data is lost.
-- T1 [boundary]: Login answers within 2 s.
-
-## Required truths
-- RT1 [SPECIFICATION_READY]: The button calls the login handler. (parent: OUTCOME; maps_to: B1; reqs: R1; confidence: 0.8; check: python3 -c pass)
-- RT2 [SPECIFICATION_READY]: The handler answers fast. (parent: RT1; maps_to: T1; reqs: R1; confidence: 0.6; check: python3 -c pass)
-
-## Requirements
-- R1: The login button must call the login handler. [feature: login] [proof: a click on login reaches the handler] [parallel-safe]
-
-## Acceptance criteria
-- R1: run the login check, expect exit 0. [cmd: {python} -c pass]
-
-## Open questions
-
-## Tensions
-- TN1 [trade_off]: Speed vs. care. (between: B1, T1; status: resolved; strategy: Partition)
-
-## Solution options
-- OPT-A: Wire the handler. (complexity: Low; reversibility: TWO_WAY; satisfies: RT1, RT2)
-- OPT-B: Replace the button. (complexity: Medium; reversibility: TWO_WAY; satisfies: RT1)
-Recommended: OPT-A - satisfies every RT at the lowest complexity.
-
-## Verification
-Verify skill: `.claude/skills/verify-app`
-
-## Iterations
-- I1: constrained, tensioned, anchored; chose OPT-A.
-
-## Decisions
-- D1: May the fix add a dependency? -> no (source: sweep)
-"""
+# The rest of the spec: workflow_testkit's ready spec (the unittest rail and the baseline
+# audit as its checks, the notes-create feature of the verify-notes skill), whose product
+# ready_product commits on the base branch.
+sys.path.insert(0, PLANNING)
+import workflow_testkit as K  # noqa: E402
+sys.path.remove(PLANNING)
+SPEC_REST = K.ready_spec("spec").split("\n", 1)[1]
+FEATURE_ID = "notes-create"
+FEATURES = ("notes-create", "notes-list")
 
 
 def utc(delta=timedelta()):
@@ -173,7 +102,10 @@ class SquashEndToEnd(unittest.TestCase):
             f.write(GH % (sys.executable, PR))
         os.chmod(gh, 0o755)
         # The developer's git config never reaches these repos; the stub gh comes first.
+        # SKILL_CONTRACT_PATH: the workflow and the conductor resolve {skill_dir:<name>}
+        # to this repo's skills, never to a copy installed on the machine.
         self.env = dict(os.environ, PATH=self.bin + os.pathsep + os.environ.get("PATH", ""),
+                        SKILL_CONTRACT_PATH=SKILLS, SPEC_LINT_SKILL_ROOTS="",
                         GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
                         GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
                         GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid")
@@ -217,18 +149,20 @@ class SquashEndToEnd(unittest.TestCase):
         self.git("init", "-q", "-b", "main", self.root, cwd=self.tmp)
         for key, value in (("gc.auto", "0"), ("maintenance.auto", "false")):
             self.git("config", key, value)
-        self.write("app.txt", "login: todo\n")
-        # spec_lint --unattended needs a verify skill, so the plan runs under the
-        # conductor's evidence gate.
-        self.write(VERIFY_SKILL + "/SKILL.md", "---\nname: verify-app\ndescription: x\n---\n")
-        self.write(VERIFY_SKILL + "/features/README.md", "- [login](login.md)\n")
-        self.write(VERIFY_SKILL + "/features/login.md", FEATURE)
+        for key, value in (("user.name", "t"), ("user.email", "t@example.invalid"),
+                           ("commit.gpgsign", "false")):
+            self.git("config", key, value)
+        self.write("README.md", "the project\n")
         with open(os.path.join(self.root, ".git", "info", "exclude"), "a") as f:
             f.write("/.intake/\n/.skill-contract/\n/.release/\n")
         self.git("add", "-A")
         self.git("commit", "-q", "-m", "base")
         self.git("remote", "add", "origin", self.bare)
         self.git("checkout", "-q", "-b", BASE)
+        # The ready product on the base branch: a unittest rail, the notes-app with its
+        # committed verify skill, and a security baseline, so every pre-grant workflow
+        # step can pass (spec-first-planning R8).
+        K.ready_product(self.root)
         self.git("push", "-q", "origin", "main", BASE)
 
     def pick(self):
@@ -256,17 +190,22 @@ class SquashEndToEnd(unittest.TestCase):
         self.write("docs/spec.md", skeleton + SPEC_REST)
         self.git("add", "docs/spec.md")
         self.git("commit", "-q", "-m", "spec")
+        self.planning("workflow.py", "init", "--mode", "unattended", "--template",
+                      "feature-unattended", "--spec", "docs/spec.md", "--root", self.root)
         self.planning("spec_lint.py", "--unattended", "docs/spec.md")
         out = self.planning("spec_to_tasks.py", "docs/spec.md", "--envelope", self.root)
         self.assertIn("INTAKE: %s" % iid, out.splitlines())
         plan = lines_with(out, "ENVELOPE: ")[0]
         with open(plan, encoding="utf-8") as f:
             self.assertEqual(json.load(f)["predicate"]["payload"]["intake_items"], [iid])
+        # The owner approves the intake plan's commands (they came partly from untrusted
+        # text), then write_grant.py runs every pre-grant workflow check and writes the grant.
+        self.planning("workflow.py", "approve-commands", "--root", self.root,
+                      "--feature", "spec", "--by", "Dana")
         answers = os.path.join(self.tmp, "grant-answers.json")
         with open(answers, "w") as f:
-            json.dump({"branch_pattern": "factory/*", "expires_at": utc(timedelta(days=1)),
-                       "gate_policy": {"read_only": "auto", "local_reversible": "grant",
-                                       "push_branch": "grant", "open_pr": "grant"}}, f)
+            json.dump(dict(K.good_answers({"work_branch": BASE}),
+                           expires_at=utc(timedelta(days=1))), f)
         out = self.planning("write_grant.py", "--root", self.root, "--spec", "docs/spec.md",
                             "--plan", plan, "--answers", answers, "--accepted-by", "Dana")
         self.assertTrue(lines_with(out, "GRANT: "), out)
@@ -280,8 +219,8 @@ class SquashEndToEnd(unittest.TestCase):
         self.conductor("init", "--plan", plan)
         self.assertEqual(self.conductor("next").strip(), "READY: T1")
         wt = self.conductor("start", "T1", "--owner", "writer").split(" ", 2)[2].strip()
-        with open(os.path.join(wt, "app.txt"), "w") as f:
-            f.write("login: calls the handler\n")
+        with open(os.path.join(wt, "app.py"), "a") as f:
+            f.write("# the login handler is wired\n")
         self.git("commit", "-q", "-am", "Wire the login handler", cwd=wt)
         sha = self.conductor("verify", "T1").split()[-1]
         self.conductor("review", "T1", "--verdict", "pass", "--reviewer", "reviewer")
@@ -301,21 +240,23 @@ class SquashEndToEnd(unittest.TestCase):
     def evidence(self, sha, instance="a"):
         """The verifier's evidence for `sha`, in the verify-evidence/v1 records that
         verification-skill-forge's recorder writes (as factory-conductor's evidence suite
-        writes them): one evidence record with its artifact, and a green doctor."""
+        writes them): one evidence record with its artifact per feature that app.py
+        anchors, and a green doctor."""
         def put(rel, doc):
             path = os.path.join(self.root, ".verify", instance, *rel.split("/"))
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(path, "w", encoding="utf-8") as f:
                 f.write(doc if isinstance(doc, str) else json.dumps(doc))
         capture = '{"status": 200}\n'
-        put("login/%s/capture.json" % sha, capture)
-        put("login/%s/evidence.json" % sha, {
-            "schema": "verify-evidence/v1", "kind": "evidence", "instance": instance,
-            "feature": "login", "sha": sha, "verifier": "verifier", "result": "pass",
-            "action": "click login", "observed": "the handler ran", "side_effects": ["none"],
-            "artifacts": [{"path": "capture.json",
-                           "sha256": hashlib.sha256(capture.encode()).hexdigest()}],
-            "captured_at": utc()})
+        for feature in FEATURES:      # app.py anchors both notes-app features
+            put("%s/%s/capture.json" % (feature, sha), capture)
+            put("%s/%s/evidence.json" % (feature, sha), {
+                "schema": "verify-evidence/v1", "kind": "evidence", "instance": instance,
+                "feature": feature, "sha": sha, "verifier": "verifier", "result": "pass",
+                "action": "click login", "observed": "the handler ran", "side_effects": ["none"],
+                "artifacts": [{"path": "capture.json",
+                               "sha256": hashlib.sha256(capture.encode()).hexdigest()}],
+                "captured_at": utc()})
         put("doctor/%s/doctor.json" % sha, {
             "schema": "verify-evidence/v1", "kind": "doctor", "instance": instance, "sha": sha,
             "ok": True, "checks": {"port": "pass"}, "verifier": "verifier",
@@ -356,7 +297,7 @@ class SquashEndToEnd(unittest.TestCase):
             artifact_sha=None, rollback_target=None, approved_by={"name": "Dana"},
             rollback=None,
             evidence={"verdict": "pass", "verifier": "verifier-2", "commit": commit,
-                      "features": ["login"], "paths": []},
+                      "features": [FEATURE_ID], "paths": []},
             stage={"probe": {"rc": 0, "polls": 1}, "checks": [{"rc": 0}],
                    "deploy_prod": {"rc": 0}},
             prod={"probe": {"rc": 0, "polls": 1, "live": True}, "health": {"rc": 0},

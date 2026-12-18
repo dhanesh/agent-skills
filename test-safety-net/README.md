@@ -37,6 +37,8 @@ flowchart LR
 
 An arrow from A to B means A sends work or data to B. `==>` contract envelope, `-->` required, `--o` handoff (you start the next skill), `-.->` optional (only when installed). The map of all skills is in the [root README](../README.md#how-the-skills-fit-together).
 <!-- skill-graph:end -->
+**1.5.1.** SKILL.md says that under spec-first-planning's workflow file, the workflow line wins, and that its safety-net step names the units to net.
+
 **1.5.0.** Node's precise discovery is now opt-in. It runs the analysed repo's own `typescript`, so it runs only when you pass `--precise`. The default run executes no repo code and reports `discovery: "heuristic"`. `--no-precise` is still accepted; on node it now changes nothing.
 
 **1.4.4.** The `compatibility` line now names `python3`, `python`, `py -3` or `$SKILL_PYTHON`, as the Python interpreter rule allows.

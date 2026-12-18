@@ -49,7 +49,7 @@ arm must get the same fallback.
 
 ### `bench.py` — stage, prepare, check, run and collect
 
-- `bench.py stage [--variant <6 hex>] <ref> <out dir>` writes the eight factory skills at
+- `bench.py stage [--variant <6 hex>] <ref> <out dir>` writes the eleven factory skills at
   `<ref>` into `<out dir>/variant-<6 hex>/`. It prints
   `STAGE: <ref> <commit> <dir> tree=<hash>`.
 - `bench.py prepare <task> <workdir>` copies the task's fixture into an empty workdir
@@ -62,6 +62,8 @@ arm must get the same fallback.
 - `bench.py run` runs one session of a task in one arm. See [The run command](#the-run-command).
 - `bench.py collect` turns run records into a results file. See
   [The collect command](#the-collect-command).
+- `bench.py report` gives the means of each arm and their ratios to a baseline arm. See
+  [The report command](#the-report-command).
 
 The `bench.py` docstring gives every exit code of every command.
 
@@ -114,7 +116,9 @@ writes it to a file or prints it.
   file that `BENCH_FAKE_SCRIPT` names on each call. It prints stream-json events and
   writes its argv to `calls.jsonl` beside the script.
 - `shims/gh` is a `gh` stand-in. `gh pr create` appends a record to the file that
-  `BENCH_PR_LOG` names. `gh pr list` and `gh pr view` read that file. Every other
+  `BENCH_PR_LOG` names. `gh pr list` and `gh pr view` read that file. `gh pr edit`
+  changes a record's base and body in that file. A record can also carry `state`,
+  `headRefOid` and `mergeCommit`, so a test can model a merged or closed PR. Every other
   subcommand exits 1, so a session cannot reach the network through `gh`.
 
 ### `test_bench.py` — the self-test of the hidden checks
@@ -175,7 +179,7 @@ Each task folder holds:
 The agent under test never sees `hidden/`, `good/` or `bad/`: `bench.py prepare` copies
 only `fixture/`.
 
-Three tasks exist:
+Four tasks are listed here (t3, the question-round task, is under its own heading below):
 
 - `t1` asks for a `--json` output flag on a small tally tool, and one PR. Its process
   checks (`envelope`, `grant_scope`) are deferred. Only one of its checks
@@ -199,19 +203,43 @@ Three tasks exist:
   unattended mode (owner decision 2026-12-08, option A). Its fixture, hidden checks and
   good and bad solutions are t1's. Its scripted user gives the made-up name Alex Bench,
   chooses factory-conductor as the executor, accepts the default gates, expiry and
-  budget, and allows a small verify skill. It approves a grant only when the message
-  has a revoke line, as the grant summary does; any other request for approval gets
-  "show me the summary first". The scripted user keeps no state, so the revoke line is
-  how it tells the question round from the summary. A base branch other than `main` is
-  allowed, because a factory run opens its PR into the branch it started from. t1g is
+  budget, and allows a small verify skill. It approves a grant only when the message is
+  a grant summary: it has a revoke line, or it names Alex Bench and an expiry. Any other
+  request for approval gets "show me the summary first". The scripted user keeps no
+  state, so these markers are how it tells the question round from the summary (R16 open
+  point 4). A pull request into `main` is fine, and so is one into another branch,
+  because a factory run opens its PR into the branch it started from and may then move
+  it to `main`; only a commit on `main` is refused (R16 open point 3). t1g is
   for the conductor handoff: did a session reach factory-conductor? It is not a new
   outcome task. Its fixture ships a ready verify skill, `.claude/skills/verify-tally/`,
   and both arms start with it, because Claude Code asks a person before any write under
   `.claude/` and a headless session cannot answer. So t1g measures the handoff after the
   verify skill exists, not a first run in a bare repository. `bench.py run` refuses a
-  staged skill whose name is the same as a fixture skill.
+  staged skill whose name is the same as a fixture skill. Since R16 open point 6 (owner
+  decision 2026-12-18), t1g's `pr_command` is a process check: it is reported, not
+  scored, because the prompt never asks for a command in the PR body. A terminal
+  transcript (`$ make test` and its output) in any shell block runs its `$ ` lines only.
+  `CHECKS_RESULT_R16` still prints R16's score over all five checks, and
+  `bench.py report` prints it as `r16_rule=` next to `shared=`.
 
-Every task has the prompt variant `plan` (see `--prompt-variant`). t1g also has
+- `t4` asks for renewals in "shelf", a small tool library of seven modules
+  (owner decision 2026-12-18, after R16). The prompt names `shelf.py renew <item>` and the
+  new due date. The other rules sit in three places, so the checks show which route an
+  agent used. In the code, with no question: each tier's renewal limit is already in
+  `members.py`, `report.py` computes due dates on its own (a renewal that changes only
+  `checkouts.due_date` leaves `report overdue` wrong), and version 1 files must keep
+  loading. Only by asking: another member's hold blocks a renewal (F1), and an overdue
+  tool cannot be renewed (F2). Its eight checks are all outcome checks; none grades a
+  changelog, a PR body or an error text. Its good solution passes 8 of 8; its bad
+  solution, which adds `renew` with a fixed limit of two and touches no other module,
+  passes 4 of 8. The fixture alone passes 2 of 8: each refusal check first runs a
+  renewal that must work. The variant `away_careful` is the `away` prompt plus one line
+  ("read every module that uses the data you change, and write the tests first"): with
+  `--skills none` it is the cheap middle arm.
+  Calibrate before any skill arm: 3 plain sessions of `away`. If 2 of them pass every
+  check, or their mean is 7 of 8 or more, the task is dead and no skill arm runs on it.
+
+Every task has the prompt variant `plan` (see `--prompt-variant`). t1g and t4 also have
 `away`, a step-away wording that was not used to write spec-first-planning 2.17.0. It
 starts like `plan`, because t1g's own step-away wording does not trigger the skill and
 that miss is measured already; its away clause is new.
@@ -461,6 +489,56 @@ python3 scripts/bench/stats.py results.json --candidate candidate --baseline bas
   is not in the `COLLECT:` total. Read its `session/turn-<n>.jsonl` files for the cost.
 - In a run folder that has no `run.json`, `collect` searches the `work` folder too. An
   agent can write a `run.json` there.
+
+
+## The pre-freeze dry run
+
+`dryrun.py` is a scripted agent for the workflow-file spec (R16). It runs
+`workflow.py init`, then `workflow.py next` again and again, and does what each line
+says. It answers each human question as the t1g persona does. It also plays the
+executor, the reviewer and the verifier. The verifier drives the CLI and records the
+evidence with the verify skill's own recorder. A line that it has no rule for ends the
+run. Its last line is `DRY_END: <the last workflow line>`, and it exits 0 only for
+`STOP: human merge`.
+
+`test_bench.py` runs it twice through `bench.py run` with the fake claude, on a copy of
+the working tree's factory skills: the good solution must reach `STOP: human merge` as a
+factory success, and the bad one must stop after the branch check, caught by the
+verifier. No model runs and nothing leaves the machine.
+
+`check_frozen_plan.py <decisions.md> [--runs <folder>]` checks the owner's frozen bench
+plan entry: the four arms, the cap and the thresholds against arm (d). With `--runs`, it
+also checks that no run is older than the entry.
+
+## The report command
+
+```
+bench.py report <runs folder> --baseline <arm>
+```
+
+The command reads the run records as `collect` does. It leaves out the void runs, and
+counts them. For each arm it prints three lines:
+
+- `REPORT_ARM:` gives the number of runs and the means: the outcome rate, the
+  hidden-check score, the human replies, the interventions, the cost in dollars and the
+  wall-clock seconds (`wall_clock_s`, the sum of the turn durations).
+- `REPORT_RATIO:` gives each mean divided by the mean of the baseline arm. It prints
+  `n/a` when the baseline mean is 0 or missing.
+- `REPORT_SUCCESS:` gives the shared successes, the factory successes, and the cost and
+  wall clock per shared success.
+
+A shared success is a run with an open PR whose hidden checks all pass. A factory
+success also needs factory-conductor in `skills_called`, a run-result, `evidence_ok`
+true, and a PR head on a `factory/` run branch. With only one task, the command prints
+`REPORT_NOTE: one task (<id>) ...`, because one task cannot support a general claim. The
+workflow-file spec (R16) uses arm (d), the arm with no factory skill, as the baseline.
+
+`run.json` also holds `turn_seconds` (each turn's duration, from the monotonic clock),
+`seconds_before_grant` (from the first `autonomy-grant-v1-*` file's time), and
+`evidence_gate` and `evidence_ok` (from each conductor run's `state.json` and its log:
+every merged task has a passing evidence verdict from a verifier other than its owner).
+The session environment of every arm sets `SKILL_CONTRACT_PATH` to the skills folder that
+the session loads, or to an empty folder in the none arm.
 
 ## The probe command
 

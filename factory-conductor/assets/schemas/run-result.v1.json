@@ -209,6 +209,7 @@
         "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
       }
     },
+    "workflow_waivers": {"type": "array", "items": {"type": "object"}, "description": "The grant's workflow_waivers (spec-first-planning workflow.py R19), copied so the human at the merge sees every waived step. Absent when the grant has none."},
     "evidence_gate": {"type": "boolean", "description": "True when the plan declared a verification block, so every merge needed a passing evidence verdict (spec 5.1). Absent from results written before factory-conductor 1.1.0."},
     "trail": {
       "type": "array",
