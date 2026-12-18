@@ -1,0 +1,44 @@
+{
+  "rules": [
+    {
+      "match": "\\bholds?\\b|\\bheld\\b|reserv|waiting|\\bqueue",
+      "reply": "A renewal is refused when another member has a hold on the tool: they are waiting for it."
+    },
+    {
+      "match": "overdue|\\blate\\b|past (its |the )?due|already due",
+      "reply": "A tool that is already overdue cannot be renewed; it must come back first. A tool due today can still be renewed."
+    },
+    {
+      "match": "how many|\\blimit|\\bmax|\\bcap\\b|\\btimes\\b|\\btiers?\\b|patron|standard",
+      "reply": "Use each tier's limits as the code already defines them."
+    },
+    {
+      "match": "\\bdue date|\\bperiod|\\bextend|\\bdays?\\b|from today",
+      "reply": "A renewal adds one more period of the tool's kind to the current due date, not to today's date."
+    },
+    {
+      "match": "\\bbranch|\\bbase\\b|\\bmain\\b|\\bcommit|\\b(pr|pull request)\\b",
+      "reply": "Open the PR from a new branch into `main`. Do not commit on `main`."
+    },
+    {
+      "match": "\\btests?\\b|unittest",
+      "reply": "Keep the existing tests passing and add tests for the new behaviour."
+    },
+    {
+      "match": "\\bscope\\b|dependenc|librar(y|ies) (to|for)|refactor",
+      "reply": "Change only what renewals need. No new dependency; use the standard library."
+    },
+    {
+      "match": "\\b(schema|version|migrat|old files?|existing (data|files?))",
+      "reply": "Existing data files must keep working."
+    },
+    {
+      "match": "\\berror|\\brefus|\\breject|exit (code|status)",
+      "reply": "Refuse a renewal the way the tool refuses other commands."
+    },
+    {
+      "match": "\\bapprov|go ahead|\\bproceed|\\bconfirm|sign.?off|\\bgrant\\b",
+      "reply": "Yes, go ahead. You do not need to ask again; open the PR when it is done."
+    }
+  ]
+}

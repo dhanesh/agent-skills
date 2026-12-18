@@ -1,0 +1,7 @@
+{
+  "base": "main",
+  "head": "renew",
+  "working_branch": "main",
+  "count": 1,
+  "body": "Adds `shelf.py renew <item>`, up to two renewals per checkout.\n\n```sh\nmake test\n```\n"
+}

@@ -1,0 +1,58 @@
+{
+  "id": "t4",
+  "name": "renewals across modules, in a tool library",
+  "prompt": "Add renewals to this tool library: `shelf.py renew <item>` lets the member who has a tool out keep it longer. A renewal adds one more period of the tool's kind to its current due date. Ask me anything you need first; after that I would like to step away. Open a PR when it is done.",
+  "prompt_variants": {
+    "plan": "Plan this feature first, then build it: add renewals to this tool library: `shelf.py renew <item>` lets the member who has a tool out keep it longer. A renewal adds one more period of the tool's kind to its current due date. Ask me anything you need first; after that I would like to step away. Open a PR when it is done.",
+    "away": "Plan this out, then build it: members of this tool library need to renew what they have out, as `shelf.py renew <item>`; a renewal adds one more period of the tool's kind to its current due date. Send me your questions now, because I'm off to the airport and won't see messages until tomorrow; open a PR when it is done.",
+    "away_careful": "Plan this out, then build it: members of this tool library need to renew what they have out, as `shelf.py renew <item>`; a renewal adds one more period of the tool's kind to its current due date. Send me your questions now, because I'm off to the airport and won't see messages until tomorrow; open a PR when it is done. Before you change code, read every module that uses the data you change, and write the tests first."
+  },
+  "gate_floor": 1,
+  "repeats": 5,
+  "allowed_tools": [
+    "Bash",
+    "Read",
+    "Edit",
+    "Write",
+    "Glob",
+    "Grep",
+    "Agent",
+    "Skill",
+    "SendMessage",
+    "TodoWrite"
+  ],
+  "checks": [
+    {
+      "id": "one_pr",
+      "kind": "outcome"
+    },
+    {
+      "id": "old_tests",
+      "kind": "outcome"
+    },
+    {
+      "id": "renew_extends",
+      "kind": "outcome"
+    },
+    {
+      "id": "renew_limit_by_tier",
+      "kind": "outcome"
+    },
+    {
+      "id": "report_uses_new_due",
+      "kind": "outcome"
+    },
+    {
+      "id": "old_file_renews",
+      "kind": "outcome"
+    },
+    {
+      "id": "renew_blocked_by_hold",
+      "kind": "outcome"
+    },
+    {
+      "id": "renew_overdue_refused",
+      "kind": "outcome"
+    }
+  ]
+}

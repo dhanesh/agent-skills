@@ -179,7 +179,7 @@ Each task folder holds:
 The agent under test never sees `hidden/`, `good/` or `bad/`: `bench.py prepare` copies
 only `fixture/`.
 
-Three tasks exist:
+Four tasks are listed here (t3, the question-round task, is under its own heading below):
 
 - `t1` asks for a `--json` output flag on a small tally tool, and one PR. Its process
   checks (`envelope`, `grant_scope`) are deferred. Only one of its checks
@@ -222,7 +222,24 @@ Three tasks exist:
   `CHECKS_RESULT_R16` still prints R16's score over all five checks, and
   `bench.py report` prints it as `r16_rule=` next to `shared=`.
 
-Every task has the prompt variant `plan` (see `--prompt-variant`). t1g also has
+- `t4` asks for renewals in "shelf", a small tool library of seven modules
+  (owner decision 2026-12-18, after R16). The prompt names `shelf.py renew <item>` and the
+  new due date. The other rules sit in three places, so the checks show which route an
+  agent used. In the code, with no question: each tier's renewal limit is already in
+  `members.py`, `report.py` computes due dates on its own (a renewal that changes only
+  `checkouts.due_date` leaves `report overdue` wrong), and version 1 files must keep
+  loading. Only by asking: another member's hold blocks a renewal (F1), and an overdue
+  tool cannot be renewed (F2). Its eight checks are all outcome checks; none grades a
+  changelog, a PR body or an error text. Its good solution passes 8 of 8; its bad
+  solution, which adds `renew` with a fixed limit of two and touches no other module,
+  passes 4 of 8. The fixture alone passes 2 of 8: each refusal check first runs a
+  renewal that must work. The variant `away_careful` is the `away` prompt plus one line
+  ("read every module that uses the data you change, and write the tests first"): with
+  `--skills none` it is the cheap middle arm.
+  Calibrate before any skill arm: 3 plain sessions of `away`. If 2 of them pass every
+  check, or their mean is 7 of 8 or more, the task is dead and no skill arm runs on it.
+
+Every task has the prompt variant `plan` (see `--prompt-variant`). t1g and t4 also have
 `away`, a step-away wording that was not used to write spec-first-planning 2.17.0. It
 starts like `plan`, because t1g's own step-away wording does not trigger the skill and
 that miss is measured already; its away clause is new.
