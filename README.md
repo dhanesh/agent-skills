@@ -48,9 +48,9 @@ Give the command what you have. It decides which skill starts the work, tells yo
 skill it picked and why, and then runs that skill.
 
 ```text
-/software-factory:build add a CSV export to the payments report
-/software-factory:build review docs/prd/emi-restructure.md
-/software-factory:build I have an idea: let parents split a fee across two cards
+/software-factory:build add a CSV export to the orders report
+/software-factory:build review docs/prd/saved-searches.md
+/software-factory:build I have an idea: let users share a reading list with a friend
 /software-factory:build run the plan in .skill-contract/runs/<run-id>
 /software-factory:build release the merged factory PR
 /software-factory:build what broke in production this week?

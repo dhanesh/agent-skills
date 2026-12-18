@@ -47,7 +47,7 @@ GOOD_PACK = {
     ),
     "GAP_INVENTORY.md": textwrap.dedent(
         """\
-        - G1: Is loan.amount stored in minor or major currency units?
+        - G1: Is order.total stored in minor or major currency units?
         - G2: Nullable customer.email semantics — decision: keep optional,
           normalize empty string to null.
         """
@@ -70,7 +70,7 @@ GOOD_PACK = {
     ),
     "AGENT_WORK_QUEUE.md": textwrap.dedent(
         """\
-        - src/models/loan.py [migrated]
+        - src/models/order.py [migrated]
         - src/services/schedule.py [parity-fail]
         - src/api/handlers.py [pending]
         """
@@ -187,7 +187,7 @@ def main():
         r = run(lint_py, write_pack(
             os.path.join(tmp, "pack-queue"),
             overrides={"AGENT_WORK_QUEUE.md":
-                       "- src/models/loan.py [done]\n"}))
+                       "- src/models/order.py [done]\n"}))
         check("linter rejects a non-machine-readable queue status",
               r.returncode == 1 and "unknown status 'done'" in r.stdout)
 
